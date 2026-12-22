@@ -1,64 +1,89 @@
-name = "privatecrates"
-ticket_prefix = "PC"
-main_branches = ["dev"]
+# How keel, the app whose agents work on this repository, builds and tests it. Each step's `run` is an argument list,
+# never a shell line. `builds` says what it builds: cargo, nextest or nothing.
+#
+# crates/privatecrates-server is a workspace of its own, outside the root one, so no step here builds it yet.
 
-[build]
-check = "cargo check --workspace --all-targets --locked"
-fmt = "cargo fmt --all --check"
-lint = "cargo clippy --workspace --all-targets --locked -- -D warnings"
-test = "cargo test --workspace --locked && cd website && pnpm install --frozen-lockfile --config.confirmModulesPurge=false && pnpm run check && pnpm run lint && pnpm run build"
-format = "cargo fmt --all && cd website && pnpm install --frozen-lockfile --config.confirmModulesPurge=false && pnpm run format"
+[[keel.steps.gate]]
+run = ["cargo", "fmt", "--all", "--check"]
+builds = "nothing"
 
-[style]
-paths = ["website/src"]
-# Roles the website's palette uses beyond the built-in vocabulary: primary actions (--action), links,
-# the preview notice band, rules between rows, checkbox and radio controls, and the illustration palette (scene).
-role_words = ["action", "scene", "link", "notice", "divider", "control"]
+# Cargo.lock is current.
+[[keel.steps.gate]]
+run = ["cargo", "metadata", "--locked", "--format-version", "1", "-q"]
+builds = "nothing"
 
-[style.rules.non-semantic-token]
-# The illustrations paint a harbour scene, so their palette is named for the scene's parts (sky, sea, hull…).
-# Those names describe what is drawn rather than a UI role, which is right for a picture and only for a picture:
-# these tokens are used by website/src/lib/illustrations alone. Listed one by one so no other token can use them.
-allow = [
-	"--scene-sky",
-	"--scene-sky-low",
-	"--scene-sea",
-	"--scene-sea-light",
-	"--scene-sea-light-ink",
-	"--scene-hull",
-	"--scene-quay",
-	"--scene-rock",
-	"--scene-grass",
-	"--scene-foam",
-	"--scene-lamp",
-	"--scene-glint",
-	"--scene-glare",
-]
+[[keel.steps.gate]]
+run = ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
+builds = "cargo"
 
-# The server workspace, as CI's `server` job builds it: crates/privatecrates-server is excluded from the root
-# workspace (it alone reads the private instantstartup registry), so `check`, `lint` and `test` above never reach
-# it. Only for a lane that changed what it builds from: the server (its Cargo.lock included), its path
-# dependencies (privatecrates-common, -verify, -testkit), the client tools its full-system tests build from the
-# root workspace (cargo-privatecrates, cargo-credential-privatecrates and their privatecrates-auth, with the root
-# Cargo.toml and Cargo.lock), the website file its tests read (snippets.ts), the registry config, the scripts and
-# this file. Paths must exist in the repository (a typo would skip the step on every lane). server-gate-test.sh
-# first checks, with a fake cargo, that every call builds in the server's own target dir and can't prompt.
-[[build.steps]]
-name = "server"
-command = "sh scripts/server-gate-test.sh && sh scripts/server-gate.sh"
-paths = [
-	"crates/privatecrates-server/",
-	"crates/privatecrates-common/",
-	"crates/privatecrates-verify/",
-	"crates/privatecrates-testkit/",
-	"crates/privatecrates-auth/",
-	"crates/cargo-privatecrates/",
-	"crates/cargo-credential-privatecrates/",
-	"Cargo.toml",
-	"Cargo.lock",
-	"website/src/lib/snippets.ts",
-	".cargo/config.toml",
-	"scripts/server-gate.sh",
-	"scripts/server-gate-test.sh",
-	"instantstartup.toml",
-]
+[[keel.steps.gate]]
+run = ["cargo", "nextest", "run"]
+builds = "nextest"
+
+# nextest runs no doc tests.
+[[keel.steps.gate]]
+run = ["cargo", "test", "--doc"]
+builds = "nothing"
+
+[[keel.steps.gate]]
+run = ["sh", "scripts/pnpm.sh", "website", "check", "lint", "build"]
+builds = "nothing"
+when_changed = ["website", "scripts/pnpm.sh", "mise.toml"]
+
+[[keel.steps.gate]]
+run = ["sh", "scripts/pnpm.sh", "status", "build", "check", "test"]
+builds = "nothing"
+when_changed = ["status", "scripts/pnpm.sh", "mise.toml"]
+
+# A check writes the lock its manifests need and hands it back to be committed.
+[[keel.steps.check]]
+run = ["cargo", "tree", "--workspace", "--depth", "0", "-q"]
+builds = "nothing"
+yields = ["Cargo.lock"]
+
+[[keel.steps.check]]
+run = ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
+builds = "cargo"
+
+[[keel.steps.check]]
+run = ["cargo", "nextest", "run"]
+builds = "nextest"
+
+[[keel.steps.check]]
+run = ["sh", "scripts/pnpm.sh", "website", "check", "lint", "build"]
+builds = "nothing"
+when_changed = ["website", "scripts/pnpm.sh", "mise.toml"]
+
+[[keel.steps.check]]
+run = ["sh", "scripts/pnpm.sh", "status", "build", "check", "test"]
+builds = "nothing"
+when_changed = ["status", "scripts/pnpm.sh", "mise.toml"]
+
+[[keel.steps.entry_check]]
+run = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
+builds = "cargo"
+
+# A candidate and the full suite run the whole gate first, and a step named here that the gate names runs once.
+[[keel.steps.candidate]]
+run = ["cargo", "nextest", "run"]
+builds = "nextest"
+
+[[keel.steps.full_suite]]
+run = ["cargo", "nextest", "run"]
+builds = "nextest"
+
+# The dev branch's own build, which each lane's build starts from.
+[[keel.steps.root]]
+run = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
+builds = "cargo"
+
+[[keel.steps.root]]
+run = ["cargo", "test", "--workspace", "--no-run"]
+builds = "cargo"
+
+# This repository's part of each agent's prompt.
+[keel.prompts]
+worker = "docs/agents/worker.md"
+reviewer = "docs/agents/reviewer.md"
+orchestrator = "docs/agents/orchestrator.md"
+step_back = "docs/agents/step_back.md"

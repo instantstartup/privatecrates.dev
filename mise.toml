@@ -3,3 +3,5 @@
 # without it they fall back to whatever cargo is on the machine (1.84 once, which can't read edition 2024).
 # Keep it in step with RUST_TOOLCHAIN in .github/workflows and RUST_IMAGE in the Dockerfile.
 rust = "1.99.1"
+"cargo:cargo-nextest" = "0.9.152"
+node = "24.24.0"
