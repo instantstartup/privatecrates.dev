@@ -39,11 +39,11 @@ sqlx = { version = "0.9.0", default-features = false, features = ["macros", "mig
 subtle = "2.6.1"
 tar = "0.4.46"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
-tokio = { version = "1.53.1", features = ["full"] }
+tokio = { version = "1.53.3", features = ["full"] }
 toml = "1.1.6"
 tower = { version = "0.5.3", features = ["limit", "load-shed", "timeout", "util"] }
 tower-http = { version = "0.7.1", features = ["compression-gzip", "fs", "limit"] }
-url = "2.5.8"
+url = "2.5.9"
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -54,6 +54,6 @@ all = { level = "deny", priority = -1 }
 [dev-dependencies]
 privatecrates-testkit = { path = "../privatecrates-testkit" }
 tempfile = "3.27.0"
-tokio = { version = "1.53.1", features = ["test-util"] }
+tokio = { version = "1.53.3", features = ["test-util"] }
 
 [workspace]
