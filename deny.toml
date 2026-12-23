@@ -9,8 +9,7 @@ all-features = true
 unmaintained = "all"
 yanked = "deny"
 ignore = [
-    { id = "RUSTSEC-2024-0449", reason = "2026-10-19: unsafe-libyaml is unmaintained; it reaches the server only through serde_yaml 0.9.34+deprecated <- apollo-configuration 0.7.1 (also via apollo-opentelemetry). No apollo-configuration release drops serde_yaml (0.9.0 still uses it); waiting on apollo-configuration to move to a maintained YAML crate (PC-19)." },
-    { id = "RUSTSEC-2026-0542", reason = "2026-12-23: humantime is unmaintained, with no release that settles it; it reaches the server only through humantime-serde <- apollo-configuration 0.7.1, and our code does not use it; retired with the entry above (PC-3)." },
+    { id = "RUSTSEC-2026-0542", reason = "2026-12-23: humantime is unmaintained, with no release that settles it; it reaches the server only through humantime-serde <- apollo-configuration 0.11.0 (also via apollo-opentelemetry 0.14.1), the newest releases looked at, and our code does not use it; waiting on apollo-configuration to drop humantime-serde (PC-3)." },
 ]
 
 [licenses]
