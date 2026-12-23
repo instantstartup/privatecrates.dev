@@ -56,4 +56,13 @@ privatecrates-testkit = { path = "../privatecrates-testkit" }
 tempfile = "3.27.0"
 tokio = { version = "1.53.3", features = ["test-util"] }
 
+# Test binaries link the whole dependency graph, one per file in tests/.
+# Full debug info made the parallel links run out of memory, so keep only
+# line tables for our code (backtraces keep file:line) and none for dependencies.
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = false
+
 [workspace]
