@@ -159,10 +159,10 @@ builds = "cargo"
 [[keel.steps.generate]]
 run = [
   "sh", "-c",
-  "cd website && export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME=$HOME/.npm/_corepack && corepack pnpm install --frozen-lockfile --ignore-scripts --store-dir $HOME/.npm/_pnpm > /dev/null && corepack pnpm exec prettier --write src/lib/account/steps.ts src/lib/account/Checklist.svelte scripts/listed-steps.test.js",
+  "cd website && export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME=$HOME/.npm/_corepack && corepack pnpm install --frozen-lockfile --ignore-scripts --store-dir $HOME/.npm/_pnpm > /dev/null && corepack pnpm exec prettier --write src/routes/docs/setup/+page.svelte scripts/listed-steps.test.js",
 ]
 builds = "nothing"
-yields = ["website/src/lib/account/steps.ts", "website/src/lib/account/Checklist.svelte", "website/scripts/listed-steps.test.js"]
+yields = ["website/src/routes/docs/setup/+page.svelte", "website/scripts/listed-steps.test.js"]
 
 # This repository's part of each agent's prompt.
 [keel.prompts]
