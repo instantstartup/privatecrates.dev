@@ -163,7 +163,7 @@ mint per organisation and one page of each installation list); its time is print
 Measured at 64 organisations while choosing the two bounds (`APP_CALL_CONCURRENCY` in `github.rs`,
 `TENANT_CONCURRENCY` in `tenant.rs`):
 
-| App calls at once | organisations at once | start-up | per organisation |
+| App calls at once (bound set) | organisations at once (bound set) | start-up | per organisation |
 |---|---|---|---|
 | 4 | 32 | 3,965 ms | 62.0 ms |
 | 8 | 32 | 3,644 ms | 56.9 ms |
@@ -176,7 +176,7 @@ loaded at once. The server runs 8 and 32.
 Measured at 1,000 organisations with those bounds, one run of `startup_1000_with_latency` (the machine and the run
 are in [scaling.md §1](scaling.md#1-what-was-measured-and-how)):
 
-| organisations | organisations at once | start-up | per organisation | GitHub calls | App calls |
+| organisations | organisations at once (measured) | start-up | per organisation | GitHub calls | App calls |
 |---|---|---|---|---|---|
 | 1,000 | 8 | 38.9 s | 38.9 ms | 24,022 | 1,022 |
 
