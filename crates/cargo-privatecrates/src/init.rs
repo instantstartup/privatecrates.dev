@@ -764,7 +764,7 @@ pub fn workflow(slug: &str, workspace: bool, working_directory: Option<&str>) ->
             format!("      - run: cargo publish --registry {slug}\n"),
         )
     };
-    let install = privatecrates_common::install::ci_step(PROVIDER);
+    let install = privatecrates_common::install::ci_action_step(PROVIDER);
     format!(
         "{about} The job's OIDC token
 # is the credential and the provenance: no secrets. Written by `cargo privatecrates init`.
@@ -1106,7 +1106,7 @@ jobs:
       - uses: actions/checkout@v5
 {}      - run: cargo publish --registry acme
 ",
-                privatecrates_common::install::ci_step(PROVIDER)
+                privatecrates_common::install::ci_action_step(PROVIDER)
             )
         );
         let workspace = workflow("acme", true, Some("rust"));

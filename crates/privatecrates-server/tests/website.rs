@@ -239,7 +239,7 @@ async fn without_a_website_the_apex_serves_only_the_api() {
     assert_eq!(response.status(), 200);
 }
 
-/// The website's workflows pin the same release as the server's (privatecrates_common::install).
+/// The website's workflows pin the same release and install action as the server's (privatecrates_common::install).
 #[test]
 fn the_website_pins_this_release() {
     let snippets = std::fs::read_to_string(
@@ -255,6 +255,11 @@ fn the_website_pins_this_release() {
     assert!(
         snippets.contains(&format!("export const RELEASE_VERSION = '{version}';")),
         "website/src/lib/snippets.ts must pin RELEASE_VERSION = '{version}'"
+    );
+    let sha = privatecrates_common::install::INSTALL_ACTION_SHA;
+    assert!(
+        snippets.contains(&format!("export const INSTALL_ACTION_SHA = '{sha}';")),
+        "website/src/lib/snippets.ts must pin INSTALL_ACTION_SHA = '{sha}'"
     );
 }
 

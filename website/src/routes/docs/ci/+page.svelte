@@ -2,13 +2,13 @@
 	import Callout from '$lib/components/Callout.svelte';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import Seo from '$lib/components/Seo.svelte';
-	import { ciBuild, ciInstall } from '$lib/snippets';
+	import { ciBuild, ciInstall, ciInstallAction } from '$lib/snippets';
 
 	const missingPermission = `permissions:
   id-token: write`;
 
 	const dockerJob = `      - uses: actions/checkout@v5
-${ciInstall('cargo-credential-privatecrates')}      # Fetch private and public dependencies here, where the OIDC token is available.
+${ciInstallAction('cargo-credential-privatecrates')}      # Fetch private and public dependencies here, where the OIDC token is available.
       - run: mkdir -p .cargo && cargo vendor --locked vendor >> .cargo/config.toml
       # The build context now holds every dependency; the image build needs no registry access.
       - run: docker build -t ghcr.io/acme/story-app:\${{ github.sha }} .`;
@@ -28,22 +28,27 @@ RUN cargo build --release --locked --offline`;
 <h1>CI without secrets</h1>
 <p class="lede">
 	GitHub Actions gives each job a short-lived OIDC token. The credential provider uses it, so there is nothing
-	to create, store or rotate: no App, no secret, no action of ours.
+	to create, store or rotate: no App and no secret.
 </p>
 
 <h2 id="workflow">The workflow</h2>
 <p>
 	Add <code>id-token: write</code> to the job’s permissions and install the credential provider. The step
-	below downloads the prebuilt binary from our GitHub release, pinned to a version, and checks it against the
-	release’s checksums and GitHub’s build attestation before it runs: a few seconds, and no third-party action.
-	On a runner other than Linux, <code>cargo install cargo-credential-privatecrates --locked</code> builds it instead.
+	below uses our install action, pinned to a commit so the script that runs is the one you can read there. It
+	downloads the prebuilt binary from our GitHub release, pinned to a version, and checks it against the
+	release’s checksums and GitHub’s build attestation before it runs: a few seconds. The action uses no other
+	action and no token beyond the job’s own. On a runner other than Linux,
+	<code>cargo install cargo-credential-privatecrates --locked</code> builds it instead.
 </p>
 <CodeBlock caption=".github/workflows/build.yml" code={ciBuild} />
+<p>The same <code>.cargo/config.toml</code> your developers use is all Cargo needs.</p>
+
+<h3 id="no-actions">If your organisation allows no third-party actions</h3>
 <p>
-	The same <code>.cargo/config.toml</code> your developers use is all Cargo needs. The workflow uses no
-	third-party actions beyond <code>actions/checkout</code>: the job that holds your publish token runs only
-	code from crates.io and GitHub.
+	This step runs the same check as plain shell, with nothing of ours but the binary it checks. Use it in place
+	of the action’s step:
 </p>
+<CodeBlock caption="workflow step" code={ciInstall('cargo-credential-privatecrates')} />
 
 <h2 id="how">What happens</h2>
 <ol>

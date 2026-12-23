@@ -199,6 +199,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Here because this job already fetches the whole history. A change to actions/install can't pin its own
+      # commit, which exists only once it lands, so a pin behind the action warns and is re-pinned in a following change.
+      - name: The pinned install action is a commit of this repository holding it
+        working-directory: .
+        run: |
+          sha=$(grep -o 'INSTALL_ACTION_SHA: &str = "[0-9a-f]\{40\}"' crates/privatecrates-common/src/install.rs | grep -o '[0-9a-f]\{40\}')
+          if ! git merge-base --is-ancestor "$sha" HEAD || ! git cat-file -e "$sha:actions/install/action.yml"; then
+            echo "::error::INSTALL_ACTION_SHA $sha is not a commit of this repository's history holding actions/install/action.yml; pin a dev commit that holds it"
+            exit 1
+          fi
+          if ! git diff --quiet "$sha" HEAD -- actions/install; then
+            echo "::warning::actions/install changed since the pinned commit $sha; pin the dev commit that holds the change"
+          fi
       - name: Did status/ change?
         id: changes
         working-directory: .
