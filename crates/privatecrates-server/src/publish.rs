@@ -527,8 +527,8 @@ async fn check_actor(
     // A GitHub App's bot cannot be given Write access, so there is nothing to look up.
     if actor.ends_with("[bot]") {
         return Err(refuse(format!(
-            "A bot may publish only if an administrator lists it in publish_bots in {} in the storage \
-             repository, and a crate's first version must be published by a person",
+            "Ask an administrator to list the bot in publish_bots in {} in the storage repository (a crate's \
+             first version must be published by a person)",
             owner_path(name.as_str())
         )));
     }
@@ -544,7 +544,7 @@ async fn check_actor(
         return Ok(());
     }
     Err(refuse(format!(
-        "Ask an administrator of {} for Write access, or have someone who has it run the workflow",
+        "Ask an administrator of {} for Write access",
         claims.repository
     )))
 }
