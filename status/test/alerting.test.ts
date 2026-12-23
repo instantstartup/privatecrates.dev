@@ -166,6 +166,28 @@ describe('upstream problems', () => {
 			['publishing', 'page'],
 		]);
 	});
+
+	it('a /healthz discovery failure GitHub explains notifies; a refused App pages', () => {
+		const healthz = { ok: false, status: 503, ms: 20, error: 'HTTP 503' };
+		const github = snapshot('github', { 'API Requests': 'degraded_performance' });
+		const failed = evaluate(observation({ healthz, healthzReason: 'discovery-failed', server: undefined }), upstreams(github));
+		const refused = evaluate(observation({ healthz, healthzReason: 'refused-reader', server: undefined }), upstreams(github));
+		expect(simulate([failed, failed]).items[1]!.map((i) => [i.component, i.kind])).toEqual([
+			['reads', 'upstream'],
+			['downloads', 'upstream'],
+			['publishing', 'upstream'],
+			['signin', 'upstream'],
+			// The account pages wait on the same discovery, so GitHub's trouble explains them too.
+			['website', 'upstream'],
+		]);
+		expect(simulate([refused, refused]).items[1]!.map((i) => [i.component, i.kind])).toEqual([
+			['reads', 'page'],
+			['downloads', 'page'],
+			['publishing', 'page'],
+			['signin', 'page'],
+			['website', 'page'],
+		]);
+	});
 });
 
 describe('production and dev', () => {

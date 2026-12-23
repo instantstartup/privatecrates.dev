@@ -5,8 +5,16 @@
  *
  * 1. **Our probes.** If `/healthz` fails, every component that runs on our server is in outage; if the canary registry
  *    does not answer Cargo, the components on tenant hosts are too; if `/api/status` fails (not merely missing), the
- *    website is degraded. None of these probes calls GitHub or Stripe, so a failure is ours whatever upstream says:
- *    it is listed first, and any upstream incident after it.
+ *    website is degraded. These probes call neither GitHub nor Stripe, so a failure is ours whatever upstream says:
+ *    it is listed first, and any upstream incident after it. The exception is a `/healthz` 503 with a known reason
+ *    (healthz.ts): the server is up, but its own discovery of its tenants through GitHub has not succeeded yet.
+ *    - The website is served all the same: degraded (its account pages wait for the tenants).
+ *    - The other components on our server are in outage.
+ *    - Starting up, or GitHub refusing one of our Apps (our configuration), is ours whatever GitHub says. A discovery
+ *      failure is upstream when GitHub reports a problem with a dependency we call: one of the component's own, or for
+ *      the website any the server calls for the others. GitHub's reason first, ours after it as evidence. Another
+ *      failure of ours beside it (the website's `/api/status`) keeps the component ours.
+ *    - A 503 without a known reason is judged as any other failure.
  * 2. **Upstream reports a problem** with a dependency (the provider's Statuspage component is not operational):
  *    - a dependency we never call ourselves (GitHub Actions, where customers publish from): the component is
  *      degraded (outage for a major outage), attributed upstream, with a link to the provider's incident;
@@ -29,6 +37,7 @@ import {
 	type ComponentId,
 	type Provider,
 	type State,
+	type UpstreamDependency,
 } from './model.ts';
 import {
 	describeErrors,
@@ -47,6 +56,7 @@ import {
 	type UpstreamSnapshot,
 	type UpstreamStatus,
 } from './statuspage.ts';
+import { HEALTHZ_BODIES, type HealthzReason } from './healthz.ts';
 
 export interface ProbeResult {
 	ok: boolean;
@@ -60,6 +70,8 @@ export interface ProbeResult {
 export interface Observation {
 	checkedAt: string;
 	healthz: ProbeResult;
+	/** Why `/healthz` answered 503, when its body says: the server is up but does not know its tenants yet. */
+	healthzReason?: HealthzReason;
 	apiStatus: ProbeResult;
 	/** `/api/status` answered but is not there (404, or not the JSON we expect): the server predates it. */
 	apiStatusMissing: boolean;
@@ -114,10 +126,41 @@ function describeProbe(p: ProbeResult): string {
 	return p.error ?? (p.status ? `HTTP ${p.status}` : 'no response');
 }
 
-function ourReasons(def: ComponentDefinition, obs: Observation): { state: State; reasons: Reason[] } {
-	if (def.server && !obs.healthz.ok) {
+/** What a server that is up but does not know its tenants yet means for a component on it. */
+const NOT_READY: Record<HealthzReason, string> = {
+	discovering: 'Our server is starting and loading its registries',
+	'refused-reader': "GitHub is refusing our server's Reader App",
+	'refused-storage': "GitHub is refusing our server's Storage App",
+	'discovery-failed': 'Our server cannot load its registries from GitHub',
+};
+
+interface OurFindings {
+	state: State;
+	/** Why `/healthz` says the server does not know its tenants yet: the one reason GitHub can explain. */
+	notReady?: Reason;
+	/** Our other reasons, ours whatever GitHub says. */
+	reasons: Reason[];
+	/** The server could not discover its tenants: trouble at a dependency we call explains it ({@link providerEffect}). */
+	discoveryFailed: boolean;
+}
+
+function ourReasons(def: ComponentDefinition, obs: Observation): OurFindings {
+	const reasons: Reason[] = [];
+	let state: State = 'operational';
+	const notReady = def.server && !obs.healthz.ok && obs.healthz.status === 503 ? obs.healthzReason : undefined;
+	const discoveryFailed = notReady === 'discovery-failed';
+	let notReadyReason: Reason | undefined;
+	if (notReady) {
+		const detail = `Health check: ${describeProbe(obs.healthz)}: ${HEALTHZ_BODIES[notReady]}`;
+		if (!def.statusEndpoint) {
+			return { state: 'outage', notReady: { kind: 'ours', text: NOT_READY[notReady], detail }, reasons: [], discoveryFailed };
+		}
+		state = 'degraded';
+		notReadyReason = { kind: 'ours', text: 'Account pages are unavailable until our server loads its registries', detail };
+	} else if (def.server && !obs.healthz.ok) {
 		return {
 			state: 'outage',
+			discoveryFailed: false,
 			reasons: [
 				{
 					kind: 'ours',
@@ -127,8 +170,6 @@ function ourReasons(def: ComponentDefinition, obs: Observation): { state: State;
 			],
 		};
 	}
-	const reasons: Reason[] = [];
-	let state: State = 'operational';
 	if (def.registryHost && !obs.canary.ok) {
 		state = 'outage';
 		reasons.push({
@@ -145,8 +186,20 @@ function ourReasons(def: ComponentDefinition, obs: Observation): { state: State;
 			detail: `Status endpoint: ${describeProbe(obs.apiStatus)}`,
 		});
 	}
-	return { state, reasons };
+	return { state, notReady: notReadyReason, reasons, discoveryFailed };
 }
+
+/**
+ * Every GitHub dependency our server calls for the components on it, each once: what its discovery of its tenants goes
+ * through, as seen from the website, which calls no provider itself but whose account pages wait on that discovery.
+ */
+const DISCOVERY_DEPENDENCIES: readonly UpstreamDependency[] = [
+	...new Set(
+		COMPONENTS.filter((c) => c.server && c.provider === 'github').flatMap((c) =>
+			c.dependencies.filter((d) => d.observed).map((d) => d.name),
+		),
+	),
+].map((name) => ({ name, observed: true }));
 
 function upstreamReason(provider: Provider, snap: UpstreamSnapshot, dep: string, status: UpstreamStatus): Reason {
 	const who = dep === '*' ? PROVIDER_NAMES[provider] : `${PROVIDER_NAMES[provider]} ${dep}`;
@@ -170,10 +223,13 @@ function providerEffect(
 	def: ComponentDefinition,
 	obs: Observation,
 	upstreams: Upstreams,
-): { state: State; cause: Cause; reasons: Reason[]; notes: Reason[] } {
-	const none = { state: 'operational' as State, cause: 'none' as Cause, reasons: [], notes: [] };
-	const provider = def.provider;
+	discoveryFailed: boolean,
+): { state: State; cause: Cause; reasons: Reason[]; notes: Reason[]; explainsDiscovery: boolean } {
+	const none = { state: 'operational' as State, cause: 'none' as Cause, reasons: [], notes: [], explainsDiscovery: false };
+	const own = def.provider !== undefined;
+	const provider = def.provider ?? (discoveryFailed ? 'github' : undefined);
 	if (!provider) return none;
+	const dependencies = own ? def.dependencies : DISCOVERY_DEPENDENCIES;
 	const name = PROVIDER_NAMES[provider];
 	const snap = upstreams[provider];
 	const counts = providerCounts(provider, obs.server);
@@ -184,13 +240,19 @@ function providerEffect(
 	const reasons: Reason[] = [];
 	const notes: Reason[] = [];
 	let observedImpaired = false;
+	// A dependency we call that is in trouble while the server cannot discover its tenants through it.
+	let explainsDiscovery = false;
 
 	if (snap?.available) {
-		for (const dep of def.dependencies) {
+		for (const dep of dependencies) {
 			const status = componentStatus(snap, dep.name);
 			if (!status || status === 'operational') continue;
 			const reason = upstreamReason(provider, snap, dep.name, status);
-			if (!dep.observed || level === undefined) {
+			if (discoveryFailed && dep.observed) {
+				// Our health check already set the state; this is why.
+				explainsDiscovery = true;
+				reasons.push(reason);
+			} else if (!dep.observed || level === undefined) {
 				state = worst(state, upstreamState(status));
 				reasons.push(reason);
 			} else if (level === 'none') {
@@ -211,14 +273,15 @@ function providerEffect(
 				detail: describeErrors(counts),
 			});
 		}
-		return { state: cap(state, def.upstreamCap), cause: 'upstream', reasons, notes };
+		return { state: cap(state, def.upstreamCap), cause: 'upstream', reasons, notes, explainsDiscovery };
 	}
-	if (counts && level && level !== 'none') {
+	if (own && counts && level && level !== 'none') {
 		return {
 			state: cap(level, def.upstreamCap),
 			cause: 'api-errors',
 			reasons: [{ kind: 'api-errors', text: `Errors calling ${name}'s API`, detail: describeErrors(counts) }],
 			notes,
+			explainsDiscovery: false,
 		};
 	}
 	return { ...none, notes };
@@ -231,14 +294,18 @@ export function evaluateComponent(
 	incidents: readonly ActiveIncident[] = [],
 ): ComponentStatus {
 	const ours = ourReasons(def, obs);
-	const up = providerEffect(def, obs, upstreams);
+	const up = providerEffect(def, obs, upstreams, ours.discoveryFailed);
 
 	let state = worst(ours.state, up.state);
 	let cause: Cause;
 	let reasons: Reason[];
-	if (ours.reasons.length > 0) {
+	const allOurs = ours.notReady ? [ours.notReady, ...ours.reasons] : ours.reasons;
+	if (ours.notReady && ours.reasons.length === 0 && up.explainsDiscovery) {
+		cause = 'upstream';
+		reasons = [...up.reasons, ours.notReady];
+	} else if (allOurs.length > 0) {
 		cause = 'ours';
-		reasons = [...ours.reasons, ...up.reasons];
+		reasons = [...allOurs, ...up.reasons];
 	} else {
 		cause = up.cause;
 		reasons = up.reasons;

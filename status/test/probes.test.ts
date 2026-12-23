@@ -81,6 +81,40 @@ describe('our probes', () => {
 		expect(obs.healthz).toMatchObject({ ok: false, status: 0, error: 'timeout' });
 	});
 
+	it('a 503 /healthz gives the reason its body names', async () => {
+		const obs = await observe(
+			ENV,
+			fakeFetch({ ...healthy, 'https://privatecrates.dev/healthz': () => new Response('GitHub refused the Storage App\n', { status: 503 }) }),
+			1000,
+			AT,
+		);
+		expect(obs.healthz).toMatchObject({ ok: false, status: 503, error: 'HTTP 503' });
+		expect(obs.healthzReason).toBe('refused-storage');
+	});
+
+	it('a 200 /healthz has its body cancelled, unread, and gives no reason', async () => {
+		let read = false;
+		let cancelled = false;
+		const body = new ReadableStream<Uint8Array>(
+			{
+				pull(c) {
+					read = true;
+					c.enqueue(new TextEncoder().encode('ok'));
+					c.close();
+				},
+				cancel() {
+					cancelled = true;
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		const obs = await observe(ENV, fakeFetch({ ...healthy, 'https://privatecrates.dev/healthz': () => new Response(body) }), 1000, AT);
+		expect(obs.healthz.ok).toBe(true);
+		expect(obs.healthzReason).toBeUndefined();
+		expect(read).toBe(false);
+		expect(cancelled).toBe(true);
+	});
+
 	it('network errors are failures with no status', async () => {
 		const obs = await observe(ENV, fakeFetch({}), 1000, AT);
 		expect(obs.healthz).toMatchObject({ ok: false, status: 0, error: 'network error' });

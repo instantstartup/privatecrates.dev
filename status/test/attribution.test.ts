@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, type ActiveIncident, type ComponentStatus, type Evaluation } from '../src/attribution.ts';
 import type { ComponentId } from '../src/model.ts';
-import { unavailable } from '../src/statuspage.ts';
+import type { HealthzReason } from '../src/healthz.ts';
+import { unavailable, type UpstreamSnapshot } from '../src/statuspage.ts';
 import { counts, observation, server, snapshot, upstreams } from './helpers.ts';
 
 function byId(ev: Evaluation): Record<ComponentId, ComponentStatus> {
@@ -91,6 +92,105 @@ describe('our own probes fail, upstream healthy: it is ours', () => {
 		expect(signin.state).toBe('outage');
 		expect(signin.cause).toBe('ours');
 		expect(signin.reasons.map((r) => r.kind)).toEqual(['ours', 'upstream']);
+	});
+});
+
+describe('/healthz 503 with a known reason: the server is up but does not know its tenants', () => {
+	const SERVER = ['reads', 'downloads', 'publishing', 'signin'] as const;
+	const WEBSITE = 'Account pages are unavailable until our server loads its registries';
+	const notReady = (reason: HealthzReason) =>
+		observation({ healthz: { ok: false, status: 503, ms: 20, error: 'HTTP 503' }, healthzReason: reason, server: undefined });
+
+	const cases: { reason: HealthzReason; body: string; github: UpstreamSnapshot; cause: 'ours' | 'upstream'; texts: string[]; website?: string[] }[] = [
+		{ reason: 'discovering', body: 'discovering tenants', github: snapshot('github'), cause: 'ours', texts: ['Our server is starting and loading its registries'] },
+		{ reason: 'refused-reader', body: 'GitHub refused the Reader App', github: snapshot('github'), cause: 'ours', texts: ["GitHub is refusing our server's Reader App"] },
+		// Our configuration: ours, whatever GitHub reports.
+		{ reason: 'refused-storage', body: 'GitHub refused the Storage App', github: githubApiIncident(), cause: 'ours', texts: ["GitHub is refusing our server's Storage App"] },
+		{ reason: 'discovery-failed', body: 'tenant discovery failed; see the log', github: snapshot('github'), cause: 'ours', texts: ['Our server cannot load its registries from GitHub'] },
+		{
+			reason: 'discovery-failed',
+			body: 'tenant discovery failed; see the log',
+			github: snapshot('github', { 'API Requests': 'degraded_performance' }),
+			cause: 'upstream',
+			// GitHub's reason once, then ours as evidence.
+			texts: ['GitHub API Requests reports degraded performance', 'Our server cannot load its registries from GitHub'],
+			// The account pages wait on the same discovery: GitHub's too, still only degraded.
+			website: ['GitHub API Requests reports degraded performance', WEBSITE],
+		},
+	];
+
+	for (const { reason, body, github, cause, texts, website } of cases) {
+		it(`${reason}, GitHub ${github.components.every((c) => c.status === 'operational') ? 'operational' : 'reporting a problem'}: ${cause}`, () => {
+			const ev = evaluate(notReady(reason), upstreams(github));
+			const c = byId(ev);
+			for (const id of SERVER) {
+				expect(c[id].state, id).toBe('outage');
+				expect(c[id].cause, id).toBe(cause);
+				expect(c[id].reasons.map((r) => r.text).slice(0, texts.length), id).toEqual(texts);
+				expect(c[id].reasons.find((r) => r.kind === 'ours')?.detail).toBe(`Health check: HTTP 503: ${body}`);
+			}
+			expect(c.website).toMatchObject({ state: 'degraded', cause });
+			expect(c.website.reasons.map((r) => r.text)).toEqual(website ?? [WEBSITE]);
+			expect(c.website.reasons.at(-1)).toEqual({ kind: 'ours', text: WEBSITE, detail: `Health check: HTTP 503: ${body}` });
+			expect(c.billing).toMatchObject({ state: 'operational', cause: 'none', reasons: [] });
+		});
+	}
+
+	it('an upstream-attributed discovery failure lists GitHub’s reason once', () => {
+		const ev = evaluate(notReady('discovery-failed'), upstreams(snapshot('github', { 'API Requests': 'degraded_performance' })));
+		for (const id of SERVER) expect(byId(ev)[id].reasons.map((r) => r.kind), id).toEqual(['upstream', 'ours']);
+	});
+
+	it('a discovery failure is GitHub’s even when our error rate is normal, its reason listed once', () => {
+		const obs = { ...notReady('discovery-failed'), server: server(counts(1000, 2)) };
+		const signin = byId(evaluate(obs, upstreams(githubApiIncident()))).signin;
+		expect(signin).toMatchObject({ state: 'outage', cause: 'upstream', notes: [] });
+		expect(signin.reasons.map((r) => r.kind)).toEqual(['upstream', 'ours']);
+	});
+
+	it('the website takes a discovery failure as GitHub’s through any dependency the server calls, still degraded', () => {
+		const gh = snapshot('github', { 'Git Operations': 'major_outage' });
+		const c = byId(evaluate(notReady('discovery-failed'), upstreams(gh)));
+		// Only publishing calls Git Operations; reads does not, so its failure stays ours.
+		expect(c.reads).toMatchObject({ state: 'outage', cause: 'ours' });
+		expect(c.publishing).toMatchObject({ state: 'outage', cause: 'upstream' });
+		expect(c.website).toMatchObject({ state: 'degraded', cause: 'upstream' });
+		expect(c.website.reasons.map((r) => [r.kind, r.text.startsWith('GitHub Git Operations')])).toEqual([
+			['upstream', true],
+			['ours', false],
+		]);
+	});
+
+	it('a discovery failure stays ours when only a dependency we never call is in trouble', () => {
+		const gh = snapshot('github', { Actions: 'degraded_performance' }, [{ name: 'Actions', components: ['Actions'] }]);
+		const publishing = byId(evaluate(notReady('discovery-failed'), upstreams(gh))).publishing;
+		expect(publishing).toMatchObject({ state: 'outage', cause: 'ours' });
+		expect(publishing.reasons.map((r) => r.kind)).toEqual(['ours', 'upstream']);
+	});
+
+	it('a discovery failure stays ours when GitHub’s page cannot be read', () => {
+		const gh = unavailable('github', 'https://www.githubstatus.com', '2026-09-27T14:30:00Z', 'timeout');
+		expect(byId(evaluate(notReady('discovery-failed'), upstreams(gh))).signin).toMatchObject({ state: 'outage', cause: 'ours' });
+	});
+
+	it('the website’s /api/status check still applies', () => {
+		const obs = { ...notReady('discovering'), apiStatus: { ok: false, status: 500, ms: 20, error: 'HTTP 500' } };
+		const website = byId(evaluate(obs, upstreams())).website;
+		expect(website.state).toBe('degraded');
+		expect(website.reasons.map((r) => r.text)).toEqual([WEBSITE, 'Our server is answering with errors']);
+	});
+
+	it('a failing /api/status stays ours when GitHub explains the discovery failure', () => {
+		const obs = { ...notReady('discovery-failed'), apiStatus: { ok: false, status: 500, ms: 20, error: 'HTTP 500' } };
+		const c = byId(evaluate(obs, upstreams(snapshot('github', { 'API Requests': 'degraded_performance' }))));
+		expect(c.website).toMatchObject({ state: 'degraded', cause: 'ours' });
+		expect(c.website.reasons.map((r) => r.text)).toEqual([
+			WEBSITE,
+			'Our server is answering with errors',
+			'GitHub API Requests reports degraded performance',
+		]);
+		// The components without a failing probe of their own are still GitHub's.
+		expect(c.signin).toMatchObject({ cause: 'upstream' });
 	});
 });
 
