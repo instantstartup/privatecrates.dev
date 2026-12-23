@@ -5,7 +5,7 @@ mod common;
 use common::{Harness, cookie, error_code};
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::records::Accepted;
-use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID};
+use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID, StorageSelection};
 use serde_json::{Value, json};
 
 /// A signed-in admin of the harness's `acme` organisation.
@@ -435,6 +435,66 @@ async fn onboarding_checklist() {
     assert_eq!(response.status(), 404);
     let response = h.api_get("/api/orgs/globex/onboarding", "").await;
     assert_eq!(response.status(), 401);
+}
+
+#[tokio::test]
+async fn onboarding_storage_app_sees_wrong_repositories() {
+    let h = Harness::start().await;
+    let globex = h.fake.add_org_without_apps("globex");
+    h.fake.add_repo(&globex, "web");
+    h.fake.add_repo(&globex, "api");
+    h.fake.install_app(&globex, READER_APP_ID);
+    h.fake.install_app(&globex, STORAGE_APP_ID);
+    let admin_token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&admin_token, &globex, "admin");
+    let admin = h.sign_in(&admin_token).await;
+    let storage_app = || async {
+        let response = h.api_get("/api/orgs/globex/onboarding", &admin).await;
+        assert_eq!(response.status(), 200);
+        let doc = response.json::<Value>().await.unwrap();
+        assert_eq!(doc["steps"][2]["id"], "storage_app");
+        doc["steps"][2].clone()
+    };
+    let settings = format!(
+        "{}/organizations/globex/settings/installations/{}",
+        h.fake.url, globex.storage_installation
+    );
+
+    h.fake
+        .set_storage_selection(&globex, StorageSelection::NoRepository);
+    assert_eq!(
+        storage_app().await,
+        json!({
+            "id": "storage_app",
+            "status": "todo",
+            "warning": "The storage App is installed but can see no repository. It needs the storage repository, and \
+                        only that one.",
+            "detail": "Open the installation's settings, choose Repository access → Only select repositories, and \
+                       select the storage repository.",
+            "action_url": settings,
+        })
+    );
+
+    h.fake
+        .set_storage_selection(&globex, StorageSelection::AllRepositories);
+    assert_eq!(
+        storage_app().await,
+        json!({
+            "id": "storage_app",
+            "status": "todo",
+            "warning": "The storage App can see 3 repositories. It has write access, so it must see the storage \
+                        repository alone.",
+            "detail": "Open the installation's settings, choose Repository access → Only select repositories, and \
+                       select only globex/crates-store.",
+            "action_url": settings,
+        })
+    );
+
+    h.fake
+        .set_storage_selection(&globex, StorageSelection::StorageRepo);
+    let step = storage_app().await;
+    assert_eq!(step["status"], "done");
+    assert_eq!(step.get("warning"), None);
 }
 
 #[tokio::test]
