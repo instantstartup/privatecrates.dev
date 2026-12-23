@@ -174,7 +174,7 @@ async fn a_free_organisation_needs_no_subscription() {
 }
 
 #[tokio::test]
-async fn over_the_limit_without_a_subscription_is_inactive() {
+async fn over_the_limit_before_the_trial_is_told_to_start_it() {
     let (h, _stripe) = start().await;
     let (session, repo, reader) = setup_large(&h).await;
 
