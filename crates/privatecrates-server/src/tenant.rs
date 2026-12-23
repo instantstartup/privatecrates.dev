@@ -2,7 +2,7 @@
 //!
 //! There is no database. Tenants come from our Apps' installations; each tenant's settings, owners and index come
 //! from its storage repository. The repository's tree is refreshed with conditional requests, and blobs are cached
-//! by sha forever, because a git blob sha names its content.
+//! by repository and sha forever, because a git blob sha names its content.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -119,12 +119,15 @@ pub const TENANT_CONCURRENCY: usize = 4;
 /// How many of one registry's files are fetched at once.
 const BLOB_CONCURRENCY: usize = 8;
 
-/// Blobs by sha, shared by all tenants. A blob sha is a hash of the content, so entries never go stale.
-pub type BlobCache = moka::future::Cache<String, Bytes>;
+/// Blobs by storage repository ID and sha. A blob sha is a hash of the content, so entries never go stale. Keyed by
+/// repository, not by sha alone, because requests missing one key share one fetch and its error: a fetch made with
+/// one tenant's installation must not fail another tenant's request.
+pub type BlobCache = moka::future::Cache<BlobKey, Bytes>;
+pub type BlobKey = (u64, String);
 
 pub fn blob_cache() -> BlobCache {
     moka::future::Cache::builder()
-        .weigher(|_: &String, v: &Bytes| u32::try_from(v.len()).unwrap_or(u32::MAX))
+        .weigher(|_: &BlobKey, v: &Bytes| u32::try_from(v.len()).unwrap_or(u32::MAX))
         .max_capacity(256 * 1024 * 1024)
         .build()
 }
@@ -321,6 +324,10 @@ impl Tenant {
         Ok(Some((sha, content)))
     }
 
+    fn blob_key(&self, sha: &str) -> BlobKey {
+        (self.storage_repo_id, sha.to_owned())
+    }
+
     /// Records a write we made, so reads see it without waiting for the next refresh.
     pub async fn record_write(&self, blobs: &BlobCache, path: &str, sha: String, content: Bytes) {
         if let Some(name) = owner_name(path)
@@ -332,7 +339,7 @@ impl Tenant {
                 .owners
                 .insert(name, owner);
         }
-        blobs.insert(sha.clone(), content).await;
+        blobs.insert(self.blob_key(&sha), content).await;
         let mut snapshot = self.snapshot.write().expect("snapshot lock");
         snapshot.files.insert(path.to_owned(), sha);
         // Our own commit changed the tree, so the next conditional refresh must not be skipped.
@@ -399,7 +406,7 @@ async fn blob(
     sha: &str,
 ) -> Result<Bytes, GitHubError> {
     blobs
-        .try_get_with(sha.to_owned(), async {
+        .try_get_with(tenant.blob_key(sha), async {
             let token = tenant.storage_token(gh).await?;
             gh.blob(&token, &tenant.storage_repo, sha).await
         })
@@ -938,5 +945,19 @@ pub(crate) mod tests {
         .await;
         assert_eq!(t.owner("A").unwrap().repository_id, 5);
         assert_eq!(t.file_sha("owners/a.toml").as_deref(), Some("s1"));
+    }
+
+    #[tokio::test]
+    async fn blobs_are_cached_per_storage_repository() {
+        let a = tenant("acme");
+        let b = Tenant {
+            storage_repo_id: 201,
+            ..tenant("globex")
+        };
+        let blobs = blob_cache();
+        a.record_write(&blobs, "index/a", "s1".into(), Bytes::from_static(b"a"))
+            .await;
+        assert!(blobs.contains_key(&a.blob_key("s1")));
+        assert!(!blobs.contains_key(&b.blob_key("s1")));
     }
 }

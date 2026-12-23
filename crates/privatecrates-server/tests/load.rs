@@ -111,8 +111,7 @@ fn seed(fake: &FakeGitHub, org: &Org, size: &Size) -> Vec<u64> {
     for n in 0..size.crates_per_org {
         let name = crate_name(n);
         let r = n / CRATES_PER_REPO;
-        // Each owners file differs, so start-up fetches one blob per crate. Identical blobs fetched at once may each
-        // miss the blob cache, which would make the call count depend on timing.
+        // Each owners file differs, so start-up fetches one blob per crate.
         let owner = format!(
             "# {name}\nrepository_id = {}\nrepository = \"{}/lib{r}\"\npublish_workflows = [\"release.yml\"]\n",
             repos[r], org.login
