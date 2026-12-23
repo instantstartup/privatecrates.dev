@@ -674,35 +674,34 @@ fn plan_step(
                 &date(subscription.and_then(Subscription::reads_until)),
             );
             // Without billing, what to do and what still works are one sentence.
-            let action = if !billing.enabled() {
-                return Step::new(
-                    "plan",
-                    false,
-                    format!("{members} members: billing is not set up on this server, so {works}"),
-                );
-            } else if !terms_accepted {
-                let then = if plan.trial_available {
-                    format!("to start your {} free trial, no card needed", trial_length(billing.trial_days()))
-                } else {
-                    "before subscribing".to_owned()
-                };
-                format!(
-                    "An admin must accept the PrivateCrates terms, version {TERMS_VERSION}, at {}, {then}.",
-                    state.config.terms_url()
-                )
-            } else if plan.trial_available {
-                format!(
-                    "Start your {} free trial, no card needed. After it, ${} a month.",
-                    trial_length(billing.trial_days()),
-                    billing.monthly_price_usd(plan.members)
-                )
+            let detail = if !billing.enabled() {
+                format!("{members} members: billing is not set up on this server, so {works}")
             } else {
-                format!(
-                    "The subscription is {}. Subscribe with a card to keep using the registry.",
-                    subscription.map_or("over", |s| s.status.as_str()).replace('_', " ")
-                )
+                let action = if !terms_accepted {
+                    let then = if plan.trial_available {
+                        format!("to start your {} free trial, no card needed", trial_length(billing.trial_days()))
+                    } else {
+                        "before subscribing".to_owned()
+                    };
+                    format!(
+                        "An admin must accept the PrivateCrates terms, version {TERMS_VERSION}, at {}, {then}.",
+                        state.config.terms_url()
+                    )
+                } else if plan.trial_available {
+                    format!(
+                        "Start your {} free trial, no card needed. After it, ${} a month.",
+                        trial_length(billing.trial_days()),
+                        billing.monthly_price_usd(plan.members)
+                    )
+                } else {
+                    format!(
+                        "The subscription is {}. Subscribe with a card to keep using the registry.",
+                        subscription.map_or("over", |s| s.status.as_str()).replace('_', " ")
+                    )
+                };
+                format!("{members} members: {works} {action}")
             };
-            (false, format!("{members} members: {works} {action}"))
+            (false, detail)
         }
     };
     Step {
