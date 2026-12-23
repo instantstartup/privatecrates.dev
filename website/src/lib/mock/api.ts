@@ -114,6 +114,8 @@ interface OrgModel {
 	termsAccepted?: boolean;
 	/** The signed-in user's own account: always free, and they alone administer it. */
 	personal?: boolean;
+	/** The storage App is installed but can see this many repositories, not the storage repository alone. */
+	storageRepos?: number;
 }
 
 interface State {
@@ -238,7 +240,13 @@ function orgsFor(scenario: Scenario): OrgModel[] {
 					sub: { status: 'canceled', trialEnd: -3, periodEnd: -3, card: false },
 					trialUsed: true
 				}),
-				model(107, 'soylent', { role, members: 6, done: ['reader_app'], slug: null })
+				model(107, 'soylent', {
+					role,
+					members: 6,
+					done: ['reader_app', 'storage_repo'],
+					slug: null,
+					storageRepos: 4
+				})
 			];
 		}
 	}
@@ -438,7 +446,17 @@ function onboarding(o: OrgModel): Onboarding {
 			gh('storage_repo', {
 				detail: `Create a private repository, e.g. ${o.login}/crates-store, and enable immutable releases in Settings → General → Releases.`
 			}),
-			gh('storage_app'),
+			gh(
+				'storage_app',
+				o.storageRepos === undefined
+					? {}
+					: {
+							warning: `The storage App can see ${o.storageRepos} repositories. It has write access, so it must see the storage repository alone.`,
+							// As the server sends it: the installation's settings, not the mock's way back.
+							action_url: `https://github.com/organizations/${o.login}/settings/installations/${o.id}`,
+							detail: `Open the installation's settings, choose Repository access → Only select repositories, and select only ${o.login}/crates-store.`
+						}
+			),
 			{
 				id: 'settings',
 				status: status(o.slug !== null, true),

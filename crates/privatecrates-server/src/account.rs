@@ -17,6 +17,7 @@ use axum::{
     routing::{get, post},
 };
 use bytes::Bytes;
+use futures_util::future::try_join_all;
 use privatecrates_common::TERMS_VERSION;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -28,13 +29,15 @@ use crate::{
     billing::{self, OrgPlan, Plan, Subscription, trial_length},
     compliance,
     error::ApiError,
-    github::{
-        Account, AppKind, Conditional, FileWrite, GitHubError, Membership, Organization, Repo, User,
-    },
+    github::{Account, AppKind, FileWrite, GitHubError, Membership, Organization, Repo, User},
     records::{self, Acceptance, Via},
     session::{self, Session, clear_session_cookie},
     tenant::{SETTINGS_PATH, Tenant, is_reserved, slug_is_valid},
 };
+
+mod storage_step;
+
+use storage_step::{Links, StorageApp, StorageSeen, lookalike, settings_checks, storage_app_step};
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
@@ -281,13 +284,16 @@ async fn admin(state: &AppState, session: &Session, org: &str) -> Result<Members
     Ok(membership)
 }
 
-/// The storage App's installation token for an organisation or personal account, and the repositories it is
-/// installed on, if it is installed there.
-async fn storage(
-    state: &AppState,
-    org: &str,
-    personal: bool,
-) -> Result<Option<(String, Vec<Repo>)>, ApiError> {
+/// The storage App's installation on an organisation or personal account.
+struct Storage {
+    installation: u64,
+    token: String,
+    /// The repositories it is installed on.
+    repos: Vec<Repo>,
+}
+
+/// The storage App's installation on an organisation or personal account, if it is installed there.
+async fn storage(state: &AppState, org: &str, personal: bool) -> Result<Option<Storage>, ApiError> {
     let Some(installation) = state
         .gh
         .account_installation(AppKind::Storage, org, personal)
@@ -300,7 +306,37 @@ async fn storage(
         .installation_token(AppKind::Storage, installation.id)
         .await?;
     let repos = state.gh.installation_repositories(&token).await?;
-    Ok(Some((token, repos)))
+    Ok(Some(Storage {
+        installation: installation.id,
+        token,
+        repos,
+    }))
+}
+
+/// What the storage App sees: when not exactly one repository, which of them looks like the storage repository.
+async fn storage_seen(state: &AppState, storage: Storage) -> Result<StorageSeen, ApiError> {
+    let lookalike = if storage.repos.len() == 1 {
+        None
+    } else {
+        let checks = settings_checks(&storage.repos);
+        let found = try_join_all(
+            checks
+                .iter()
+                .map(|repo| has_settings(state, &storage.token, repo)),
+        )
+        .await?;
+        let with_settings: Vec<u64> = checks
+            .iter()
+            .zip(found)
+            .filter_map(|(repo, found)| found.then_some(repo.id))
+            .collect();
+        lookalike(&storage.repos, |repo| with_settings.contains(&repo.id)).cloned()
+    };
+    Ok(StorageSeen {
+        installation_id: storage.installation,
+        repos: storage.repos,
+        lookalike,
+    })
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq)]
@@ -315,6 +351,9 @@ enum Status {
 struct Step {
     id: &'static str,
     status: Status,
+    /// A prominent explanation, shown above the detail: something set up wrongly that the admin must change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -327,8 +366,16 @@ impl Step {
         Self {
             id,
             status: if done { Status::Done } else { Status::Todo },
+            warning: None,
             detail: (!done).then(|| todo.into()),
             action_url: None,
+        }
+    }
+
+    fn warning(self, warning: String) -> Self {
+        Self {
+            warning: Some(warning),
+            ..self
         }
     }
 
@@ -348,19 +395,21 @@ impl Step {
     }
 }
 
-/// Whether the storage repository has a settings file.
+/// Whether a repository holds a settings file at its root. It reads the root alone: the repository may be any of the
+/// organisation's, however large.
 async fn has_settings(state: &AppState, token: &str, repo: &Repo) -> Result<bool, ApiError> {
-    let tree = match state
+    let root = match state
         .gh
-        .tree(token, &repo.full_name, &repo.default_branch, None)
+        .root_entries(token, &repo.full_name, &repo.default_branch)
         .await
     {
-        Ok(Conditional::Modified { value, .. }) => value,
-        Ok(Conditional::NotModified) => return Ok(false),
+        Ok(root) => root,
         Err(GitHubError::NotFound) => return Ok(false),
         Err(e) => return Err(e.into()),
     };
-    Ok(tree.tree.iter().any(|e| e.path == SETTINGS_PATH))
+    Ok(root
+        .iter()
+        .any(|e| e.path == SETTINGS_PATH && e.kind == "blob"))
 }
 
 /// Where an organisation installs one of our Apps.
@@ -374,10 +423,9 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let org = &membership.organization;
     let config = &state.config;
     let github = config.github_web.as_str().trim_end_matches('/');
-    let install = |app: &str| install_url(config, app);
     let mut tenant = state.tenants.by_org(org.id)?;
-    let (reader, storage_repos, settings_file, suggested_repo) = match &tenant {
-        Some(_) => (true, Some(1), true, None),
+    let (reader, storage_app, settings_file, suggested_repo) = match &tenant {
+        Some(_) => (true, StorageApp::Registered, true, None),
         None => {
             let reader = state
                 .gh
@@ -385,8 +433,8 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
                 .await?;
             let storage = storage(state, &org.login, membership.personal).await?;
             let settings_file = match &storage {
-                Some((token, repos)) if repos.len() == 1 => {
-                    has_settings(state, token, &repos[0]).await?
+                Some(storage) if storage.repos.len() == 1 => {
+                    has_settings(state, &storage.token, &storage.repos[0]).await?
                 }
                 _ => false,
             };
@@ -405,12 +453,11 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
                 }
                 _ => None,
             };
-            (
-                reader.is_some(),
-                storage.map(|(_, repos)| repos.len()),
-                settings_file,
-                suggested_repo,
-            )
+            let storage_app = match storage {
+                Some(storage) => StorageApp::Installed(storage_seen(state, storage).await?),
+                None => StorageApp::NotInstalled,
+            };
+            (reader.is_some(), storage_app, settings_file, suggested_repo)
         }
     };
     // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook).
@@ -418,13 +465,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         state.discover().await?;
         tenant = state.tenants.by_org(org.id)?;
     }
-    let storage_ready = storage_repos == Some(1);
-    let storage_detail = match storage_repos {
-        Some(n) if n > 1 => format!(
-            "The storage App is installed on {n} repositories. Install it on the storage repository only."
-        ),
-        _ => "Install the storage App on the storage repository only.".into(),
-    };
+    let storage_ready = storage_app.ready();
     let settings = match &tenant {
         Some(_) => Step::new("settings", true, ""),
         None if !(reader && storage_ready) => {
@@ -441,17 +482,23 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let plan = state.plan(org.id, &org.login, membership.personal).await;
     let terms_accepted = state.terms.accepted(org.id).await;
     let mut steps = vec![
-        Step::new("reader_app", reader, "Install the reader App on the organisation.")
-            .action(install(&config.reader_app_slug)),
+        Step::new(
+            "reader_app",
+            reader,
+            "Install the reader App on the organisation.",
+        )
+        .action(install_url(config, &config.reader_app_slug)),
         storage_repo_step(config, org, storage_ready, suggested_repo.as_ref()),
-        Step::new("storage_app", storage_ready, storage_detail).action(match &suggested_repo {
-            // Pre-selects the organisation and the storage repository on GitHub's install page.
-            Some(repo) => format!(
-                "{github}/apps/{}/installations/new/permissions?suggested_target_id={}&repository_ids[]={}",
-                config.storage_app_slug, org.id, repo.id
-            ),
-            None => install(&config.storage_app_slug),
-        }),
+        storage_app_step(
+            &Links {
+                github,
+                storage_app_slug: &config.storage_app_slug,
+            },
+            org,
+            membership.personal,
+            &storage_app,
+            suggested_repo.as_ref(),
+        ),
         settings,
         plan_step(state, &plan, membership.personal, terms_accepted),
     ];
@@ -573,6 +620,7 @@ fn plan_step(state: &AppState, plan: &OrgPlan, personal: bool, terms_accepted: b
     Step {
         id: "plan",
         status: if done { Status::Done } else { Status::Todo },
+        warning: None,
         detail: Some(detail),
         action_url: None,
     }
@@ -733,7 +781,7 @@ async fn settings(
     let storage_not_ready = || ApiError::StorageNotReady {
         org: org.login.clone(),
     };
-    let (token, repos) = storage(&state, &org.login, membership.personal)
+    let Storage { token, repos, .. } = storage(&state, &org.login, membership.personal)
         .await?
         .ok_or_else(storage_not_ready)?;
     let [repo]: [Repo; 1] = repos.try_into().map_err(|_| storage_not_ready())?;

@@ -781,6 +781,20 @@ struct Web {
     codes: HashMap<String, String>,
     /// Organisation ID → members beyond the users added with [`FakeGitHub::add_member`].
     other_members: HashMap<u64, u64>,
+    /// Organisation ID → the repositories its storage App installation was given, when not its storage repository.
+    storage_selection: HashMap<u64, StorageSelection>,
+}
+
+/// The repositories an organisation's storage App installation can see, as its admin chose them on GitHub.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StorageSelection {
+    /// Only the storage repository, as the setup checklist asks.
+    #[default]
+    StorageRepo,
+    /// Selected repositories, with none selected.
+    NoRepository,
+    /// All of the organisation's repositories.
+    AllRepositories,
 }
 
 impl FakeGitHub {
@@ -857,6 +871,11 @@ impl FakeGitHub {
             org.storage_installation
         };
         self.world().web.uninstalled.remove(&installation);
+    }
+
+    /// Changes which repositories `org`'s storage App installation can see.
+    pub fn set_storage_selection(&self, org: &Org, selection: StorageSelection) {
+        self.world().web.storage_selection.insert(org.id, selection);
     }
 
     /// Makes the user holding `token` a member of `org` with `role` (`admin` or `member`).
@@ -1198,13 +1217,23 @@ fn installation_app(w: &World, installation: u64) -> Option<(u64, &Org)> {
     })
 }
 
-/// The repositories an installation covers: the storage App only its storage repository; the reader App all.
+/// The repositories an installation covers: the storage App those of its [`StorageSelection`]; the reader App all.
 fn installation_repos(w: &World, installation: u64) -> Vec<u64> {
     let Some((app, org)) = installation_app(w, installation) else {
         return Vec::new();
     };
     if app == STORAGE_APP_ID {
-        return vec![org.storage_repo];
+        match w
+            .web
+            .storage_selection
+            .get(&org.id)
+            .copied()
+            .unwrap_or_default()
+        {
+            StorageSelection::StorageRepo => return vec![org.storage_repo],
+            StorageSelection::NoRepository => return Vec::new(),
+            StorageSelection::AllRepositories => {}
+        }
     }
     let mut ids: Vec<u64> = w
         .repos
@@ -1569,10 +1598,18 @@ async fn collaborator_permission(
     .into_response()
 }
 
+#[derive(Deserialize)]
+struct TreeQuery {
+    recursive: Option<String>,
+}
+
+/// A branch's tree: with `recursive`, every file; without it, as on GitHub, the root's entries alone, each directory
+/// one `tree` entry.
 async fn tree(
     State(fake): State<FakeGitHub>,
     headers: HeaderMap,
     Path((owner, name, _branch)): Path<(String, String, String)>,
+    Query(query): Query<TreeQuery>,
 ) -> Response {
     let w = fake.world();
     let (repo, _) = match storage_access(&w, &headers, &owner, &name) {
@@ -1591,10 +1628,27 @@ async fn tree(
     {
         return StatusCode::NOT_MODIFIED.into_response();
     }
-    let tree: Vec<Value> = files
-        .iter()
-        .map(|(path, sha)| json!({ "path": path, "type": "blob", "sha": sha }))
-        .collect();
+    let tree: Vec<Value> = if query.recursive.is_some() {
+        files
+            .iter()
+            .map(|(path, sha)| json!({ "path": path, "type": "blob", "sha": sha }))
+            .collect()
+    } else {
+        let mut root = BTreeMap::new();
+        for (path, sha) in files.iter() {
+            match path.split_once('/') {
+                Some((dir, _)) => root.insert(
+                    dir.to_owned(),
+                    json!({ "path": dir, "type": "tree", "sha": hex::encode(Sha256::digest(dir)) }),
+                ),
+                None => root.insert(
+                    path.clone(),
+                    json!({ "path": path, "type": "blob", "sha": sha }),
+                ),
+            };
+        }
+        root.into_values().collect()
+    };
     (
         [(header::ETAG, etag)],
         Json(json!({ "tree": tree, "truncated": false })),

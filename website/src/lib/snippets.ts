@@ -272,6 +272,8 @@ export interface PromptStep {
 	id: string;
 	status: 'done' | 'todo' | 'blocked';
 	action_url?: string;
+	/** Set when something already set up is wrong: then `action_url` changes it rather than installing. */
+	warning?: string;
 }
 
 export interface SetupPromptInput {
@@ -351,7 +353,11 @@ export function setupPrompt({
 		items.push(
 			`Create the storage repository with my gh login, and turn on immutable releases:\n   ${storageRepoCommands(org).replace(/\n/g, '\n   ')}`
 		);
-	if (todo('storage_app'))
+	if (todo('storage_app') && step('storage_app')?.warning)
+		items.push(
+			`Stop and ask me to change the PrivateCrates storage App's repository access to the storage repository only (Repository access → Only select repositories): ${link('storage_app')}`
+		);
+	else if (todo('storage_app'))
 		items.push(
 			`Stop and ask me to install the PrivateCrates storage App on ${makeRepo ? `${org}/${STORAGE_REPO}` : 'the storage repository'} only ("Only select repositories"): ${link('storage_app')}`
 		);

@@ -45,9 +45,12 @@ ORG=pc-launch-check
 - [ ] 2.3 Storage repository: use the step's link to create a private `crates-store` repository, then in its
       *Settings → General → Releases* turn on **immutable releases**. **Expect:** the step turns done.
 - [ ] 2.4 Storage App, the wrong way first (PC-13): install it on **all repositories**. **Expect:** the step stays
-      open and says "The storage App is installed on N repositories. Install it on the storage repository only."
-      Then change the installation to **only** `crates-store`. **Expect:** the step turns done. **Send back:** the
-      text if it differs, or if the step turned done on all repositories.
+      open under a callout saying "The storage App can see N repositories. It has write access, so it must see the
+      storage repository alone.", then "Open the installation's settings, choose Repository access → Only select
+      repositories, and select only `$ORG`/crates-store.", and its button, "Change the storage App’s repository
+      access on GitHub", opens the installation's settings. Then change the installation to **only** `crates-store`.
+      **Expect:** the step turns done. **Send back:** the text if it differs, or if the step turned done on all
+      repositories.
 - [ ] 2.5 Registry name and terms: choose a slug, tick the terms checkbox. **Expect:** the checkbox names the paid
       terms version and links to the paid terms; the registry is created; `crates-store` gets a commit of
       `privatecrates.toml`, by the storage App, marked **Verified**.

@@ -12,6 +12,7 @@
 		type Terms
 	} from '$lib/api';
 	import AgentPrompt from '$lib/components/AgentPrompt.svelte';
+	import Callout from '$lib/components/Callout.svelte';
 	import { FREE_MEMBER_LIMIT, TRIAL_MONTHS } from '$lib/site';
 	import { setupPrompt } from '$lib/snippets';
 	import ErrorNotice from './ErrorNotice.svelte';
@@ -69,6 +70,13 @@
 			title: 'Install the storage App on that repository',
 			body: 'Choose “Only select repositories” and pick the storage repository alone. The App writes releases and index files there, and nowhere else.',
 			action: 'Install the storage App on GitHub'
+		},
+		// The storage App is installed but sees the wrong repositories: its step's warning says so, and its link opens
+		// the installation's settings rather than a new installation.
+		storageAppAccess: {
+			title: 'Give the storage App that repository alone',
+			body: 'Choose “Only select repositories” and pick the storage repository alone. The App writes releases and index files there, and nowhere else.',
+			action: 'Change the storage App’s repository access on GitHub'
 		},
 		settings: {
 			title: 'Choose your registry name',
@@ -149,6 +157,7 @@
 	function stepCopy(step: Step): StepCopy {
 		if (step.id === 'plan' || step.id === 'subscription') return planCopy(step);
 		if (step.id === 'settings' && terms) return copy.settingsWithTerms;
+		if (step.id === 'storage_app' && step.warning) return copy.storageAppAccess;
 		return (
 			copy[step.id] ?? {
 				title: step.id.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()),
@@ -271,6 +280,9 @@
 						<!-- The server's detail is organisation-specific; our own copy covers the rest. -->
 						{@const text =
 							step.detail && (step.id !== 'settings' || step.status === 'blocked') ? step.detail : c.body}
+						{#if step.warning}
+							<Callout tone="warn" role="alert"><p>{step.warning}</p></Callout>
+						{/if}
 						{#if text}<p>{text}</p>{/if}
 					{/if}
 

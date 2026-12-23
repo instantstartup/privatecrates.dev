@@ -964,6 +964,34 @@ impl GitHub {
         Ok(Conditional::Modified { value, etag })
     }
 
+    /// The entries at the root of a branch, one level deep: what it costs is bounded by the root's size, where
+    /// [`Self::tree`] reads every file in the repository. A repository with no commits has none.
+    pub async fn root_entries(
+        &self,
+        token: &str,
+        repo: &str,
+        branch: &str,
+    ) -> Result<Vec<TreeEntry>, GitHubError> {
+        let response = self
+            .request(
+                Method::GET,
+                &format!("/repos/{repo}/git/trees/{branch}"),
+                token,
+            )
+            .send_via(self)
+            .await?;
+        if response.status() == StatusCode::CONFLICT {
+            return Ok(Vec::new());
+        }
+        let tree: Tree = json(response).await?;
+        if tree.truncated {
+            return Err(GitHubError::Unexpected {
+                reason: "a repository's root has more entries than GitHub lists at once".into(),
+            });
+        }
+        Ok(tree.tree)
+    }
+
     pub async fn blob(&self, token: &str, repo: &str, sha: &str) -> Result<Bytes, GitHubError> {
         #[derive(Deserialize)]
         struct Blob {

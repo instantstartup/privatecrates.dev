@@ -178,7 +178,7 @@ For an org the user belongs to. Each step is `done`, `todo` or `blocked`, with a
   "steps": [
     { "id": "reader_app", "status": "done", "action_url": "https://github.com/apps/privatecrates-reader/installations/new" },
     { "id": "storage_repo", "status": "todo", "detail": "Create a private repository, e.g. acme/crates-store, and enable immutable releases in Settings → General → Releases.", "action_url": "https://github.com/organizations/acme/repositories/new" },
-    { "id": "storage_app", "status": "todo", "action_url": "https://github.com/apps/privatecrates-storage/installations/new" },
+    { "id": "storage_app", "status": "todo", "warning": "The storage App can see 3 repositories. It has write access, so it must see the storage repository alone.", "detail": "Open the installation's settings, choose Repository access → Only select repositories, and select only acme/crates-store.", "action_url": "https://github.com/organizations/acme/settings/installations/12345" },
     { "id": "settings", "status": "todo", "detail": "Choose your registry name." },
     { "id": "plan", "status": "todo", "detail": "12 members: start your 3-month free trial, no card needed." }
   ],
@@ -187,6 +187,12 @@ For an org the user belongs to. Each step is `done`, `todo` or `blocked`, with a
 }
 ```
 Only org admins can act; members see the same checklist with `blocked` steps and a note to ask an admin.
+
+A step may carry a `warning`: something set up wrongly that the admin must change, shown prominently above its
+`detail`. Only `storage_app` sets one, when the storage App is installed but sees no repository or more than one (it
+has write access, so it must see the storage repository alone); its `action_url` is then the installation's settings
+on GitHub, and its `detail` names the repository to select when exactly one it sees is named `crates-store` or holds
+`privatecrates.toml`.
 
 ### `POST /api/orgs/{org}/settings` `{"slug": "acme", "accept_terms": "2026-11-01", "allow_manual_publish": false}`
 Admin only. `allow_manual_publish` (optional, default `false`) is the admin's choice of whether crates may also be
