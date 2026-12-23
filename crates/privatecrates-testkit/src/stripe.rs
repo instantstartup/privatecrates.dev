@@ -144,6 +144,7 @@ impl FakeStripe {
             "trial_end": (status == "trialing").then_some(now + 14 * DAY),
             "ended_at": null,
             "default_payment_method": null,
+            "pause_collection": null,
             "items": { "data": [{ "id": format!("si_{n}"), "quantity": 1, "current_period_end": now + 30 * DAY }] },
             "metadata": metadata,
         }));
@@ -249,7 +250,7 @@ impl FakeStripe {
         self.world().customers.clone()
     }
 
-    /// The form parameters of every subscription created through the API.
+    /// The form parameters of every subscription created or updated through the API.
     pub fn subscription_requests(&self) -> Vec<HashMap<String, String>> {
         self.world().subscription_requests.clone()
     }
@@ -322,7 +323,7 @@ fn router(fake: FakeStripe) -> Router {
         )
         .route(
             "/v1/subscriptions/{id}",
-            get(subscription).post(update_subscription_quantity),
+            get(subscription).post(update_subscription),
         )
         .route("/v1/checkout/sessions", post(create_checkout))
         .route("/v1/billing_portal/sessions", post(create_portal))
@@ -536,6 +537,7 @@ async fn create_subscription(
             "trial_end": trial_end,
             "ended_at": null,
             "default_payment_method": null,
+            "pause_collection": null,
             "items": { "data": [{
                 "id": format!("si_{n}"),
                 "quantity": form.get("items[0][quantity]").and_then(|q| q.parse::<u64>().ok()).unwrap_or(1),
@@ -622,8 +624,10 @@ async fn subscription(
     }
 }
 
-/// `POST /v1/subscriptions/{id}`: changes the quantity of the subscription's item, the one update we make.
-async fn update_subscription_quantity(
+/// `POST /v1/subscriptions/{id}`: the one update we make. It sets the item's quantity (`items[0][id]` and
+/// `items[0][quantity]`), pauses invoice collection (`pause_collection[behavior]=void`) or resumes it
+/// (`pause_collection=`, empty), or does both; a request with neither is refused, as Stripe refuses an empty update.
+async fn update_subscription(
     State(fake): State<FakeStripe>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -636,17 +640,38 @@ async fn update_subscription_quantity(
     let Some(index) = w.subscriptions.iter().position(|s| s["id"] == id) else {
         return error(StatusCode::NOT_FOUND, "No such subscription");
     };
-    let item = &w.subscriptions[index]["items"]["data"][0]["id"];
-    if form.get("items[0][id]").map(String::as_str) != item.as_str() {
-        return error(StatusCode::BAD_REQUEST, "No such subscription item");
-    }
-    let Some(quantity) = form
-        .get("items[0][quantity]")
-        .and_then(|q| q.parse::<u64>().ok())
-    else {
-        return error(StatusCode::BAD_REQUEST, "Invalid quantity");
+    let quantity = match form.get("items[0][quantity]") {
+        None => None,
+        Some(quantity) => {
+            let item = &w.subscriptions[index]["items"]["data"][0]["id"];
+            if form.get("items[0][id]").map(String::as_str) != item.as_str() {
+                return error(StatusCode::BAD_REQUEST, "No such subscription item");
+            }
+            let Ok(quantity) = quantity.parse::<u64>() else {
+                return error(StatusCode::BAD_REQUEST, "Invalid quantity");
+            };
+            Some(quantity)
+        }
     };
-    w.subscriptions[index]["items"]["data"][0]["quantity"] = json!(quantity);
+    let pause = match (
+        form.get("pause_collection[behavior]").map(String::as_str),
+        form.get("pause_collection").map(String::as_str),
+    ) {
+        (None, None) => None,
+        (Some("void"), None) => Some(json!({ "behavior": "void", "resumes_at": null })),
+        (None, Some("")) => Some(Value::Null),
+        _ => return error(StatusCode::BAD_REQUEST, "Invalid pause_collection"),
+    };
+    if quantity.is_none() && pause.is_none() {
+        return error(StatusCode::BAD_REQUEST, "Nothing to update");
+    }
+    let subscription = &mut w.subscriptions[index];
+    if let Some(quantity) = quantity {
+        subscription["items"]["data"][0]["quantity"] = json!(quantity);
+    }
+    if let Some(pause) = pause {
+        subscription["pause_collection"] = pause;
+    }
     w.subscription_requests.push(form.clone());
     let expand = form.get("expand[]").is_some_and(|e| e == "customer");
     let rendered = w.render(&w.subscriptions[index], expand);
