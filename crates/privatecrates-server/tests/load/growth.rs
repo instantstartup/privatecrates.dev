@@ -34,6 +34,10 @@ const _: () = assert!(
     "more crates may not cost more start-up calls on one installation"
 );
 
+/// How long each GitHub call takes when start-up is measured with GitHub's latency: its REST API answers in roughly
+/// 100 to 300 ms at the median.
+const GITHUB_LATENCY: Duration = Duration::from_millis(150);
+
 fn orgs(name: &'static str, orgs: usize) -> Size {
     Size {
         name,
@@ -229,6 +233,59 @@ async fn run(size: &Size) -> (Row, String) {
         "{table}"
     );
     (row, table)
+}
+
+const STARTUP_HEADER: &str = "| size | GitHub latency | organisations at once | App calls at once | start-up | per organisation | GitHub calls | App calls |\n|---|---|---|---|---|---|---|---|";
+
+/// Times the first discovery of `size` alone, with every GitHub call taking [`GITHUB_LATENCY`], prints its row and
+/// asserts it found every organisation; answers its GitHub calls and how many of those were App calls. The latencies
+/// of [`run`] are left out: with GitHub's latency they would time the fake's delay.
+async fn startup_with_latency(size: &Size) -> (usize, usize) {
+    let h = Harness::start_undiscovered(|_, _| {}).await;
+    let mut orgs = vec![h.org.clone()];
+    orgs.extend((1..size.orgs).map(|i| h.fake.add_org(&format!("org{i}"), &format!("org{i}"))));
+    for org in &orgs {
+        seed(&h.fake, org, size);
+    }
+    // Every path holds a `/`.
+    h.fake.slow_down("/", GITHUB_LATENCY);
+    h.fake.clear_calls();
+    let began = Instant::now();
+    let discovered = tokio::time::timeout(DISCOVERY_DEADLINE, h.state.discover()).await;
+    let startup = began.elapsed();
+    let calls = h.fake.calls();
+    let app_calls = calls.iter().filter(|c| c.contains(" /app/")).count();
+    let row = format!(
+        "{STARTUP_HEADER}\n| {} | {} | {} | {} | {} | {} | {} | {app_calls} |",
+        size.name,
+        ms(GITHUB_LATENCY),
+        h.fake.peak_in_flight("/installation/repositories"),
+        h.fake.peak_in_flight("/app/"),
+        ms(startup),
+        ms(startup / u32::try_from(size.orgs).unwrap()),
+        calls.len(),
+    );
+    println!("{row}");
+    assert!(matches!(discovered, Ok(Ok(()))), "{row}");
+    assert_eq!(h.state.tenants.all().unwrap().len(), size.orgs, "{row}");
+    (calls.len(), app_calls)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn startup_64_with_latency() {
+    // Held exactly, as the per-installation ratchets are: a wider start-up may not make more calls, and the App's
+    // are one token mint per organisation and one page of each installation list.
+    assert_eq!(
+        startup_with_latency(&orgs("64 orgs", 64)).await,
+        (1_538, 66),
+        "start-up's (GitHub calls, App calls) moved"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "on demand: see docs/load-test.md"]
+async fn startup_1000_with_latency() {
+    startup_with_latency(&orgs("1,000 orgs", 1_000)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
