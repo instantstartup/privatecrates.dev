@@ -134,27 +134,39 @@ pub fn mib(kib: Option<u64>) -> String {
     kib.map_or_else(|| "n/a".into(), |k| (k / 1024).to_string())
 }
 
+/// The p50 and p99 of `times`, `none` when there are none.
+pub fn p50_p99(times: &[Duration]) -> String {
+    let mut times = times.to_vec();
+    times.sort();
+    let Some(last) = times.len().checked_sub(1) else {
+        return "none".into();
+    };
+    format!(
+        "{} / {}",
+        ms(times[last * 50 / 100]),
+        ms(times[last * 99 / 100])
+    )
+}
+
+/// How many requests answered each status, as `18×200, 2×503`.
+pub fn statuses(counts: &BTreeMap<u16, usize>) -> String {
+    let cells: Vec<String> = counts.iter().map(|(s, n)| format!("{n}×{s}")).collect();
+    cells.join(", ")
+}
+
 impl Timed {
     /// The p50 and p99, the fake's handler time summed over the requests' time, and how many requests answered each
     /// status.
     pub fn cell(&self) -> String {
-        let mut times = self.times.clone();
-        times.sort();
-        let Some(last) = times.len().checked_sub(1) else {
+        if self.times.is_empty() {
             return "none".into();
-        };
-        let total: Duration = times.iter().sum();
+        }
+        let total: Duration = self.times.iter().sum();
         let share = 100.0 * self.fake.as_secs_f64() / total.as_secs_f64();
-        let statuses: Vec<String> = self
-            .statuses
-            .iter()
-            .map(|(s, n)| format!("{n}×{s}"))
-            .collect();
         format!(
-            "{} / {} (fake {share:.0}%; {})",
-            ms(times[last * 50 / 100]),
-            ms(times[last * 99 / 100]),
-            statuses.join(", ")
+            "{} (fake {share:.0}%; {})",
+            p50_p99(&self.times),
+            statuses(&self.statuses)
         )
     }
 }

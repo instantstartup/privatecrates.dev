@@ -69,6 +69,20 @@ async fn handler_time_counts_the_requests_answered() {
 }
 
 #[tokio::test]
+async fn user_token_calls_count_user_tokens_alone() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let installation = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    let alice = fake.add_user("alice", "ghu_", &[]);
+    let bob = fake.add_user("bob", "ghu_", &[]);
+    get(&fake, "/installation/repositories", &installation).await;
+    get(&fake, "/user", &alice).await;
+    get(&fake, "/user", &bob).await;
+    get(&fake, "/user", &bob).await;
+    assert_eq!(fake.user_token_calls(), 3);
+}
+
+#[tokio::test]
 async fn fail_next_still_answers_once() {
     let fake = FakeGitHub::start().await;
     let org = fake.add_org("acme", "acme");

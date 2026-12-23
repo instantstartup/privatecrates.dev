@@ -225,6 +225,15 @@ impl RateLimits {
     pub(crate) fn calls_by(&self, principal: &Principal) -> u64 {
         self.usage.get(principal).map_or(0, |u| u.calls)
     }
+
+    /// The requests seen from every user token, refused ones included.
+    pub(crate) fn user_token_calls(&self) -> u64 {
+        self.usage
+            .iter()
+            .filter(|(p, _)| matches!(p, Principal::UserToken(_)))
+            .map(|(_, u)| u.calls)
+            .sum()
+    }
 }
 
 /// The counts stay whole whatever panicked while holding the lock, so a poisoned lock is still read.

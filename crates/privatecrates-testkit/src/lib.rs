@@ -770,6 +770,11 @@ impl FakeGitHub {
         ratelimit::lock(&self.limits).calls_by(principal)
     }
 
+    /// The calls counted against any user token so far, those its rate limits refused included.
+    pub fn user_token_calls(&self) -> u64 {
+        ratelimit::lock(&self.limits).user_token_calls()
+    }
+
     /// The time the fake has spent in its handlers so far, summed over requests, a delay set with
     /// [`Self::slow_down`] left out. Requests answered at once overlap, so it can exceed the wall time they took.
     pub fn handler_time(&self) -> Duration {
