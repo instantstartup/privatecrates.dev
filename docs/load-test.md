@@ -5,6 +5,8 @@ its first discovery takes, how much memory and how many GitHub calls that costs,
 and the latency targets of SPEC §8 (cached requests under 20 ms, cold ones under 500 ms, a 5 MB publish under 5 s)
 with no other load.
 
+What its numbers mean for how far the registry scales, and what it costs to run, is in [scaling.md](scaling.md).
+
 It runs the server against the in-process fake GitHub of `privatecrates-testkit`, never GitHub itself. The world is
 seeded straight into the fake: organisations with both Apps installed, their members, repositories, and for each crate
 its index file, owners file and release, so that start-up meets the registry's size without timing a publish per
