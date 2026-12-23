@@ -111,9 +111,7 @@
 	 * it is left out; past due asks for a card, so it stays. The agent prompt keeps every step.
 	 */
 	const shown = $derived(
-		doc.steps.filter(
-			(s) => !(isPlan(s) && s.status === 'done' && (preview || planOf(org) !== 'past_due'))
-		)
+		doc.steps.filter((s) => !(isPlan(s) && s.status === 'done' && (preview || planOf(org) !== 'past_due')))
 	);
 
 	function planCopy(step: Step): StepCopy {
