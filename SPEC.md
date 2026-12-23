@@ -363,9 +363,11 @@ short-lived signed download URL, obtained with the tenant's **storage App** inst
   redirect;
 - the `Location` header is returned to Cargo.
 
-The signed URL is cached per asset for 60 seconds, well within its validity, so a burst of CI jobs fetching the same
-crate costs one GitHub call, not one per job (§8). The asset ID behind a version is cached forever: releases are
-immutable.
+The signed URL is cached per crate version until 60 seconds before the expiry it states (an Azure-style `se`, an
+S3-style `X-Amz-Date` plus `X-Amz-Expires`, or a `jwt` parameter's `exp`; the earliest if several), and for at most
+30 minutes; a URL that states no expiry is kept for 60 seconds. A cached URL is never handed out with less than 60
+seconds left, and a burst of CI jobs fetching the same crate costs one GitHub call, not one per job (§8). The asset
+ID behind a version is cached forever: releases are immutable.
 
 The bytes then come straight from GitHub's CDN. Cargo verifies them against `cksum` from the index. If the signed-URL
 approach ever fails (for example, a proxy strips redirects), fall back to streaming the body.
@@ -668,7 +670,8 @@ this need already).
   cold start costs the same few calls for any number of crates; a file from the archive is kept only when its git
   blob sha is the one the repository's tree names, and any other is fetched as its own blob. A load missing a few,
   as after a push, fetches each as its own blob.
-- **Signed download URLs:** cached per asset for 60 seconds (§4.3).
+- **Signed download URLs:** cached per crate version until 60 seconds before the expiry the URL states, at most 30
+  minutes, or 60 seconds when it states none (§4.3).
 - **Budgets:**
   - a developer: one to three calls on their own rate limit per cache period;
   - CI with OIDC: nothing on any user's rate limit; a few calls on our installation tokens per crate per URL
