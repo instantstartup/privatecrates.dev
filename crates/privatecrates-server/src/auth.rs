@@ -186,12 +186,12 @@ impl PermissionCache {
         }
     }
 
-    async fn insert_user(&self, key: UserKey, value: Cached<Arc<UserAccess>>) {
-        let user_id = value.as_ref().ok().map(|access| access.user_id);
-        self.users.insert(key, value).await;
-        let Some(user_id) = user_id else {
+    /// Lists a repository set just cached under its user, so that a webhook about them can drop it.
+    async fn index_user(&self, key: UserKey, value: &Cached<Arc<UserAccess>>) {
+        let Ok(access) = value else {
             return;
         };
+        let user_id = access.user_id;
         self.by_user
             .entry(user_id)
             .and_upsert_with(|existing| async move {
@@ -324,31 +324,38 @@ impl Resolver<'_> {
 
     async fn user(&self, token: &str) -> Result<Arc<UserAccess>, ApiError> {
         let key = (token_hash(token), self.tenant.reader_installation);
-        if let Some(cached) = self.cache.users.get(&key).await {
-            return cached.map_err(Into::into);
+        let entry = self
+            .cache
+            .users
+            .entry(key)
+            .or_try_insert_with(async {
+                self.cache.admit_new_token()?;
+                let lookup = async {
+                    let user = self.gh.user(token).await?;
+                    let repos = self
+                        .gh
+                        .user_installation_repositories(token, self.tenant.reader_installation)
+                        .await?;
+                    Ok::<_, GitHubError>(Arc::new(UserAccess {
+                        user_id: user.id,
+                        login: user.login,
+                        repos: repos
+                            .into_iter()
+                            .map(|r| (r.id, r.permissions.is_some_and(|p| p.push || p.admin)))
+                            .collect(),
+                    }))
+                };
+                Ok::<_, ApiError>(match lookup.await {
+                    Ok(access) => Ok(access),
+                    Err(e) => Err(denial(e)?),
+                })
+            })
+            .await
+            .map_err(Arc::unwrap_or_clone)?;
+        if entry.is_fresh() {
+            self.cache.index_user(key, entry.value()).await;
         }
-        self.cache.admit_new_token()?;
-        let lookup = async {
-            let user = self.gh.user(token).await?;
-            let repos = self
-                .gh
-                .user_installation_repositories(token, self.tenant.reader_installation)
-                .await?;
-            Ok::<_, GitHubError>(Arc::new(UserAccess {
-                user_id: user.id,
-                login: user.login,
-                repos: repos
-                    .into_iter()
-                    .map(|r| (r.id, r.permissions.is_some_and(|p| p.push || p.admin)))
-                    .collect(),
-            }))
-        };
-        let value = match lookup.await {
-            Ok(access) => Ok(access),
-            Err(e) => Err(denial(e)?),
-        };
-        self.cache.insert_user(key, value.clone()).await;
-        value.map_err(Into::into)
+        entry.into_value().map_err(Into::into)
     }
 
     /// For a non-App GitHub token: whether it can read a repository, and if so whether it can push.
@@ -359,16 +366,18 @@ impl Resolver<'_> {
         repository_id: u64,
     ) -> Result<Option<bool>, ApiError> {
         let key = (hash, self.tenant.reader_installation, repository_id);
-        if let Some(cached) = self.cache.repos.get(&key).await {
-            return cached.map_err(Into::into);
-        }
-        self.cache.admit_new_token()?;
-        let value = match self.gh.repository_by_id(token, repository_id).await {
-            Ok(repo) => Ok(repo.map(|r| r.permissions.is_some_and(|p| p.push || p.admin))),
-            Err(e) => Err(denial(e)?),
-        };
-        self.cache.repos.insert(key, value.clone()).await;
-        value.map_err(Into::into)
+        self.cache
+            .repos
+            .try_get_with(key, async {
+                self.cache.admit_new_token()?;
+                Ok::<_, ApiError>(match self.gh.repository_by_id(token, repository_id).await {
+                    Ok(repo) => Ok(repo.map(|r| r.permissions.is_some_and(|p| p.push || p.admin))),
+                    Err(e) => Err(denial(e)?),
+                })
+            })
+            .await
+            .map_err(Arc::unwrap_or_clone)?
+            .map_err(Into::into)
     }
 
     pub async fn can_read(&self, caller: &Caller, repository_id: u64) -> Result<bool, ApiError> {
@@ -401,25 +410,21 @@ impl Resolver<'_> {
             return Ok(true);
         }
         let installation = self.tenant.reader_installation;
-        if let Some(live) = self.cache.live_repos.get(&installation).await {
-            return Ok(live.contains(&repository_id));
-        }
-        let token = self
-            .gh
-            .installation_token(AppKind::Reader, installation)
-            .await?;
-        let live: Arc<HashSet<u64>> = Arc::new(
-            self.gh
-                .installation_repositories(&token)
-                .await?
-                .into_iter()
-                .map(|r| r.id)
-                .collect(),
-        );
-        self.cache
+        let live = self
+            .cache
             .live_repos
-            .insert(installation, live.clone())
-            .await;
+            .try_get_with(installation, async {
+                let token = self
+                    .gh
+                    .installation_token(AppKind::Reader, installation)
+                    .await?;
+                let repos = self.gh.installation_repositories(&token).await?;
+                Ok::<_, GitHubError>(Arc::new(
+                    repos.into_iter().map(|r| r.id).collect::<HashSet<u64>>(),
+                ))
+            })
+            .await
+            .map_err(|e| ApiError::from(Arc::unwrap_or_clone(e)))?;
         Ok(live.contains(&repository_id))
     }
 
@@ -431,23 +436,25 @@ impl Resolver<'_> {
             Caller::Ci { .. } => return Ok(false),
         };
         let key = (hash, self.tenant.reader_installation);
-        if let Some(cached) = self.cache.org_admins.get(&key).await {
-            return cached.map_err(Into::into);
-        }
-        let value = if self.tenant.personal {
-            // A personal account's only owner is the person it belongs to.
-            match self.gh.user(token).await {
-                Ok(user) => Ok(user.id == self.tenant.org_id),
-                Err(e) => Err(denial(e)?),
-            }
-        } else {
-            match self.gh.org_membership(token, &self.tenant.org_login).await {
-                Ok(membership) => Ok(membership.is_some_and(|m| m.is_admin())),
-                Err(e) => Err(denial(e)?),
-            }
-        };
-        self.cache.org_admins.insert(key, value.clone()).await;
-        value.map_err(Into::into)
+        self.cache
+            .org_admins
+            .try_get_with(key, async {
+                Ok::<_, ApiError>(if self.tenant.personal {
+                    // A personal account's only owner is the person it belongs to.
+                    match self.gh.user(token).await {
+                        Ok(user) => Ok(user.id == self.tenant.org_id),
+                        Err(e) => Err(denial(e)?),
+                    }
+                } else {
+                    match self.gh.org_membership(token, &self.tenant.org_login).await {
+                        Ok(membership) => Ok(membership.is_some_and(|m| m.is_admin())),
+                        Err(e) => Err(denial(e)?),
+                    }
+                })
+            })
+            .await
+            .map_err(Arc::unwrap_or_clone)?
+            .map_err(Into::into)
     }
 
     /// Whether the caller can push to a repository. GitHub's `push` permission is Write, Maintain or Admin (a custom
@@ -524,17 +531,18 @@ impl Resolver<'_> {
         match caller {
             Caller::User { access, .. } => Ok(access.login.clone()),
             Caller::Ci { repository_id } => Ok(format!("ci:repository:{repository_id}")),
-            Caller::GitHubToken { token, hash } => {
-                if let Some(cached) = self.cache.logins.get(hash).await {
-                    return cached.map_err(Into::into);
-                }
-                let value = match self.gh.user(token).await {
-                    Ok(user) => Ok(user.login),
-                    Err(e) => Err(denial(e)?),
-                };
-                self.cache.logins.insert(*hash, value.clone()).await;
-                value.map_err(Into::into)
-            }
+            Caller::GitHubToken { token, hash } => self
+                .cache
+                .logins
+                .try_get_with(*hash, async {
+                    Ok::<_, ApiError>(match self.gh.user(token).await {
+                        Ok(user) => Ok(user.login),
+                        Err(e) => Err(denial(e)?),
+                    })
+                })
+                .await
+                .map_err(Arc::unwrap_or_clone)?
+                .map_err(Into::into),
         }
     }
 }

@@ -101,7 +101,6 @@ pub struct AppState {
     pub crates_io: CratesIo,
     /// (storage repository ID, release tag) → `.crate` asset ID. Releases are immutable, so this never goes stale.
     pub asset_ids: moka::future::Cache<(u64, String), u64>,
-    /// (storage repository ID, release tag) → signed download URL.
     /// Signed download URLs, with when each stops working (Unix seconds), by storage repository and release tag.
     pub download_urls: moka::future::Cache<(u64, String), (String, u64)>,
     pub publish_limiter: PublishLimiter,
@@ -147,6 +146,7 @@ impl AppState {
             download_urls: moka::future::Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(routes::DOWNLOAD_URL_TTL)
+                .expire_after(routes::DownloadUrlExpiry)
                 .build(),
             publish_limiter: PublishLimiter::new(config.publish_rate_per_minute),
             crate_locks: moka::future::Cache::builder()

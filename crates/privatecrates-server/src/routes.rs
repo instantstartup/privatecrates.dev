@@ -253,6 +253,21 @@ const DOWNLOAD_URL_DEFAULT_SECS: u64 = 60;
 /// A cached URL is handed out only while it has at least this long left, so Cargo can still follow it.
 const DOWNLOAD_URL_MARGIN_SECS: u64 = 60;
 
+/// Drops a signed download URL from the cache this margin before it stops working, so none handed out is about to.
+pub(crate) struct DownloadUrlExpiry;
+
+impl moka::Expiry<(u64, String), (String, u64)> for DownloadUrlExpiry {
+    fn expire_after_create(
+        &self,
+        _key: &(u64, String),
+        (_, expires): &(String, u64),
+        _created_at: std::time::Instant,
+    ) -> Option<Duration> {
+        let usable_until = crate::github::now_secs() + DOWNLOAD_URL_MARGIN_SECS;
+        Some(Duration::from_secs(expires.saturating_sub(usable_until)))
+    }
+}
+
 /// When a signed download URL from GitHub stops working, from what it says about itself: an Azure-style `se` time,
 /// an S3-style `X-Amz-Date` + `X-Amz-Expires`, or a `jwt` parameter's `exp`; the earliest if several.
 fn link_expiry(url: &str) -> Option<u64> {
@@ -304,28 +319,25 @@ pub async fn download(
     {
         return Err(ApiError::NotFound);
     }
-    let tag = release_tag(&name, &version);
-    let key = (tenant.storage_repo_id, tag.clone());
-    let now = crate::github::now_secs();
-    if let Some((url, expires)) = state.download_urls.get(&key).await
-        && expires > now + DOWNLOAD_URL_MARGIN_SECS
-    {
-        return Ok(found(&url));
-    }
-    let token = tenant.storage_token(&state.gh).await?;
-    let asset_id = crate_asset_id(&state, &tenant, &token, &name, &version).await?;
-    let url = state
-        .gh
-        .asset_download_url(&token, &tenant.storage_repo, asset_id)
-        .await?;
-    // Kept as long as GitHub says it works, so a busy CI costs one GitHub call per crate version per link's life
-    // rather than per minute (SPEC §4.3).
-    let expires =
-        link_expiry(&url).unwrap_or(now + DOWNLOAD_URL_DEFAULT_SECS + DOWNLOAD_URL_MARGIN_SECS);
-    state
+    let key = (tenant.storage_repo_id, release_tag(&name, &version));
+    let (url, _) = state
         .download_urls
-        .insert(key, (url.clone(), expires))
-        .await;
+        .try_get_with(key, async {
+            let token = tenant.storage_token(&state.gh).await?;
+            let asset_id = crate_asset_id(&state, &tenant, &token, &name, &version).await?;
+            let url = state
+                .gh
+                .asset_download_url(&token, &tenant.storage_repo, asset_id)
+                .await?;
+            // Kept as long as GitHub says it works, so a busy CI costs one GitHub call per crate version per link's
+            // life rather than per minute (SPEC §4.3).
+            let expires = link_expiry(&url).unwrap_or(
+                crate::github::now_secs() + DOWNLOAD_URL_DEFAULT_SECS + DOWNLOAD_URL_MARGIN_SECS,
+            );
+            Ok::<_, ApiError>((url, expires))
+        })
+        .await
+        .map_err(Arc::unwrap_or_clone)?;
     Ok(found(&url))
 }
 
@@ -338,26 +350,26 @@ pub(crate) async fn crate_asset_id(
     version: &str,
 ) -> Result<u64, ApiError> {
     let tag = release_tag(name, version);
-    let key = (tenant.storage_repo_id, tag.clone());
-    if let Some(id) = state.asset_ids.get(&key).await {
-        return Ok(id);
-    }
-    let release = state
-        .gh
-        .release_by_tag(token, &tenant.storage_repo, &tag)
-        .await?
-        .filter(|r| !r.draft)
-        .ok_or(ApiError::NotFound)?;
-    let asset_name = crate_asset_name(name, version);
-    let id = release
-        .assets
-        .iter()
-        .find(|a| a.name == asset_name)
-        .map(|a| a.id)
-        .ok_or(ApiError::NotFound)?;
     // Releases are immutable, so an asset ID never changes.
-    state.asset_ids.insert(key, id).await;
-    Ok(id)
+    state
+        .asset_ids
+        .try_get_with((tenant.storage_repo_id, tag.clone()), async {
+            let release = state
+                .gh
+                .release_by_tag(token, &tenant.storage_repo, &tag)
+                .await?
+                .filter(|r| !r.draft)
+                .ok_or(ApiError::NotFound)?;
+            let asset_name = crate_asset_name(name, version);
+            release
+                .assets
+                .iter()
+                .find(|a| a.name == asset_name)
+                .map(|a| a.id)
+                .ok_or(ApiError::NotFound)
+        })
+        .await
+        .map_err(Arc::unwrap_or_clone)
 }
 
 fn found(url: &str) -> Response {

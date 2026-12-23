@@ -3,6 +3,8 @@
 //! Responses use Cargo's format, `{"errors":[{"detail":"…","code":"…"}]}`, with the message as the detail: Cargo
 //! shows only that, so each message says what happened and what to do. The website uses the code.
 
+use std::sync::Arc;
+
 use apollo_errors::Error;
 use axum::{
     Json,
@@ -19,7 +21,8 @@ use crate::{
     tenant::{NotDiscovered, RefreshError},
 };
 
-#[derive(Debug, Error, Diagnostic)]
+/// Clone, so that every request waiting on one cache fill gets its error: the sources that are not Clone are shared.
+#[derive(Debug, Clone, Error, Diagnostic)]
 pub enum ApiError {
     // --- Authentication and access ---
     #[error("this registry needs a token; see {login_url}")]
@@ -67,7 +70,7 @@ pub enum ApiError {
     #[http_status(503)]
     OidcKeysUnavailable {
         #[source]
-        source: crate::http_error::HttpError,
+        source: Arc<crate::http_error::HttpError>,
     },
 
     #[error("this needs a GitHub Actions OIDC token; send one in the Authorization header")]
@@ -544,7 +547,7 @@ pub enum ApiError {
     #[http_status(502)]
     Stripe {
         #[source]
-        source: BillingError,
+        source: Arc<BillingError>,
     },
 
     #[error("the Stripe webhook is invalid: {reason}")]
@@ -746,7 +749,7 @@ pub enum ApiError {
     #[http_status(503)]
     Records {
         #[source]
-        source: RecordsError,
+        source: Arc<RecordsError>,
     },
 
     /// The log shows what failed, as the error's source; the caller never sees it.
@@ -779,7 +782,7 @@ impl ApiError {
 
 /// What failed inside, in fixed words: the type refuses a crate's or an organisation's name, so the log can't carry
 /// one.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct InternalReason(&'static str);
 
 impl std::fmt::Display for InternalReason {
@@ -824,13 +827,17 @@ impl From<RefreshError> for ApiError {
 
 impl From<BillingError> for ApiError {
     fn from(source: BillingError) -> Self {
-        Self::Stripe { source }
+        Self::Stripe {
+            source: Arc::new(source),
+        }
     }
 }
 
 impl From<RecordsError> for ApiError {
     fn from(source: RecordsError) -> Self {
-        Self::Records { source }
+        Self::Records {
+            source: Arc::new(source),
+        }
     }
 }
 
@@ -838,7 +845,9 @@ impl From<OidcError> for ApiError {
     fn from(e: OidcError) -> Self {
         match e {
             OidcError::Invalid { reason } => Self::OidcTokenInvalid { reason },
-            OidcError::Keys { source } => Self::OidcKeysUnavailable { source },
+            OidcError::Keys { source } => Self::OidcKeysUnavailable {
+                source: Arc::new(source),
+            },
         }
     }
 }

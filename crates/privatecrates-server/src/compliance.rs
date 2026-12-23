@@ -334,15 +334,14 @@ async fn report(
             account_url: state.config.account_url(&membership.organization.login),
         })?;
     let visible = visible(state, session, &tenant).await?;
-    if let Some(report) = state.compliance.reports.get(&tenant.storage_repo_id).await {
-        return Ok((report, visible));
-    }
-    let report = Arc::new(build(state, &tenant).await?);
-    state
+    let report = state
         .compliance
         .reports
-        .insert(tenant.storage_repo_id, report.clone())
-        .await;
+        .try_get_with(tenant.storage_repo_id, async {
+            build(state, &tenant).await.map(Arc::new)
+        })
+        .await
+        .map_err(Arc::unwrap_or_clone)?;
     Ok((report, visible))
 }
 
