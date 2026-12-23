@@ -119,6 +119,8 @@ export interface Onboarding {
 
 export interface Verifier {
 	installed: boolean;
+	/** The registry holds at least one published crate: the website offers the verifier from then on. */
+	published: boolean;
 	/** The storage repository, owner/name. */
 	repository: string;
 	path: string;

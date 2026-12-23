@@ -204,6 +204,14 @@ has write access, so it must see the storage repository alone); its `action_url`
 on GitHub, and its `detail` names the repository to select when exactly one it sees is named `crates-store` or holds
 `privatecrates.toml`.
 
+Once the registry exists, `verifier` is the recommended verifier workflow (SPEC §10.3), otherwise `null`:
+```json
+{ "installed": false, "published": true, "repository": "acme/crates-store", "path": ".github/workflows/privatecrates-verify.yml", "add_url": "https://github.com/acme/crates-store/new/main?filename=…&value=…", "workflow": "…" }
+```
+`installed` is whether the storage repository holds the workflow file; `published` whether the registry holds at least
+one crate, read from the server's copy of the storage repository's tree. The website offers the workflow while
+`published` is true and `installed` false: before the first publish there is nothing for it to check.
+
 ### `POST /api/orgs/{org}/settings` `{"slug": "acme", "accept_terms": "2026-11-01", "allow_manual_publish": false}`
 Admin only. `allow_manual_publish` (optional, default `false`) is the admin's choice of whether crates may also be
 published from developers' machines; it is written to `privatecrates.toml` as the default for every repository. Validates the slug (format, reserved), then `accept_terms` (`account::terms_not_accepted` 400), then that

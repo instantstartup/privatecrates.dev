@@ -484,6 +484,43 @@ async fn onboarding_ticks_immutable_releases_after_the_first_publish() {
 }
 
 #[tokio::test]
+async fn onboarding_offers_the_verifier_after_the_first_publish() {
+    let h = Harness::start().await;
+    let (_, session) = admin(&h).await;
+    // Whether the registry holds a crate comes from the server's copy of the storage repository's tree: reading it
+    // asks GitHub nothing about the storage repository's files or releases.
+    let published = || async {
+        h.fake.clear_calls();
+        let doc: Value = h
+            .api_get("/api/orgs/acme/onboarding", &session)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let calls = h.fake.calls();
+        let storage = [
+            "/repos/acme/crates-store/contents",
+            "/repos/acme/crates-store/releases",
+            "/repos/acme/crates-store/git/",
+        ];
+        assert!(
+            !calls
+                .iter()
+                .any(|c| storage.iter().any(|path| c.contains(path))),
+            "{calls:?}"
+        );
+        doc["verifier"]["published"].clone()
+    };
+
+    assert_eq!(published().await, false);
+
+    let repo = h.repo("story-engine");
+    let krate = Crate::new("story_engine", "0.1.0", "acme/story-engine");
+    h.publish_from_ci("acme/story-engine", repo, &krate).await;
+    assert_eq!(published().await, true);
+}
+
+#[tokio::test]
 async fn onboarding_storage_app_sees_wrong_repositories() {
     let h = Harness::start().await;
     let globex = h.fake.add_org_without_apps("globex");

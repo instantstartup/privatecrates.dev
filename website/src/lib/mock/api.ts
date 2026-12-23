@@ -116,6 +116,8 @@ interface OrgModel {
 	personal?: boolean;
 	/** The storage App is installed but can see this many repositories, not the storage repository alone. */
 	storageRepos?: number;
+	/** A live registry with nothing published yet. */
+	empty?: boolean;
 }
 
 interface State {
@@ -222,8 +224,9 @@ function orgsFor(scenario: Scenario): OrgModel[] {
 			return [model(99, 'alice', { members: 1, personal: true, done: ['reader_app'], slug: null })];
 		case 'compliance':
 		case 'compliance-problems':
-		case 'compliance-empty':
 			return acme({ members: 12, sub: paid(), trialUsed: true });
+		case 'compliance-empty':
+			return acme({ members: 12, sub: paid(), trialUsed: true, empty: true });
 		default: {
 			// acme is listed only because it has installed the reader App (GitHub user tokens see nothing else).
 			const role = scenario === 'member' ? 'member' : 'admin';
@@ -438,6 +441,7 @@ function onboarding(o: OrgModel): Onboarding {
 		...ask
 	});
 	const plan = planStep(o, (d) => status(d));
+	const published = o.slug !== null && !o.empty;
 	return {
 		org: { id: o.id, login: o.login },
 		personal: o.personal ?? false,
@@ -446,12 +450,12 @@ function onboarding(o: OrgModel): Onboarding {
 			gh('storage_repo', {
 				detail: `Create a private repository, e.g. ${o.login}/crates-store.`
 			}),
-			// As the server sends it: unchecked until the registry has crates, which the mock's has once configured. It asks
-			// nothing of a member, so it is never blocked.
+			// As the server sends it: unchecked until the registry has crates, which the mock's has once configured unless
+			// `empty`. It asks nothing of a member, so it is never blocked.
 			{
 				id: 'immutable_releases',
-				status: o.slug !== null ? 'done' : 'unchecked',
-				...(o.slug !== null
+				status: published ? 'done' : 'unchecked',
+				...(published
 					? {}
 					: {
 							detail: `Turn on immutable releases in ${o.login}/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.`
@@ -484,6 +488,7 @@ function onboarding(o: OrgModel): Onboarding {
 		verifier: o.slug
 			? {
 					installed: o.login !== 'acme',
+					published,
 					repository: `${o.login}/crates-store`,
 					path: '.github/workflows/privatecrates-verify.yml',
 					add_url: `https://github.com/${o.login}/crates-store/new/main?filename=.github/workflows/privatecrates-verify.yml&value=${encodeURIComponent(verifyWorkflow(`https://${o.slug}.privatecrates.dev`))}`,
