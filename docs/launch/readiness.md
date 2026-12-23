@@ -6,9 +6,10 @@ tests and the docs on `dev` at 8362886. Nothing was checked against the live sit
 site can show is a step in [walkthrough.md](walkthrough.md). The founder's own steps are in
 [founder-steps.md](founder-steps.md).
 
-Brought up to date on 23 December 2026 against the code on `dev` at 78b5b57: the "Launch blockers" table, the
-launch order and the rows of "Findings by area" whose status changed. The audit's own date and commit above are
-unchanged.
+Brought up to date on 23 December 2026 against the code on `dev` at 5358855: the "Launch blockers" table, the
+launch order, every row of "Findings by area" (each file, function and test it names exists on `dev` under that
+name), and the old lane branches with commits not on `dev` ("Old branches" below). The audit's own date and commit
+above are unchanged.
 
 Ticket numbers PC-10 to PC-51 in this document are from an earlier tracker. The current tracker starts again at PC-1,
 so these numbers name different tickets there: don't look them up in it.
@@ -37,8 +38,8 @@ not needed for launch).
 |---|---|---|---|
 | Sign-in with GitHub (reader App, device flow for cargo) | ready | tests `cli_setup::an_admin_sets_up_a_registry`, `credential_e2e::a_developer_signs_in_once`, `credential_e2e::a_domain_wide_sign_in_serves_every_registry` | — |
 | Org setup checklist (reader App → storage repo → storage App → registry name → plan) | ready | `crates/privatecrates-server/src/account.rs` onboarding steps; tests `account::onboarding_checklist`, `account::settings_create_the_registry`, `cli_setup::members_see_the_checklist_but_cannot_act` | — |
-| Storage-App wizard (PC-13): App installed on more than the storage repository | ready | account.rs storage_app step: Done only on exactly one repository, otherwise "The storage App is installed on {n} repositories. Install it on the storage repository only." | PC-13 (existing) |
-| Storage-App wizard (PC-13): immutable releases | not blocking | the storage-repo step advises turning on immutable releases, but they are only checked at the first publish (`publish.rs`, `ImmutableReleasesDisabled`), which then fails with a message that says what to do. Checking them during setup is PC-13's remaining scope | PC-13 (existing) |
+| Storage-App wizard (PC-13): App installed on no repository or on more than the storage repository | ready | `crates/privatecrates-server/src/account/storage_step.rs` `storage_app_step`: Done only on exactly one repository; otherwise the step says what the App sees, names the one repository that looks like the storage repository when there is one, and links to the installation's settings with the fix (Repository access → Only select repositories). Unit test `the_step_names_what_the_app_sees_and_the_fix` | PC-13 (existing) |
+| Storage-App wizard (PC-13): immutable releases | not blocking | the storage-repo step advises turning on immutable releases, but today they are only checked at the first publish (`publish.rs`, `ImmutableReleasesDisabled`), which then fails with a message that says what to do. Setup will turn them on (in progress); the first publish's check stays as the backstop | PC-13 (existing) |
 | Phone width (PC-10) | unverified; blocks only if the walkthrough shows sideways scrolling | can't be checked from a lane (no browser); walkthrough.md step 2.6 checks the account page at 390 px | PC-10 (existing) |
 | Cargo: credential provider, sparse index, search | ready | tests `cargo::cargo_consumes_publishes_and_yanks`, `cargo::cargo_search_shows_private_crates_first`; client 0.2.10 (`website/src/lib/snippets.ts`) released to crates.io by `.github/workflows/release.yml` | — |
 | Cargo publish from GitHub Actions (OIDC, no secrets) | ready | tests `credential_e2e::publish_and_read_in_github_actions`, `credential_e2e::publish_a_workspace_in_github_actions`, `credential_e2e::a_job_without_id_token_permission_is_told_what_to_add` | — |
@@ -57,18 +58,22 @@ not needed for launch).
 | DPA | ready (text); in force once production sets `PREVIEW=false` after the founder's legal review (founder-steps.md §5) | `website/src/routes/legal/dpa/+page.svelte`: the draft wording and `DraftBanner` (`website/src/lib/components/DraftBanner.svelte`) show only `{#if PREVIEW}`; with `PREVIEW` false, §8 "International transfers" incorporates the EU SCCs (Decision 2021/914, Module 2) and the UK International Data Transfer Addendum | PC-29, PC-32 |
 | Pricing page | ready (copy) | `website/src/routes/pricing/+page.svelte` has a paid branch with an FAQ on growth, trial end, cancelling, failed payment and who manages billing. Its "unlimited users" means there is no cap on users (the price stops at USD 100: 10 billed members, reached at 15 members), which is consistent with per-member pricing | — |
 | Tax: prices, invoices, VAT/sales tax | **blocker if taxed** | `billing.rs` sends no `automatic_tax`, `billing_address_collection` or `tax_id_collection`; the pricing page says nothing about tax | PC-31 |
-| Failed-payment and trial-ending emails | not blocking | `invoice.*` webhooks are ignored; the emails are Stripe's, turned on by hand (founder-steps.md §2.4). Automatic-trial customers have no email until an admin enters one, so the cargo publish warning in the last 14 days is their only reminder | — |
-| USD 0 invoices | not blocking | `sync_quantity` takes a subscription down to quantity 0 when an org shrinks to the free limit, so Stripe issues USD 0 invoices each month. Correct, but noisy | — |
+| Failed-payment and trial-ending emails | not blocking | `invoice.*` webhooks are ignored; the emails are Stripe's, turned on by hand (founder-steps.md §2.4). Automatic-trial customers have no email until an admin enters one, so the cargo publish warning is their only reminder: `publish.rs` `trial_reminder` warns on every publish while a trial or grace period has no card (test `billing::every_publish_warns_while_a_trial_has_no_card`) | — |
+| USD 0 invoices | not blocking; filed | `sync_quantity` (`billing.rs`) takes a subscription down to quantity 0 when an org shrinks to the free limit, so Stripe issues USD 0 invoices each month. Correct, but noisy | filed |
 | Company details on the site (UK trading disclosures) | ready | `website/src/lib/site.ts` `COMPANY`: INSTANTSTARTUP LTD, 17505349, England and Wales, registered office | — |
 | Company details on Stripe invoices | **blocker (founder)** | set in the Stripe dashboard, not in code (founder-steps.md §2.3) | PC-32 |
-| Status page | unverified | `status/` Worker, docs/deploy.md §14; test `status::the_status_shows_counts_and_nothing_about_customers`. Live check in walkthrough.md step 1.3 | — |
+| Status page | unverified | `status/` Worker, docs/deploy.md §14; test `status::the_status_shows_counts_and_nothing_about_customers`. The Worker tells apart the reasons a `/healthz` 503 gives (`status/src/healthz.ts`; tests in `status/test/healthz.test.ts`). Live check in walkthrough.md step 1.3 | — |
 | Trust and security pages, security.txt | ready | `website/static/.well-known/security.txt` (expires 2027-09-27, security@privatecrates.dev); tests `website::serves_security_txt_from_the_build`, `website::apex_responses_carry_security_headers`; the trust page's preview copy is behind `PREVIEW` and checked by `website/scripts/check-paid-copy.js` (#43) | PC-30 (copy) |
 | Docs (setup, CI, deploy) | ready | `website/src/routes/docs/*`; in `docs/setup/+page.svelte`, step 4 (registry name) accepts the one set of terms, and step 5's plan has a paid branch (free up to the member limit, then a trial with no card) behind `PREVIEW` | PC-30 |
-| docs/preview.md said free "until the entity exists" | fixed here | commit f41806a | — |
-| `stripe-setup.sh` product description said "unlimited users" | fixed here | commit 21c5338 | — |
-| docs/deploy.md §5 described a USD 100 flat price | fixed here | commit 291d5e4 | — |
-| `/docs/security` listed preview invitation requests as stored, though the table was dropped (migration 0004) | fixed here | commit 9ca29e0 | — |
-| Home FAQ said only GitHub Actions can read the registry, contradicting `/docs/deploy` | fixed here | commit 237f741 | — |
+| docs/preview.md said free "until the entity exists" | fixed here | #32 (9f7bc16) | — |
+| `stripe-setup.sh` product description said "unlimited users" | fixed here | #32 (9f7bc16) | — |
+| docs/deploy.md §5 described a USD 100 flat price | fixed here | #32 (9f7bc16) | — |
+| `/docs/security` listed preview invitation requests as stored, though the table was dropped (migration 0004) | fixed here | #32 (9f7bc16) | — |
+| Home FAQ said only GitHub Actions can read the registry, contradicting `/docs/deploy` | fixed here | #32 (9f7bc16) | — |
+
+Founder steps among the open items: tax (PC-31) waits on the founder's decision in founder-steps.md §3; company
+details on Stripe invoices are founder-steps.md §2.3; the failed-payment and trial-ending emails are Stripe's, turned
+on in founder-steps.md §2.4. Phone width and the status page are checked live in walkthrough.md steps 2.6 and 1.3.
 
 ## Existing organisations
 
@@ -76,3 +81,24 @@ not needed for launch).
 and no email addresses. The only org that accepted the earlier preview terms is the founder's own; it sees the terms
 banner until an admin accepts version `2026-11-01` (`records.rs` `accepted`), and billing waits for that acceptance
 (PC-33). founder-steps.md §4 checks that no one else is there.
+
+## Old branches
+
+Lane branches from October 2026 with commits not on `dev`, compared with `dev` by content (most were squash-merged).
+None holds work still worth keeping.
+
+| Branch | Verdict |
+|---|---|
+| `lane/ivory-island-river` | already on `dev`: #35 (one terms version; billing requires the terms) |
+| `lane/early-island-ember` | already on `dev`: #33 (`--space-price-note`) |
+| `lane/hollow-oak-river` | already on `dev`: #34 (paid legal pages) |
+| `lane/bold-cedar-willow` | already on `dev`: #32 (the audit, its founder steps and copy fixes) |
+| `lane/vivid-lagoon-falcon` | already on `dev`: #31 (launch kit), #32, #33 and #34, which it stacked |
+| `lane/amber-heron-badger` | already on `dev`: #30 (dependency updates) |
+| `lane/tidy-juniper-copper` | already on `dev`: #15 (account-area length tokens) |
+| `lane/noble-summit-falcon` | already on `dev`: #29 (configurable new-token limit) |
+| `lane/proud-pine-lagoon` | already on `dev`: #28 (local server-workspace gate) |
+| `lane/copper-quarry-badger` | already on `dev`: #25 (`deny.toml`, later changed by #65) and #16 (marketing-page length tokens) |
+| `lane/lunar-glade-cedar` | already on `dev`: #16 |
+
+The branches' gate line for `pnpm install` is `scripts/pnpm.sh` on `dev` now.
