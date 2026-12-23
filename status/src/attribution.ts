@@ -47,6 +47,7 @@ import {
 	type UpstreamSnapshot,
 	type UpstreamStatus,
 } from './statuspage.ts';
+import type { HealthzReason } from './healthz.ts';
 
 export interface ProbeResult {
 	ok: boolean;
@@ -60,6 +61,8 @@ export interface ProbeResult {
 export interface Observation {
 	checkedAt: string;
 	healthz: ProbeResult;
+	/** Why `/healthz` answered 503, when its body says: the server is up but does not know its tenants yet. */
+	healthzReason?: HealthzReason;
 	apiStatus: ProbeResult;
 	/** `/api/status` answered but is not there (404, or not the JSON we expect): the server predates it. */
 	apiStatusMissing: boolean;

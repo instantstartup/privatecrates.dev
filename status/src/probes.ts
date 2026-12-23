@@ -3,6 +3,7 @@
  * retried once on failure, so a single dropped connection does not paint a day's bar.
  */
 import type { Observation, ProbeResult, Upstreams } from './attribution.ts';
+import { parseHealthz, readHealthzBody } from './healthz.ts';
 import type { Environment, Provider } from './model.ts';
 import { parseServerStatus, type ServerStatus } from './server-status.ts';
 import { parseSummary, unavailable, type UpstreamSnapshot } from './statuspage.ts';
@@ -15,6 +16,8 @@ interface Attempt {
 	result: ProbeResult;
 	/** The parsed JSON body, when asked for. */
 	json?: unknown;
+	/** The start of a 503's body, when asked for. */
+	text503?: string;
 }
 
 async function attempt(
@@ -23,6 +26,8 @@ async function attempt(
 	timeoutMs: number,
 	check: (res: Response) => string | undefined,
 	wantJson: boolean,
+	/** Read the start of a 503's body: `/healthz` says there why the server is not ready. */
+	wantText503 = false,
 ): Promise<Attempt> {
 	const started = Date.now();
 	try {
@@ -32,17 +37,21 @@ async function attempt(
 			signal: AbortSignal.timeout(timeoutMs),
 		});
 		let json: unknown;
+		let text503: string | undefined;
 		if (wantJson && res.ok) {
 			try {
 				json = await res.json();
 			} catch {
 				json = undefined;
 			}
+		} else if (wantText503 && res.status === 503) {
+			// A body cut off mid-read gives no reason, and the 503 is judged as any other.
+			text503 = await readHealthzBody(res).catch(() => undefined);
 		} else {
 			await res.body?.cancel();
 		}
 		const error = check(res);
-		return { result: { ok: !error, status: res.status, ms: Date.now() - started, error }, json };
+		return { result: { ok: !error, status: res.status, ms: Date.now() - started, error }, json, text503 };
 	} catch (e) {
 		const name = (e as Error).name;
 		const error = name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'network error';
@@ -70,7 +79,7 @@ export async function observe(
 ): Promise<Observation> {
 	const apex = `https://${env.apex}`;
 	const [healthz, status, canary] = await Promise.all([
-		withRetry(() => attempt(fetcher, `${apex}/healthz`, timeoutMs, expectOk, false)),
+		withRetry(() => attempt(fetcher, `${apex}/healthz`, timeoutMs, expectOk, false, true)),
 		withRetry(() =>
 			attempt(
 				fetcher,
@@ -93,7 +102,16 @@ export async function observe(
 		// A 404, or a 200 that is not our JSON (the website's fallback page): the server predates /api/status.
 		apiStatusMissing = !server;
 	}
-	return { checkedAt, healthz: healthz.result, apiStatus: status.result, apiStatusMissing, canary: canary.result, server };
+	const healthzReason = healthz.text503 === undefined ? undefined : parseHealthz(healthz.result.status, healthz.text503);
+	return {
+		checkedAt,
+		healthz: healthz.result,
+		healthzReason,
+		apiStatus: status.result,
+		apiStatusMissing,
+		canary: canary.result,
+		server,
+	};
 }
 
 export async function fetchUpstream(
