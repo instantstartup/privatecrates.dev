@@ -118,8 +118,8 @@
 					<p>
 						Your index and crate files live in a repository your organisation owns. Developers hold tokens
 						that can only read repository metadata; CI holds one-hour read tokens. All we store is a record of
-						who accepted our terms and fingerprints of the provenance we have verified, and every write we make is
-						a verified commit you can audit.
+						who accepted our terms and fingerprints of the provenance we have verified, and every write we
+						make is a verified commit you can audit.
 					</p>
 				</div>
 				<div>
