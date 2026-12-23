@@ -48,6 +48,16 @@ fn header<'r>(response: &'r reqwest::Response, name: &str) -> &'r str {
     response.headers()[name].to_str().expect("a text header")
 }
 
+#[test]
+fn blob_shas_are_gits() {
+    for (content, sha) in [
+        ("", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"),
+        ("hello\n", "ce013625030ba8dba906f756967f9e9ca394464a"),
+    ] {
+        assert_eq!(crate::blob_sha(content), sha, "{content:?}");
+    }
+}
+
 #[tokio::test]
 async fn handler_time_counts_the_requests_answered() {
     let fake = FakeGitHub::start().await;

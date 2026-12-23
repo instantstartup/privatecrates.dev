@@ -305,8 +305,12 @@ pub struct FakeGitHub {
     pub url: String,
 }
 
+/// Git's name for a blob, as GitHub gives it: the SHA-1 of `blob {length}\0` and the content, in hex.
 fn blob_sha(content: &str) -> String {
-    hex::encode(Sha256::digest(format!("blob {}\0{content}", content.len())))[..40].to_owned()
+    hex::encode(sha1::Sha1::digest(format!(
+        "blob {}\0{content}",
+        content.len()
+    )))
 }
 
 impl FakeGitHub {
