@@ -114,6 +114,9 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
 
     let remote = project::github_remote(root);
     let git_root = project::git_root(root).unwrap_or_else(|| root.to_owned());
+    let packages: Vec<&Package> = publishable(project.as_ref()).collect();
+    // The first registry the project publishes to.
+    let mut published_to: Option<&str> = None;
     for registry in &registries {
         let name = registry.name.as_str();
         // Its configuration's failure is reported already.
@@ -147,37 +150,25 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
             }
             continue;
         }
-        checks.push(workflow(&git_root, name).unwrap_or_else(|| {
-            Check::new(
-                "workflow",
-                Some(name),
-                Status::Fail,
-                format!(
-                    "no workflow in {} runs `cargo publish --registry {name}`",
-                    git_root.join(".github/workflows").display()
-                ),
-            )
-            .fix(init(name))
-        }));
-        for package in publishable(project.as_ref()) {
-            checks.push(publish_restricted(package, name));
-            if let (true, Some(token)) = (reachable, &token) {
+        let Some(found) = publishing_checks(&git_root, &packages, name, &init(name)) else {
+            checks.push(not_published_here(name, &init(name)));
+            continue;
+        };
+        published_to.get_or_insert(name);
+        checks.extend(found);
+        if let (true, Some(token)) = (reachable, &token) {
+            for package in &packages {
                 checks.push(published(&http, base, token, package, project.as_ref()));
             }
         }
     }
-    let registry = registries.first().map_or("<name>", |r| r.name.as_str());
-    let publishing = options
-        .crates
-        .is_empty()
-        .then_some(project.as_ref())
-        .flatten();
-    for package in publishable(publishing) {
-        checks.push(repository(package, remote.as_deref(), &init(registry)));
-    }
-    if let Some(project) = publishing {
+    // The checks of the project's packages apply only when it publishes somewhere.
+    if let (Some(registry), Some(project)) = (published_to, project.as_ref()) {
+        for package in &packages {
+            checks.push(repository(package, remote.as_deref(), &init(registry)));
+        }
         checks.extend(lockfile(&project.root, &project.packages));
-        for package in publishable(Some(project)) {
+        for package in &packages {
             checks.push(packaging(&project.root, package));
         }
     }
@@ -363,6 +354,61 @@ fn publishable(project: Option<&Project>) -> impl Iterator<Item = &Package> {
         .into_iter()
         .flat_map(|p| &p.packages)
         .filter(|p| !p.publish.as_ref().is_some_and(Vec::is_empty))
+}
+
+/// Whether the project publishes to the registry `name`: a package lists it in `publish`, or a workflow of the
+/// repository publishes there.
+fn publishes_here(packages: &[&Package], name: &str, workflow_found: bool) -> bool {
+    workflow_found
+        || packages.iter().any(|p| {
+            p.publish
+                .as_ref()
+                .is_some_and(|list| list.iter().any(|r| r == name))
+        })
+}
+
+/// The checks of publishing to the registry `name` from the repository at `git_root`: its workflow, and each
+/// package's `publish`. `None` when nothing here publishes there, so that none of them applies.
+fn publishing_checks(
+    git_root: &Path,
+    packages: &[&Package],
+    name: &str,
+    init: &str,
+) -> Option<Vec<Check>> {
+    let workflow = workflow(git_root, name);
+    if !publishes_here(packages, name, workflow.is_some()) {
+        return None;
+    }
+    let workflow = workflow.unwrap_or_else(|| {
+        Check::new(
+            "workflow",
+            Some(name),
+            Status::Fail,
+            format!(
+                "no workflow in {} runs `cargo publish --registry {name}`",
+                git_root.join(".github/workflows").display()
+            ),
+        )
+        .fix(init)
+    });
+    Some(
+        std::iter::once(workflow)
+            .chain(packages.iter().map(|p| publish_restricted(p, name)))
+            .collect(),
+    )
+}
+
+/// Says why the publishing checks of the registry `name` were skipped, and how to start publishing there.
+fn not_published_here(name: &str, init: &str) -> Check {
+    Check::new(
+        "publishing",
+        Some(name),
+        Status::Pass,
+        format!(
+            "nothing here publishes to {name} (no package lists it in `publish`, and no workflow runs `cargo publish \
+             --registry {name}`), so the publishing checks are skipped. To publish a crate there, run: {init}"
+        ),
+    )
 }
 
 /// The credential provider is installed: on `PATH`, or where the configuration names it.
@@ -1021,6 +1067,62 @@ mod tests {
 
     fn repository_status(package: Package, remote: Option<&str>) -> Status {
         repository(&package, remote, "cargo privatecrates init --registry acme").status
+    }
+
+    /// A repository with the given workflows, for the publishing checks.
+    fn repository_with(workflows: &[(&str, &str)]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".github/workflows");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in workflows {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        root
+    }
+
+    const INIT: &str = "cargo privatecrates init --registry acme";
+
+    #[test]
+    fn a_consumer_project_has_no_publishing_failure() {
+        let root = repository_with(&[]);
+        let consumer = package(None, None);
+        assert!(publishing_checks(root.path(), &[&consumer], "acme", INIT).is_none());
+        // Publishing elsewhere is not publishing here.
+        let elsewhere = package(None, Some(&["globex"]));
+        assert!(publishing_checks(root.path(), &[&elsewhere], "acme", INIT).is_none());
+        let skipped = not_published_here("acme", INIT);
+        assert_eq!(skipped.check, "publishing");
+        assert_eq!(skipped.status, Status::Pass);
+        assert!(skipped.detail.ends_with(INIT), "{}", skipped.detail);
+    }
+
+    #[test]
+    fn a_package_listing_the_registry_still_needs_a_workflow() {
+        let root = repository_with(&[]);
+        let publisher = package(None, Some(&["acme"]));
+        let checks = publishing_checks(root.path(), &[&publisher], "acme", INIT).unwrap();
+        let workflow = checks.iter().find(|c| c.check == "workflow").unwrap();
+        assert_eq!(workflow.status, Status::Fail);
+        assert_eq!(workflow.fix.as_deref(), Some(INIT));
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.check == "publish" && c.status == Status::Pass)
+        );
+    }
+
+    #[test]
+    fn a_workflow_without_id_token_write_still_fails() {
+        let root = repository_with(&[(
+            "release.yml",
+            "jobs:\n  p:\n    steps:\n      - run: cargo publish --registry acme\n",
+        )]);
+        // No package lists the registry: the workflow alone makes this a publisher.
+        let unrestricted = package(None, None);
+        let checks = publishing_checks(root.path(), &[&unrestricted], "acme", INIT).unwrap();
+        let status = |check| checks.iter().find(|c| c.check == check).unwrap().status;
+        assert_eq!(status("workflow"), Status::Fail);
+        assert_eq!(status("publish"), Status::Warn);
     }
 
     #[test]
