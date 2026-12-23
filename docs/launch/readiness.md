@@ -102,3 +102,6 @@ None holds work still worth keeping.
 | `lane/lunar-glade-cedar` | already on `dev`: #16 |
 
 The branches' gate line for `pnpm install` is `scripts/pnpm.sh` on `dev` now.
+
+All eleven branches are kept until the founder gives one yes to delete them together; nothing is deleted before
+that.
