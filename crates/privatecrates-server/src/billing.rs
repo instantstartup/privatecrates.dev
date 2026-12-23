@@ -573,12 +573,7 @@ impl Billing {
 
     /// Brings the subscription's quantity in line with the member count, when they differ: the new price applies
     /// from the next invoice. An unknown count changes nothing.
-    pub async fn sync_quantity(
-        &self,
-        org_id: u64,
-        org_login: &str,
-        members: Option<u64>,
-    ) -> Result<(), ApiError> {
+    pub async fn sync_quantity(&self, org_id: u64, members: Option<u64>) -> Result<(), ApiError> {
         let Some(stripe) = &self.stripe else {
             return Ok(());
         };
@@ -614,7 +609,7 @@ impl Billing {
                 None,
             )
             .await?;
-        log::info!(org:% = org_login, from = quantity, to = billed; "billed members changed");
+        log::info!(org_id = org_id, from = quantity, to = billed; "billed members changed");
         self.record(updated);
         Ok(())
     }
@@ -736,7 +731,7 @@ impl Billing {
         let previous = self.subscription(org_id).expect("checked by grace_due");
         // One grace period per ended subscription, whoever asks and however often.
         let key = format!("privatecrates-grace-{}", previous.id);
-        let org_id = org_id.to_string();
+        let org_id_text = org_id.to_string();
         let quantity = self.billed(members).to_string();
         let days = GRACE_DAYS.to_string();
         let grace_key = format!("metadata[{GRACE_KEY}]");
@@ -757,7 +752,7 @@ impl Billing {
                         "trial_settings[end_behavior][missing_payment_method]",
                         "cancel",
                     ),
-                    ("metadata[github_org_id]", &org_id),
+                    ("metadata[github_org_id]", &org_id_text),
                     ("metadata[github_org_login]", org_login),
                     (grace_key.as_str(), "true"),
                     ("expand[]", "customer"),
@@ -765,7 +760,7 @@ impl Billing {
                 Some(&key),
             )
             .await?;
-        log::info!(org:% = org_login, subscription:% = subscription.id; "grace period started");
+        log::info!(org_id = org_id, subscription:% = subscription.id; "grace period started");
         self.record(subscription);
         Ok(())
     }
@@ -806,8 +801,8 @@ impl Billing {
         // Keyed by organisation and form, so a repeat (another instance, a retry) creates nothing more; Stripe keeps
         // keys for 24 hours, and after that the customer is found and the subscription known.
         let key = format!("privatecrates-trial-{org_id}");
-        let org_id = org_id.to_string();
-        let search = format!("metadata['{ORG_ID_KEY}']:'{org_id}'");
+        let org_id_text = org_id.to_string();
+        let search = format!("metadata['{ORG_ID_KEY}']:'{org_id_text}'");
         let found: List<Created> = stripe
             .call(
                 Method::GET,
@@ -825,7 +820,7 @@ impl Billing {
                         "/v1/customers",
                         &[
                             ("name", org_login),
-                            ("metadata[github_org_id]", &org_id),
+                            ("metadata[github_org_id]", &org_id_text),
                             ("metadata[github_org_login]", org_login),
                         ],
                         Some(&format!("{key}-customer")),
@@ -862,14 +857,14 @@ impl Billing {
                         "trial_settings[end_behavior][missing_payment_method]",
                         "cancel",
                     ),
-                    ("metadata[github_org_id]", &org_id),
+                    ("metadata[github_org_id]", &org_id_text),
                     ("metadata[github_org_login]", org_login),
                     ("expand[]", "customer"),
                 ],
                 Some(&key),
             )
             .await?;
-        log::info!(org:% = org_login, subscription:% = subscription.id; "trial started");
+        log::info!(org_id = org_id, subscription:% = subscription.id; "trial started");
         self.record(subscription);
         Ok(())
     }

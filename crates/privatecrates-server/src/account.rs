@@ -825,7 +825,7 @@ async fn settings(
         }
         Err(e) => return Err(e.into()),
     }
-    log::info!(org:% = org.login, slug:% = slug, by:% = membership.user.login; "registry set up");
+    log::info!(org_id = org.id, user_id = membership.user.id; "registry set up");
     state.discover().await?;
     Ok(Json(onboarding_doc(&state, &membership).await?))
 }
@@ -880,10 +880,10 @@ async fn start_trial_with_terms(state: &AppState, membership: &Membership, email
         .await
     {
         Ok(()) => {
-            log::info!(org:% = org.login, by:% = membership.user.login; "trial started with the terms");
+            log::info!(org_id = org.id, user_id = membership.user.id; "trial started with the terms");
         }
         Err(e) => {
-            log::warn!(org:% = org.login, error:% = e; "the trial did not start with the terms");
+            log::warn!(org_id = org.id, error:% = e; "the trial did not start with the terms");
         }
     }
 }
@@ -904,10 +904,10 @@ async fn give_the_trial_its_email(state: &AppState, membership: &Membership, ema
         .await
     {
         Ok(()) => {
-            log::info!(org:% = org.login, by:% = membership.user.login; "billing email set with the terms")
+            log::info!(org_id = org.id, user_id = membership.user.id; "billing email set with the terms")
         }
         Err(e) => {
-            log::warn!(org:% = org.login, error:% = e; "setting the billing email with the terms failed")
+            log::warn!(org_id = org.id, error:% = e; "setting the billing email with the terms failed")
         }
     }
 }
@@ -1027,7 +1027,7 @@ async fn trial(
             Some(&email),
         )
         .await?;
-    log::info!(org:% = org.login, by:% = membership.user.login; "trial requested");
+    log::info!(org_id = org.id, user_id = membership.user.id; "trial requested");
     Ok(Json(onboarding_doc(&state, &membership).await?))
 }
 
@@ -1048,7 +1048,7 @@ async fn set_billing_email(
         .billing
         .set_billing_email(org.id, &org.login, &email)
         .await?;
-    log::info!(org:% = org.login, by:% = membership.user.login; "billing email set");
+    log::info!(org_id = org.id, user_id = membership.user.id; "billing email set");
     Ok(Json(onboarding_doc(&state, &membership).await?))
 }
 

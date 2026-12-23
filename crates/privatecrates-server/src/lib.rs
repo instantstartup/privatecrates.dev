@@ -243,24 +243,24 @@ impl AppState {
         let (org_id, login, members) = (tenant.org_id, tenant.org_login.as_str(), plan.members);
         let starts = plan.trial_available || self.billing.grace_due(org_id, members);
         let result = if starts && !self.terms.accepted(org_id).await {
-            log::info!(org:% = login, members:? = members; "over the free member limit; no trial until an admin accepts the terms");
+            log::info!(org_id = org_id, members:? = members; "over the free member limit; no trial until an admin accepts the terms");
             Ok(())
         } else if plan.trial_available {
-            log::info!(org:% = login, members:? = members; "over the free member limit; starting the trial");
+            log::info!(org_id = org_id, members:? = members; "over the free member limit; starting the trial");
             self.billing.start_trial(org_id, login, members, None).await
         } else if self.billing.grace_due(org_id, members) {
-            log::info!(org:% = login, members:? = members; "over the free member limit again; starting a grace period");
+            log::info!(org_id = org_id, members:? = members; "over the free member limit again; starting a grace period");
             self.billing.start_grace(org_id, login, members).await
         } else {
             // Each does nothing when it does not apply: an active subscription follows the members (down to 0 when
             // free); an ended one is noted once the organisation is free.
-            match self.billing.sync_quantity(org_id, login, members).await {
+            match self.billing.sync_quantity(org_id, members).await {
                 Ok(()) => self.billing.note_free(org_id, members).await,
                 Err(e) => Err(e),
             }
         };
         if let Err(e) = result {
-            log::warn!(org:% = login, error:% = e; "keeping billing in step with the members failed");
+            log::warn!(org_id = org_id, error:% = e; "keeping billing in step with the members failed");
         }
     }
 
@@ -275,7 +275,7 @@ impl AppState {
             .into_iter()
             .map(|tenant| async move {
                 if let Err(e) = tenant.refresh(&self.gh, &self.blobs).await {
-                    log::warn!(tenant:% = tenant.slug, error:% = e; "storage refresh failed");
+                    log::warn!(org_id = tenant.org_id, error:% = e; "storage refresh failed");
                 }
             })
             .collect();
