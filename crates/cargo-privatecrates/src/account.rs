@@ -761,7 +761,7 @@ fn describe(
         notes.push(terms_pending(
             org,
             &onboarding.terms,
-            registry_stopped(&steps),
+            plan_needs_action(&steps),
             &cli(format!("terms {org} --accept {}", onboarding.terms.version)),
         ));
     }
@@ -779,21 +779,20 @@ fn describe(
     }
 }
 
-/// Whether the registry has stopped: the plan step is to do only when the organisation is over the free limit with
-/// no trial or subscription, and the server then refuses its reads and publishes.
-fn registry_stopped(steps: &[Step]) -> bool {
+/// Whether the plan step asks an admin to act. A plan step to do says nothing of what the registry can still do: it
+/// may be working (billing off), reading only, or stopped.
+fn plan_needs_action(steps: &[Step]) -> bool {
     steps.iter().any(|s| s.id == "plan" && !s.done())
 }
 
 /// What to tell an admin whose organisation has a registry but has not accepted the current terms; `accept` is the
 /// command that accepts them.
-fn terms_pending(org: &str, terms: &Terms, stopped: bool, accept: &str) -> String {
+fn terms_pending(org: &str, terms: &Terms, plan_needs_action: bool, accept: &str) -> String {
     let Terms { version, url, .. } = terms;
-    if stopped {
+    if plan_needs_action {
         format!(
-            "{org} has not accepted the current terms ({version}), and has more members than the free plan covers, \
-             so its registry has stopped until they are accepted (see the Plan step). An admin reads them at {url}, \
-             then runs: {accept}"
+            "{org} has not accepted the current terms ({version}), and its plan needs an admin: see the Plan step. \
+             An admin reads the terms at {url} and runs: {accept}"
         )
     } else {
         format!(
@@ -878,7 +877,7 @@ impl std::fmt::Display for Setup {
                 terms_pending(
                     org,
                     &self.terms,
-                    registry_stopped(&self.steps),
+                    plan_needs_action(&self.steps),
                     &format!(
                         "cargo privatecrates terms {org} --accept {version}{}",
                         self.domain_flag
@@ -1374,14 +1373,38 @@ mod tests {
     }
 
     #[test]
-    fn terms_note_says_stopped_only_when_the_plan_step_is_todo() {
-        // (steps, stopped)
+    fn terms_note_points_at_a_todo_plan_step_and_otherwise_says_the_registry_keeps_working() {
+        let plan = |status: &str, detail: &str| Step {
+            detail: Some(detail.into()),
+            ..step("plan", status)
+        };
+        // (steps, plan needs action)
         let cases = [
-            (vec![step("settings", "done"), step("plan", "todo")], true),
+            (
+                vec![
+                    step("settings", "done"),
+                    plan("todo", "6 members: an admin must accept the terms"),
+                ],
+                true,
+            ),
+            // Billing off: the step is to do while the registry works, so the note claims neither.
+            (
+                vec![
+                    step("settings", "done"),
+                    plan("todo", "6 members: billing is not set up on this server."),
+                ],
+                true,
+            ),
             (vec![step("settings", "done")], false),
-            (vec![step("settings", "done"), step("plan", "done")], false),
+            (
+                vec![
+                    step("settings", "done"),
+                    plan("done", "Free: 3 of 5 members"),
+                ],
+                false,
+            ),
         ];
-        for (steps, stopped) in cases {
+        for (steps, needs_action) in cases {
             let ids: Vec<String> = steps
                 .iter()
                 .map(|s| format!("{}:{}", s.id, s.status))
@@ -1414,11 +1437,16 @@ mod tests {
             let out = setup.to_string();
             for text in [note, &out] {
                 assert_eq!(
-                    text.contains("registry has stopped"),
-                    stopped,
+                    text.contains("see the Plan step"),
+                    needs_action,
                     "{ids:?}: {text}"
                 );
-                assert_eq!(text.contains("keeps working"), !stopped, "{ids:?}: {text}");
+                assert_eq!(
+                    text.contains("keeps working"),
+                    !needs_action,
+                    "{ids:?}: {text}"
+                );
+                assert!(!text.contains("stopped"), "{ids:?}: {text}");
                 assert!(
                     text.contains("cargo privatecrates terms acme --accept 1"),
                     "{ids:?}: {text}"

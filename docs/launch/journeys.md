@@ -27,8 +27,10 @@ What the walk found, one line each, with the code or page that shows it; each is
    `registry::internal`, "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev"
    (`From<TenantError>` in the server's `error.rs`). Stops everyone using the registry.
 3. **Resolved: `cargo privatecrates setup`'s note on terms not accepted** said the registry keeps working even for an
-   organisation over the free limit, whose registry `billing::terms_not_accepted` stops. It now says the registry has
-   stopped whenever the plan step is to do (`terms_pending` in `crates/cargo-privatecrates/src/account.rs`).
+   organisation over the free limit, whose registry `billing::terms_not_accepted` stops. When the plan step is to do,
+   it now points at that step instead and claims nothing about what works (`terms_pending` in
+   `crates/cargo-privatecrates/src/account.rs`). The step's detail does not yet say what the registry can still do
+   (billing off, inside the read grace period, or lapsed).
 4. **`cargo privatecrates doctor` reads only the project's `.cargo/config.toml`** (`run` in `doctor.rs`), while
    `/docs/setup` also offers `~/.cargo/config.toml`, which doctor then reports as "configures no registry".
 5. **`doctor` without `--crate` fails a project that only consumes crates**, on "no workflow runs cargo publish".
