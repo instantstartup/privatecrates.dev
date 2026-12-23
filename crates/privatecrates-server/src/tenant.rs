@@ -178,6 +178,30 @@ pub enum RefreshError {
     #[error("the storage repository's tree is too large to list")]
     #[diagnostic(code(tenant::tree_truncated))]
     Truncated,
+    /// Its reader's error is left out: it can name a path in the archive, and an owners file's path names its crate.
+    #[error("the storage repository's archive is not a readable tar.gz ({kind})")]
+    #[diagnostic(code(tenant::archive_unreadable))]
+    ArchiveUnreadable { kind: std::io::ErrorKind },
+}
+
+/// Above this many owners files missing from the blob cache, a refresh reads them from one archive of the storage
+/// repository rather than one blob each: a cold load then costs the same few calls whatever the number of crates,
+/// while a refresh after a push, with a few changed files, downloads nothing more.
+const ARCHIVE_ABOVE: usize = 32;
+
+/// How a refresh reads the owners files it doesn't hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OwnersFetch {
+    PerBlob,
+    Archive,
+}
+
+fn owners_fetch(missing: usize) -> OwnersFetch {
+    if missing > ARCHIVE_ABOVE {
+        OwnersFetch::Archive
+    } else {
+        OwnersFetch::PerBlob
+    }
 }
 
 /// A file in the storage repository, as errors name it.
@@ -366,7 +390,16 @@ impl Tenant {
             .filter(|e| e.kind == "blob")
             .map(|e| (e.path, e.sha))
             .collect();
-        // Fetched several at a time: a registry with many crates has as many owners files.
+        let missing = files
+            .iter()
+            .filter(|(path, sha)| {
+                owner_name(path).is_some() && !blobs.contains_key(&self.blob_key(sha))
+            })
+            .count();
+        if owners_fetch(missing) == OwnersFetch::Archive {
+            self.fill_from_archive(gh, blobs, &files).await?;
+        }
+        // What the archive left out, or every one without it, fetched several at a time.
         let fetches: Vec<_> = files
             .iter()
             .filter_map(|(path, sha)| Some((owner_name(path)?, sha)))
@@ -395,6 +428,30 @@ impl Tenant {
             files,
             owners,
         };
+        Ok(())
+    }
+
+    /// Puts the owners and settings files of `files` (path → blob sha) in the blob cache from one archive of the
+    /// storage repository, each only when it is the blob `files` names; the rest are left to per-blob reads.
+    async fn fill_from_archive(
+        &self,
+        gh: &GitHub,
+        blobs: &BlobCache,
+        files: &HashMap<String, String>,
+    ) -> Result<(), RefreshError> {
+        let token = self.storage_token(gh).await?;
+        let archive = gh.archive(&token, &self.storage_repo, &self.branch).await?;
+        let files = files.clone();
+        // Off the async workers: decompressing a repository takes a while.
+        let verified = tokio::task::spawn_blocking(move || {
+            crate::storage_archive::verified_files(&archive, &files)
+        })
+        .await
+        .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))
+        .map_err(|e| RefreshError::ArchiveUnreadable { kind: e.kind() })?;
+        for (sha, content) in verified {
+            blobs.insert(self.blob_key(&sha), content).await;
+        }
         Ok(())
     }
 }
@@ -759,6 +816,24 @@ pub(crate) mod tests {
         assert!(parse_settings(b"slug = \"a.b\"").is_err());
         assert!(parse_settings(b"slug = \"acme\"\nunknown = 1").is_err());
         assert!(parse_settings(b"slug = \"www\"").is_err());
+    }
+
+    #[test]
+    fn owners_fetch_uses_the_archive_only_past_the_threshold() {
+        for (missing, fetch) in [
+            (0, OwnersFetch::PerBlob),
+            (1, OwnersFetch::PerBlob),
+            (32, OwnersFetch::PerBlob),
+            (33, OwnersFetch::Archive),
+            (5_000, OwnersFetch::Archive),
+        ] {
+            assert_eq!(owners_fetch(missing), fetch, "{missing} missing");
+        }
+        // Once past the threshold, every larger number stays past it.
+        let first = (0..1_000)
+            .position(|m| owners_fetch(m) == OwnersFetch::Archive)
+            .unwrap();
+        assert!((first..1_000).all(|m| owners_fetch(m) == OwnersFetch::Archive));
     }
 
     #[test]

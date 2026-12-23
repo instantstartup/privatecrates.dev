@@ -1,10 +1,18 @@
 //! Starting while GitHub refuses one of our Apps or does not answer: the website and `/healthz` serve, registries
-//! answer 503 until tenants are discovered, and a later discovery recovers with no restart.
+//! answer 503 until tenants are discovered, and a later discovery recovers with no restart. Starting with a registry
+//! of many crates: its owners files come from one archive, not one call each.
 
 mod common;
 
+use std::{collections::BTreeMap, time::Duration};
+
 use common::{Harness, error_code};
-use privatecrates_common::TERMS_VERSION;
+use futures_util::StreamExt;
+use privatecrates_common::{
+    TERMS_VERSION,
+    index::{self, IndexFile, IndexLine},
+    storage::{index_path, owner_path},
+};
 use privatecrates_server::{
     config::Config,
     github::{AppKind, GitHubError},
@@ -12,6 +20,59 @@ use privatecrates_server::{
 };
 use privatecrates_testkit::{FakeGitHub, READER_APP_ID, STORAGE_APP_ID};
 use serde_json::json;
+
+/// More owners files than one installation may fetch one by one in a minute under GitHub's secondary rate limit.
+const MANY_CRATES: usize = 1_000;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_registry_with_many_crates_loads_with_one_archive_call() {
+    let h = Harness::start_undiscovered(|_, _| {}).await;
+    let engine = h.repo("engine");
+    let names: Vec<String> = (0..MANY_CRATES).map(|n| format!("crate{n:04}")).collect();
+    for name in &names {
+        let owner = format!("# {name}\nrepository_id = {engine}\nrepository = \"acme/engine\"\n");
+        h.fake
+            .write_file(h.org.storage_repo, &owner_path(name), &owner);
+        let mut file = IndexFile::default();
+        file.append(&IndexLine {
+            name: name.clone(),
+            vers: "1.0.0".into(),
+            deps: Vec::new(),
+            cksum: "0".repeat(64),
+            features: BTreeMap::new(),
+            yanked: false,
+            links: None,
+            v: None,
+            features2: None,
+            rust_version: None,
+        });
+        h.fake
+            .write_file(h.org.storage_repo, &index_path(name), &file.render());
+    }
+
+    h.fake.clear_calls();
+    h.state.discover().await.unwrap();
+    let calls = h.fake.calls();
+    let count = |part: &str| calls.iter().filter(|c| c.contains(part)).count();
+    assert_eq!(count("/tarball/"), 1, "one archive");
+    assert_eq!(count("/git/blobs/"), 0, "no file read one by one");
+
+    let reader = h.fake.add_user("reader", "ghu_", &[(engine, false)]);
+    // Each cold index read fetches its file: the fake's minute moves on between batches, under its secondary limit.
+    for batch in names.chunks(MANY_CRATES / 4) {
+        let refused: Vec<(&String, u16)> = futures_util::stream::iter(batch)
+            .map(|name| async {
+                let path = format!("/index/{}", index::path(name));
+                (name, h.get(&path, Some(&reader)).await.status().as_u16())
+            })
+            .buffer_unordered(8)
+            .filter(|(_, status)| std::future::ready(*status != 200))
+            .collect()
+            .await;
+        assert_eq!(refused, [], "every crate is served");
+        h.fake.advance_clock(Duration::from_secs(60));
+    }
+}
 
 /// A website directory with a home page.
 fn website() -> tempfile::TempDir {

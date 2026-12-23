@@ -27,6 +27,9 @@ use crate::{
 };
 
 const USER_AGENT: &str = "privatecrates (https://privatecrates.dev)";
+/// The largest repository archive read. A storage repository holds small text files; one past this is refused rather
+/// than held in memory.
+pub const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 const PER_PAGE: usize = 100;
 /// How many pages of one listing are fetched at once.
 const PAGE_CONCURRENCY: usize = 4;
@@ -73,6 +76,10 @@ pub enum GitHubError {
     #[error("unexpected response: {reason}")]
     #[diagnostic(code(github::unexpected))]
     Unexpected { reason: String },
+    /// A download past the most we read of one: it is refused whole, never cut short.
+    #[error("the download is larger than {max_bytes} bytes")]
+    #[diagnostic(code(github::too_large))]
+    TooLarge { max_bytes: u64 },
     #[error("could not sign the App JWT")]
     #[diagnostic(code(github::app_jwt))]
     Jwt {
@@ -1334,20 +1341,44 @@ impl GitHub {
         )
         .send_via(self)
         .await?;
-        if !response.status().is_redirection() {
-            check(response).await?;
-            return Err(GitHubError::Unexpected {
-                reason: "asset download did not redirect".into(),
-            });
+        redirect_location(response).await
+    }
+
+    /// A branch's files as one tar.gz, as GitHub archives it: under one top directory, and possibly of a newer commit
+    /// than a tree read just before. GitHub redirects to a signed download, fetched like [`Self::download`]; one
+    /// past [`MAX_ARCHIVE_BYTES`] is refused with [`GitHubError::TooLarge`].
+    pub async fn archive(
+        &self,
+        token: &str,
+        repo: &str,
+        branch: &str,
+    ) -> Result<Bytes, GitHubError> {
+        let response = with_headers(
+            self.no_redirect
+                .get(self.url(&format!("/repos/{repo}/tarball/{branch}"))),
+            token,
+        )
+        .send_via(self)
+        .await?;
+        let url = redirect_location(response).await?;
+        let mut response = check(self.http.get(url).send_via(self).await?).await?;
+        let too_large = GitHubError::TooLarge {
+            max_bytes: MAX_ARCHIVE_BYTES,
+        };
+        if response
+            .content_length()
+            .is_some_and(|n| n > MAX_ARCHIVE_BYTES)
+        {
+            return Err(too_large);
         }
-        response
-            .headers()
-            .get(header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-            .ok_or_else(|| GitHubError::Unexpected {
-                reason: "redirect without Location".into(),
-            })
+        let mut body = bytes::BytesMut::new();
+        while let Some(chunk) = response.chunk().await? {
+            if (body.len() + chunk.len()) as u64 > MAX_ARCHIVE_BYTES {
+                return Err(too_large);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body.freeze())
     }
 
     /// Fetches a signed URL from [`Self::asset_download_url`]. No credentials: the signature authorises it.
@@ -1357,6 +1388,24 @@ impl GitHub {
             .bytes()
             .await?)
     }
+}
+
+/// Where GitHub redirected a download to: a short-lived signed URL that needs no credentials.
+async fn redirect_location(response: Response) -> Result<String, GitHubError> {
+    if !response.status().is_redirection() {
+        check(response).await?;
+        return Err(GitHubError::Unexpected {
+            reason: "a download did not redirect".into(),
+        });
+    }
+    response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .ok_or_else(|| GitHubError::Unexpected {
+            reason: "redirect without Location".into(),
+        })
 }
 
 fn with_headers(request: RequestBuilder, token: &str) -> RequestBuilder {
