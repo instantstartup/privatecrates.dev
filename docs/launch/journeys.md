@@ -24,8 +24,8 @@ What the walk found, one line each, with the code or page that shows it; each is
    `gh`. Stops the first publish until an admin turns the setting on.
 2. **An unparseable `privatecrates.toml`** leaves the registry unusable with no pointer to the cause: the checklist
    says only "invalid, or its registry name is taken" (`onboarding_doc`), and every request answers
-   `registry::internal`, "internal error; please try again" (`From<TenantError>` in the server's `error.rs`). Stops
-   everyone using the registry.
+   `registry::internal`, "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev"
+   (`From<TenantError>` in the server's `error.rs`). Stops everyone using the registry.
 3. **`cargo privatecrates setup`'s note** "The registry keeps working, reads and publishing included" when the terms
    are not accepted (`describe` in `crates/cargo-privatecrates/src/account.rs`) is untrue once `PREVIEW` is off, for
    an organisation over the free limit: `billing::terms_not_accepted` stops it, as `TermsBanner.svelte` says.
@@ -34,9 +34,9 @@ What the walk found, one line each, with the code or page that shows it; each is
 5. **`doctor` without `--crate` fails a project that only consumes crates**, on "no workflow runs cargo publish".
 6. **The account page after Checkout** says "contact support" with no address to contact (`waitingForStripe` in
    `website/src/routes/account/+page.svelte`).
-7. **Server errors that do not say what to do** (listed under [The server's error codes](#the-servers-error-codes)),
-   while `/docs/errors` says every one names what to do next. `account::org_not_found` leaves out its likeliest cause,
-   the reader App not installed, and can stall an admin.
+7. **Resolved: server errors that did not say what to do** (listed under
+   [The server's error codes](#the-servers-error-codes)). Each now names a next step, `account::org_not_found` its
+   likeliest cause, the reader App not installed, so `/docs/errors`'s "every one names what to do next" holds.
 8. **Credential-provider and `cargo privatecrates` messages that do not say what to do** (listed under
    [The credential provider](#the-credential-provider-cargo-credential-privatecrates-privatecrates-auth) and
    [`cargo privatecrates`](#cargo-privatecrates-cratescargo-privatecratessrcerrorrs)).
@@ -147,7 +147,8 @@ that expired mid-way adds "Your sign-in may have expired. Reload the page" to an
   to do. The CLI does check it (below).
 - **A broken `privatecrates.toml`.** The checklist's settings step says only "invalid, or its registry name is
   taken", without saying which (`onboarding_doc`); `TenantError::InvalidSettings` reaches callers as
-  `registry::internal`, "internal error; please try again" (`error.rs`, `From<TenantError>`).
+  `registry::internal`, "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev"
+  (`error.rs`, `From<TenantError>`).
 - After Stripe Checkout, if the subscription has not arrived after 10 polls 2 seconds apart, the page says "contact
   support" and names no address (`+page.svelte`, `waitingForStripe`).
 
@@ -334,7 +335,8 @@ Stripe (test `billing::the_preview_is_free_and_never_calls_stripe`).
 
 Errors a builder meets: `billing::publishing_paused` on publish and `billing::subscription_inactive` after the 14
 days, both naming the account page; `billing::terms_not_accepted` for an organisation over the limit whose admin has
-not accepted the terms. Members who are not admins see the state and "Ask an admin …" in place of the buttons.
+not accepted the terms, and `billing::trial_not_started` for one whose terms are accepted but whose trial has not
+started yet. Members who are not admins see the state and "Ask an admin …" in place of the buttons.
 
 **Could go:** the billing email step, if Stripe's portal collected it with the card; it is asked first so that the
 trial-ending reminder reaches someone (`account.rs` `trial`).
@@ -352,15 +354,20 @@ not listed below says all three, or all that applies.
 `account::the_error_catalog_is_published`). The `webhook::*` and `billing::webhook_invalid` codes answer GitHub's and
 Stripe's deliveries, not a person.
 
-| Code | Message | Missing |
+Every other code's message now names what to do next, and the server's test
+`error::tests::every_error_names_a_next_step` refuses a new code without a next step. The walk found these missing one;
+each has it now. `registry::internal` still lacks part of what it was missing, and `auth::no_access` and
+`registry::not_found` still cannot say which cause applies, by design:
+
+| Code | Message at the walk | Was missing |
 |---|---|---|
 | `auth::registry_token_invalid` | the registry token is invalid or has expired | what to do (re-run the job) |
 | `auth::oidc_token_invalid` | the OIDC token is invalid: {reason} | what to do |
 | `auth::oidc_repository_missing` | the OIDC token has no valid repository_id | why, and what to do |
 | `auth::workflow_outside_organisation` | the workflow's repository is not in the GitHub organisation … | what to do |
 | `auth::push_required` | {action} needs push access to {repository} | what to do (ask for Write) |
-| `auth::no_access` | you do not have access to any repository …, or there is no registry by this name | which, and what to do; by design it cannot say which (SPEC §6.7), but it could name `doctor` |
-| `registry::not_found` | not found | the same, by design; `/docs/joining` explains it |
+| `auth::no_access` | you do not have access to any repository …, or there is no registry by this name | which, and what to do; what to do is now given; which stays unsaid by design (SPEC §6.7); it could name `doctor` |
+| `registry::not_found` | not found | the same: what to do is now given; which stays unsaid by design; `/docs/joining` explains it |
 | `publish::body_truncated` | the publish request body is truncated | why, what to do |
 | `publish::metadata_invalid`, `publish::name_invalid`, `publish::crate_file_invalid` | the reason only | what to do |
 | `publish::crate_too_large` | the .crate file is {size} bytes; the limit is {limit} | what to do (`exclude` in `Cargo.toml`) |
@@ -371,13 +378,13 @@ Stripe's deliveries, not a person.
 | `publish::published_concurrently` | {name} {version} was published concurrently | what to do |
 | `publish::dependency_not_found` | the dependency {name} is not in this registry | what to do (publish it first) |
 | `publish::dependency_registry` | the dependency … is from another registry | what to do |
-| `billing::subscription_inactive` | the subscription … is not active. An organisation admin can renew it at … | when and why it ended |
+| `billing::subscription_inactive` | the subscription … is not active. An organisation admin can renew it at … | when and why it ended; an organisation whose trial never started now gets `billing::trial_not_started` |
 | `billing::not_configured` | billing is not set up on this server | what to do (an operator's problem) |
 | `billing::stripe_failed`, `github::request_failed` | a request to Stripe / GitHub failed; please try again | where to look if it keeps failing (the status page) |
 | `account::cross_site_request` | this request must come from the PrivateCrates website | what to do |
 | `account::org_not_found` | you are not a member of a GitHub organisation called {org} | the other cause (the reader App not installed or not approved), what to do |
 | `request::body_too_large` | the request body is larger than the limit of {limit} bytes | what to do |
-| `registry::internal` | internal error; please try again | what happened; it also covers a `privatecrates.toml` that does not parse |
+| `registry::internal` | internal error; please try again | what happened, still open: it also covers a `privatecrates.toml` that does not parse (Found item 2); where to look if it keeps failing, now given |
 
 ### `cargo privatecrates` (`crates/cargo-privatecrates/src/error.rs`)
 

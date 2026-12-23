@@ -496,44 +496,69 @@ const catalog: CatalogEntry[] = [
 		'GitHub rejected the token; it may have expired. Run `cargo login` for this registry',
 		401
 	],
-	['auth::registry_token_invalid', 'the registry token is invalid or has expired', 401],
-	['auth::oidc_token_invalid', 'the OIDC token is invalid: {reason}', 401],
+	[
+		'auth::registry_token_invalid',
+		'the registry token is invalid or has expired; exchange a new GitHub Actions OIDC token for one at /api/v1/oidc/exchange',
+		401
+	],
+	[
+		'auth::oidc_token_invalid',
+		'the OIDC token is invalid: {reason}; request a new token in the job, with the registry’s URL as its audience',
+		401
+	],
 	['auth::sso_required', 'the token is not authorised for SAML single sign-on; authorise it at {url}', 403],
 	[
 		'auth::no_access',
-		'you do not have access to any repository in the GitHub organisation that uses this registry, or there is no registry by this name',
+		'you do not have access to any repository in the GitHub organisation that uses this registry, or there is no registry by this name; check the registry’s name, and ask an administrator of the organisation for access to a repository in it',
 		403
 	],
-	['auth::push_required', '{action} needs push access to {repository}', 403],
+	[
+		'auth::push_required',
+		'{action} needs push access to {repository}; ask an administrator of {repository} for Write access',
+		403
+	],
 	[
 		'billing::subscription_inactive',
-		'this registry’s subscription is not active; see https://privatecrates.dev/account',
+		'the {org} registry has stopped: the organisation has more members than PrivateCrates’ free limit, and its trial or subscription has ended, was cancelled or went unpaid. An organisation admin can subscribe at {account_url}',
+		402
+	],
+	[
+		'billing::trial_not_started',
+		'the {org} registry has stopped: the organisation has more members than PrivateCrates’ free limit, and its free trial has not started. An organisation admin can start it, with no card, at {account_url}',
 		402
 	],
 	['publish::ci_only', '{name} is published from CI only, so every version has verifiable provenance', 403],
-	['publish::workflow_not_allowed', '{name} can only be published by {allowed}, not {workflow}', 403],
+	[
+		'publish::workflow_not_allowed',
+		'the workflow {workflow} is not allowed to publish {name}; allowed: {allowed}. Publish from one of those, or ask an administrator to add it in {owners_file} in the storage repository',
+		403
+	],
 	[
 		'publish::environment_required',
-		'{name} can only be published from a job in the `{environment}` GitHub environment',
+		'{name} can only be published from a job in the `{environment}` GitHub environment; add `environment: {environment}` to the publishing job',
 		403
 	],
 	['publish::version_exists', '{name} {version} already exists; versions are immutable', 409],
 	['publish::name_on_crates_io', '{name} also exists on crates.io', 409],
-	['publish::crate_too_large', 'the .crate file is {size} bytes; the limit is {limit}', 413],
+	[
+		'publish::crate_too_large',
+		'the .crate file is {size} bytes; the limit is {limit}. Trim the package with `package.include` or `package.exclude` in Cargo.toml; `cargo package --list` shows what goes in',
+		413
+	],
 	[
 		'publish::immutable_releases_disabled',
-		'the storage repository does not have immutable releases enabled',
-		409
+		'immutable releases are not enabled on {repository}, so published crates could be altered. An organisation administrator must enable them (repository Settings → General → Releases), then publish again; nothing was published',
+		424
 	],
 	[
 		'billing::email_invalid',
-		'{email} is not a valid email address. Stripe sends the trial reminder and invoices there',
-		422
+		'starting the trial needs a valid billing email, so that the reminder before the trial ends reaches someone; send one as `billing_email`, such as billing@example.com',
+		400
 	],
-	['registry::not_found', 'not found', 404],
+	['registry::not_found', 'not found; check the name, and that you have access to it', 404],
 	[
 		'account::terms_not_accepted',
-		'an admin must accept the PrivateCrates terms ({version}) on behalf of the organisation: {url}',
+		'creating a registry needs an organisation admin to accept the PrivateCrates terms; read them at {terms_url}, then send `accept_terms` with the current version, {version}',
 		400
 	],
 	['billing::preview', 'PrivateCrates is free during the preview', 409],

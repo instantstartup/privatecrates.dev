@@ -38,7 +38,10 @@ pub enum ApiError {
     #[http_status(401)]
     TokenRejected,
 
-    #[error("the registry token is invalid or has expired")]
+    #[error(
+        "the registry token is invalid or has expired; exchange a new GitHub Actions OIDC token for one at \
+         /api/v1/oidc/exchange"
+    )]
     #[diagnostic(code(auth::registry_token_invalid))]
     #[http_status(401)]
     RegistryTokenInvalid,
@@ -51,7 +54,10 @@ pub enum ApiError {
     #[http_status(401)]
     OidcTokenForPublishing,
 
-    #[error("the OIDC token is invalid: {reason}")]
+    #[error(
+        "the OIDC token is invalid: {reason}; request a new one in the job, as the cargo-credential-privatecrates \
+         credential provider does, with the audience it uses"
+    )]
     #[diagnostic(code(auth::oidc_token_invalid))]
     #[http_status(401)]
     OidcTokenInvalid { reason: String },
@@ -64,7 +70,7 @@ pub enum ApiError {
         source: crate::http_error::HttpError,
     },
 
-    #[error("send a GitHub Actions OIDC token in the Authorization header")]
+    #[error("this needs a GitHub Actions OIDC token; send one in the Authorization header")]
     #[diagnostic(code(auth::oidc_token_required))]
     #[http_status(400)]
     OidcTokenRequired,
@@ -83,23 +89,32 @@ pub enum ApiError {
     /// Also what a name with no registry answers, so neither names the organisation (SPEC §6.7).
     #[error(
         "you do not have access to any repository in the GitHub organisation that uses this registry, or there is \
-         no registry by this name"
+         no registry by this name; check the registry's name, and ask an administrator of the organisation for \
+         access to a repository in it"
     )]
     #[diagnostic(code(auth::no_access))]
     #[http_status(403)]
     NoAccess,
 
-    #[error("the workflow's repository is not in the GitHub organisation that uses this registry")]
+    #[error(
+        "the workflow's repository is not in the GitHub organisation that uses this registry; run the workflow \
+         from a repository in that organisation"
+    )]
     #[diagnostic(code(auth::workflow_outside_organisation))]
     #[http_status(403)]
     WorkflowOutsideOrganisation,
 
-    #[error("the OIDC token has no valid repository_id")]
+    #[error(
+        "the OIDC token has no valid repository_id; use a token GitHub Actions issued to a job in a repository \
+         of the organisation that uses this registry"
+    )]
     #[diagnostic(code(auth::oidc_repository_missing))]
     #[http_status(403)]
     OidcRepositoryMissing,
 
-    #[error("{action} needs push access to {repository}")]
+    #[error(
+        "{action} needs push access to {repository}; ask an administrator of {repository} for Write access"
+    )]
     #[diagnostic(code(auth::push_required))]
     #[http_status(403)]
     PushRequired {
@@ -109,23 +124,26 @@ pub enum ApiError {
     },
 
     /// Also used for anything the caller may not read, so that its existence is not revealed.
-    #[error("not found")]
+    #[error("not found; check the name, and that you have access to it")]
     #[diagnostic(code(registry::not_found))]
     #[http_status(404)]
     NotFound,
 
     // --- Publishing: the request ---
-    #[error("the publish request body is truncated")]
+    #[error("the publish request body was cut off; run `cargo publish` again")]
     #[diagnostic(code(publish::body_truncated))]
     #[http_status(400)]
     BodyTruncated,
 
-    #[error("the publish metadata is invalid: {reason}")]
+    #[error("the publish metadata is invalid: {reason}; publish with a current stable Cargo")]
     #[diagnostic(code(publish::metadata_invalid))]
     #[http_status(400)]
     MetadataInvalid { reason: String },
 
-    #[error("the .crate file is {size} bytes; the limit is {limit}")]
+    #[error(
+        "the .crate file is {size} bytes; the limit is {limit}. Trim the package with `package.include` or \
+         `package.exclude` in Cargo.toml; `cargo package --list` shows what goes in"
+    )]
     #[diagnostic(code(publish::crate_too_large))]
     #[http_status(413)]
     CrateTooLarge {
@@ -135,17 +153,20 @@ pub enum ApiError {
         limit: usize,
     },
 
-    #[error("{reason}")]
+    #[error("{reason}; rename the crate in Cargo.toml's `package.name`")]
     #[diagnostic(code(publish::name_invalid))]
     #[http_status(400)]
     NameInvalid { reason: String },
 
-    #[error("`{version}` is not a valid semver version: {reason}")]
+    #[error(
+        "`{version}` is not a valid semver version: {reason}; set `package.version` in Cargo.toml to one such as \
+         1.2.3"
+    )]
     #[diagnostic(code(publish::version_invalid))]
     #[http_status(400)]
     VersionInvalid { version: String, reason: String },
 
-    #[error("{reason}")]
+    #[error("{reason}; publish a .crate file built by `cargo package` or `cargo publish`")]
     #[diagnostic(code(publish::crate_file_invalid))]
     #[http_status(400)]
     CrateFileInvalid { reason: String },
@@ -182,7 +203,7 @@ pub enum ApiError {
 
     #[error(
         "the first publish of {name} needs `package.repository` in its Cargo.toml to name its GitHub repository in \
-         {org} (found: {declared})"
+         {org} (found: {declared}); set it to the URL of the crate's repository and publish again"
     )]
     #[diagnostic(code(publish::repository_required))]
     #[http_status(403)]
@@ -204,12 +225,15 @@ pub enum ApiError {
         audience: String,
     },
 
-    #[error("the publishing workflow must be defined in the crate's own repository")]
+    #[error("the publishing workflow must be defined in the crate's own repository; move it there")]
     #[diagnostic(code(publish::workflow_elsewhere))]
     #[http_status(403)]
     WorkflowElsewhere,
 
-    #[error("{name} is owned by {owner}; it cannot be published from {repository}")]
+    #[error(
+        "{name} is owned by {owner}; it cannot be published from {repository}. Publish it from {owner}, or ask \
+         an administrator to change its owner in its owners file in the storage repository"
+    )]
     #[diagnostic(code(publish::not_owning_repository))]
     #[http_status(403)]
     NotOwningRepository {
@@ -219,8 +243,8 @@ pub enum ApiError {
     },
 
     #[error(
-        "the workflow {workflow} is not allowed to publish {name}; allowed: {allowed}. An administrator can \
-         change this in {owners_file} in the storage repository"
+        "the workflow {workflow} is not allowed to publish {name}; allowed: {allowed}. Publish from one of those, \
+         or ask an administrator to add it in {owners_file} in the storage repository"
     )]
     #[diagnostic(code(publish::workflow_not_allowed))]
     #[http_status(403)]
@@ -231,7 +255,10 @@ pub enum ApiError {
         owners_file: String,
     },
 
-    #[error("{name} can only be published from a job in the `{environment}` GitHub environment")]
+    #[error(
+        "{name} can only be published from a job in the `{environment}` GitHub environment; add `environment: \
+         {environment}` to the publishing job"
+    )]
     #[diagnostic(code(publish::environment_required))]
     #[http_status(403)]
     EnvironmentRequired { name: String, environment: String },
@@ -249,7 +276,8 @@ pub enum ApiError {
 
     #[error(
         "{actor} started this workflow, but publishing {name} needs Write access to {repository} (permission to \
-         create releases), and {actor} does not have it. {advice}"
+         create releases), and {actor} does not have it. {advice}, or have someone with Write access run the \
+         workflow"
     )]
     #[diagnostic(code(publish::actor_cannot_release))]
     #[http_status(403)]
@@ -263,7 +291,8 @@ pub enum ApiError {
 
     #[error(
         "the first publish of {name} must come from the repository in its Cargo.toml `package.repository` \
-         ({declared}), but this workflow is in {repository}"
+         ({declared}), but this workflow is in {repository}; set `package.repository` to \
+         https://github.com/{repository}, or publish from the repository it names"
     )]
     #[diagnostic(code(publish::first_publish_repository))]
     #[http_status(403)]
@@ -274,7 +303,8 @@ pub enum ApiError {
     },
 
     #[error(
-        "registry tokens from the OIDC exchange are read-only; publishing uses an OIDC token bound to the crate"
+        "registry tokens from the OIDC exchange are read-only; publish with the cargo-credential-privatecrates \
+         credential provider, which requests an OIDC token bound to the crate"
     )]
     #[diagnostic(code(publish::registry_token_read_only))]
     #[http_status(403)]
@@ -302,14 +332,16 @@ pub enum ApiError {
     #[http_status(503)]
     CratesIoUnavailable,
 
-    #[error("the dependency {name} is not in this registry")]
+    #[error(
+        "the dependency {name} is not in this registry; publish it here first, or depend on it from crates.io"
+    )]
     #[diagnostic(code(publish::dependency_not_found))]
     #[http_status(400)]
     DependencyNotFound { name: String },
 
     #[error(
         "the dependency {name} is from another registry ({registry}); only this registry and crates.io are \
-         allowed"
+         allowed. Publish {name} to this registry, or depend on it from crates.io"
     )]
     #[diagnostic(code(publish::dependency_registry))]
     #[http_status(400)]
@@ -321,7 +353,10 @@ pub enum ApiError {
     #[http_status(409)]
     CreatedConcurrently { name: String },
 
-    #[error("{name} {version} was published concurrently")]
+    #[error(
+        "{name} {version} was published by another publish at the same moment; if that was yours there is nothing \
+         to do, otherwise publish a new version"
+    )]
     #[diagnostic(code(publish::published_concurrently))]
     #[http_status(409)]
     PublishedConcurrently { name: String, version: String },
@@ -343,8 +378,8 @@ pub enum ApiError {
 
     #[error(
         "immutable releases are not enabled on {repository}, so published crates could be altered. An \
-         organisation administrator must enable them (repository Settings → General → Releases); nothing was \
-         published"
+         organisation administrator must enable them (repository Settings → General → Releases), then publish \
+         again; nothing was published"
     )]
     #[diagnostic(code(publish::immutable_releases_disabled))]
     #[http_status(424)]
@@ -375,12 +410,25 @@ pub enum ApiError {
     WebhookPayloadInvalid { reason: String },
     // --- Billing ---
     #[error(
-        "the PrivateCrates subscription for the {org} organisation is not active. An organisation admin can renew \
-         it at {account_url}"
+        "the {org} registry has stopped: the organisation has more members than PrivateCrates' free limit, and \
+         its trial or subscription has ended, was cancelled or went unpaid. An organisation admin can subscribe \
+         at {account_url}"
     )]
     #[diagnostic(code(billing::subscription_inactive))]
     #[http_status(402)]
     SubscriptionInactive {
+        org: String,
+        #[extension]
+        account_url: String,
+    },
+
+    #[error(
+        "the {org} registry has stopped: the organisation has more members than PrivateCrates' free limit, and \
+         its free trial has not started. An organisation admin can start it, with no card, at {account_url}"
+    )]
+    #[diagnostic(code(billing::trial_not_started))]
+    #[http_status(402)]
+    TrialNotStarted {
         org: String,
         #[extension]
         account_url: String,
@@ -433,7 +481,9 @@ pub enum ApiError {
         account_url: String,
     },
 
-    #[error("billing is not set up on this server")]
+    #[error(
+        "billing is not set up on this server, so every registry on it is free; there is nothing to pay"
+    )]
     #[diagnostic(code(billing::not_configured))]
     #[http_status(503)]
     BillingNotConfigured,
@@ -475,8 +525,8 @@ pub enum ApiError {
     TrialAvailable { org: String },
 
     #[error(
-        "starting the trial needs a valid billing email (`billing_email`), such as billing@example.com, so that the \
-         reminder before the trial ends reaches someone"
+        "starting the trial needs a valid billing email, so that the reminder before the trial ends reaches \
+         someone; send one as `billing_email`, such as billing@example.com"
     )]
     #[diagnostic(code(billing::email_invalid))]
     #[http_status(400)]
@@ -487,7 +537,9 @@ pub enum ApiError {
     #[http_status(409)]
     NoSubscription { org: String },
 
-    #[error("a request to Stripe failed; please try again")]
+    #[error(
+        "a request to Stripe failed; please try again. If it keeps failing, see https://status.privatecrates.dev"
+    )]
     #[diagnostic(code(billing::stripe_failed))]
     #[http_status(502)]
     Stripe {
@@ -501,20 +553,23 @@ pub enum ApiError {
     StripeWebhookInvalid { reason: String },
 
     // --- The website's account API ---
-    #[error("sign in with GitHub first")]
+    #[error("you are not signed in; sign in with GitHub first")]
     #[diagnostic(code(account::sign_in_required))]
     #[http_status(401)]
     SignInRequired,
 
     #[error(
-        "the account API accepts only a PrivateCrates sign-in token (`ghu_…`, from `cargo privatecrates login`); \
-         other GitHub tokens are refused here, as they are usually far broader than it needs"
+        "the account API accepts only a PrivateCrates sign-in token (`ghu_…`); other GitHub tokens are refused \
+         here, as they are usually far broader than it needs. Run `cargo privatecrates login` for one"
     )]
     #[diagnostic(code(account::token_not_accepted))]
     #[http_status(401)]
     AccountTokenNotAccepted,
 
-    #[error("this request must come from the PrivateCrates website")]
+    #[error(
+        "this request must come from the PrivateCrates website; open the page from the website and try again. A \
+         browser extension that rewrites requests can cause this"
+    )]
     #[diagnostic(code(account::cross_site_request))]
     #[http_status(403)]
     CrossSiteRequest,
@@ -531,7 +586,11 @@ pub enum ApiError {
     #[http_status(400)]
     SignInFailed,
 
-    #[error("you are not a member of a GitHub organisation called {org}")]
+    #[error(
+        "you are not a member of a GitHub organisation called {org}, or it has not installed the PrivateCrates \
+         reader App; check the name, then install the reader App on {org} from the account page, or ask an owner \
+         of {org} to install it"
+    )]
     #[diagnostic(code(account::org_not_found))]
     #[http_status(404)]
     OrgNotFound { org: String },
@@ -543,7 +602,7 @@ pub enum ApiError {
 
     #[error(
         "a registry name must be 1 to 63 lowercase letters, digits or hyphens, and cannot start or end with a \
-         hyphen"
+         hyphen; choose one that is"
     )]
     #[diagnostic(code(account::slug_invalid))]
     #[http_status(400)]
@@ -560,8 +619,8 @@ pub enum ApiError {
     SlugTaken { slug: String },
 
     #[error(
-        "privatecrates.toml already exists in {repository}. Settings are changed with a pull request to that \
-         file, not here"
+        "privatecrates.toml already exists in {repository}, so settings are not changed here; open a pull \
+         request to that file instead"
     )]
     #[diagnostic(code(account::settings_exist))]
     #[http_status(409)]
@@ -571,7 +630,7 @@ pub enum ApiError {
     },
 
     #[error(
-        "creating a registry needs an organisation admin to accept the PrivateCrates terms: read them at \
+        "creating a registry needs an organisation admin to accept the PrivateCrates terms; read them at \
          {terms_url}, then send `accept_terms` with the current version, {version}"
     )]
     #[diagnostic(code(account::terms_not_accepted))]
@@ -583,14 +642,14 @@ pub enum ApiError {
         terms_url: String,
     },
 
-    #[error("{org} has no registry yet; its terms are accepted when an admin sets it up")]
+    #[error("{org} has no registry yet; set it up from the account page, which accepts its terms")]
     #[diagnostic(code(account::not_set_up))]
     #[http_status(409)]
     NotSetUp { org: String },
 
     #[error(
         "the storage App must be installed on exactly one repository of {org}, the storage repository, before \
-         the registry can be set up"
+         the registry can be set up; install it on that repository alone"
     )]
     #[diagnostic(code(account::storage_not_ready))]
     #[http_status(409)]
@@ -631,7 +690,10 @@ pub enum ApiError {
     #[http_status(504)]
     RequestTimeout { seconds: u64 },
 
-    #[error("the request body is larger than the limit of {limit} bytes")]
+    #[error(
+        "the request body is larger than the limit of {limit} bytes; send a smaller one. For a .crate file, trim \
+         the package with `package.include` or `package.exclude` in Cargo.toml"
+    )]
     #[diagnostic(code(request::body_too_large))]
     #[http_status(413)]
     BodyTooLarge {
@@ -662,7 +724,9 @@ pub enum ApiError {
         retry_after: HeaderValue,
     },
 
-    #[error("a request to GitHub failed; please try again")]
+    #[error(
+        "a request to GitHub failed; please try again. If it keeps failing, see https://status.privatecrates.dev"
+    )]
     #[diagnostic(code(github::request_failed))]
     #[http_status(502)]
     GitHub {
@@ -686,7 +750,9 @@ pub enum ApiError {
     },
 
     /// The log shows what failed, as the error's source; the caller never sees it.
-    #[error("internal error; please try again")]
+    #[error(
+        "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev"
+    )]
     #[diagnostic(code(registry::internal))]
     Internal {
         #[source]
@@ -834,13 +900,14 @@ mod tests {
             |e: reqwest::Error| LogChain(&ApiError::from(GitHubError::from(e))).to_string();
         assert_eq!(
             logged(undecodable_answer().await),
-            "a request to GitHub failed; please try again: request failed: the answer did not have the expected \
-             shape"
+            "a request to GitHub failed; please try again. If it keeps failing, see \
+             https://status.privatecrates.dev: request failed: the answer did not have the expected shape"
         );
         let refused = logged(refused_request().await);
         assert!(
             refused.starts_with(
-                "a request to GitHub failed; please try again: request failed: error sending request: "
+                "a request to GitHub failed; please try again. If it keeps failing, see \
+                 https://status.privatecrates.dev: request failed: error sending request: "
             ),
             "{refused}"
         );
@@ -852,11 +919,135 @@ mod tests {
         assert!(!refused.contains("sentinel"), "{refused}");
     }
 
+    /// Codes only a machine reads, so no person acts on their message.
+    const EXEMPT: &[(&str, &str)] = &[
+        (
+            "webhook::not_configured",
+            "answers GitHub's webhook delivery",
+        ),
+        (
+            "webhook::signature_invalid",
+            "answers GitHub's webhook delivery",
+        ),
+        (
+            "webhook::payload_invalid",
+            "answers GitHub's webhook delivery",
+        ),
+        (
+            "billing::webhook_invalid",
+            "answers Stripe's webhook delivery",
+        ),
+    ];
+
+    /// Imperatives a message's next step starts with or contains.
+    const NEXT_STEPS: &[&str] = &[
+        "accept",
+        "add",
+        "ask",
+        "authorise",
+        "build",
+        "check",
+        "choose",
+        "enable",
+        "exchange",
+        "fix",
+        "install",
+        "manage",
+        "move",
+        "open",
+        "publish",
+        "remove",
+        "rename",
+        "renew",
+        "request",
+        "run",
+        "see",
+        "send",
+        "set",
+        "sign",
+        "start",
+        "subscribe",
+        "trigger",
+        "trim",
+        "try",
+        "use",
+        "wait",
+    ];
+
+    /// Phrases that tell the reader no step is needed, the one next step there is.
+    const NO_STEP_NEEDED: &[&str] = &["nothing to do", "nothing to pay"];
+
+    fn api_errors() -> Vec<(String, String)> {
+        apollo_errors::error_catalog()
+            .into_iter()
+            .filter(|e| e.type_name == "ApiError")
+            .flat_map(|e| e.variants)
+            .map(|v| (v.code.default.to_string(), v.message.to_string()))
+            .collect()
+    }
+
+    /// Whether some clause after the first holds one of `NEXT_STEPS` as a word, or one of `NO_STEP_NEEDED`.
+    fn names_a_next_step(message: &str) -> bool {
+        message
+            .split("; ")
+            .flat_map(|clause| clause.split(". "))
+            .skip(1)
+            .any(|clause| {
+                let clause = clause.to_lowercase();
+                NO_STEP_NEEDED.iter().any(|phrase| clause.contains(phrase))
+                    || clause
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+                        .any(|word| NEXT_STEPS.contains(&word))
+            })
+    }
+
+    /// A lint, not a proof: it finds a message with no instruction after what happened, and the reviewer reads
+    /// whether the instruction is one the reader can carry out.
+    #[test]
+    fn every_error_names_a_next_step() {
+        let errors = api_errors();
+        for (code, _) in EXEMPT {
+            assert!(
+                errors.iter().any(|(c, _)| c == code),
+                "{code} is exempt but no longer in the catalog; remove it from EXEMPT"
+            );
+        }
+        let missing: Vec<String> = errors
+            .iter()
+            .filter(|(code, _)| !EXEMPT.iter().any(|(c, _)| c == code))
+            .filter(|(_, message)| !names_a_next_step(message))
+            .map(|(code, message)| format!("{code}: \"{message}\""))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "these errors say what happened but not what to do next; add \"; <instruction>\" to each:\n{}",
+            missing.join("\n")
+        );
+    }
+
+    #[test]
+    fn a_next_step_comes_after_what_happened() {
+        for (message, expected) in [
+            ("not found; check the name", true),
+            ("the limit is 10. Trim the package", true),
+            ("please try again", false),
+            ("the publish request body is truncated", false),
+            ("{reason}", false),
+            ("it was published; there is nothing to do", true),
+            ("it is free; nothing to pay", true),
+            ("it failed; nothing can be done", false),
+            ("listed in publish_bots; nobody acts", false),
+        ] {
+            assert_eq!(names_a_next_step(message), expected, "{message}");
+        }
+    }
+
     #[test]
     fn an_internal_error_logs_its_reason() {
         assert_eq!(
             LogChain(&ApiError::internal("an index file is corrupt")).to_string(),
-            "internal error; please try again: an index file is corrupt"
+            "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev: an index \
+             file is corrupt"
         );
     }
 }

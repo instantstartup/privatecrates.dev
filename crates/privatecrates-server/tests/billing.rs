@@ -174,13 +174,13 @@ async fn a_free_organisation_needs_no_subscription() {
 }
 
 #[tokio::test]
-async fn over_the_limit_without_a_subscription_is_inactive() {
+async fn over_the_limit_before_the_trial_is_told_to_start_it() {
     let (h, _stripe) = start().await;
     let (session, repo, reader) = setup_large(&h).await;
 
     let response = h.get("/index/config.json", Some(&reader)).await;
     assert_eq!(response.status(), 402);
-    assert_eq!(error_code(response).await, "billing::subscription_inactive");
+    assert_eq!(error_code(response).await, "billing::trial_not_started");
     assert_eq!(publish(&h, repo, "0.1.0").await.status(), 402);
 
     let org = session_org(&h, &session).await;
