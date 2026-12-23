@@ -452,6 +452,8 @@ function onboarding(o: OrgModel): Onboarding {
 					? {}
 					: {
 							warning: `The storage App can see ${o.storageRepos} repositories. It has write access, so it must see the storage repository alone.`,
+							// As the server sends it: the installation's settings, not the mock's way back.
+							action_url: `https://github.com/organizations/${o.login}/settings/installations/${o.id}`,
 							detail: `Open the installation's settings, choose Repository access → Only select repositories, and select only ${o.login}/crates-store.`
 						}
 			),

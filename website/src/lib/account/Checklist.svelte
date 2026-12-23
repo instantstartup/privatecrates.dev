@@ -71,6 +71,13 @@
 			body: 'Choose “Only select repositories” and pick the storage repository alone. The App writes releases and index files there, and nowhere else.',
 			action: 'Install the storage App on GitHub'
 		},
+		// The storage App is installed but sees the wrong repositories: its step's warning says so, and its link opens
+		// the installation's settings rather than a new installation.
+		storageAppAccess: {
+			title: 'Give the storage App that repository alone',
+			body: 'Choose “Only select repositories” and pick the storage repository alone. The App writes releases and index files there, and nowhere else.',
+			action: 'Change the storage App’s repository access on GitHub'
+		},
 		settings: {
 			title: 'Choose your registry name',
 			body: 'Saved as privatecrates.toml in your storage repository, so later changes are a pull request.'
@@ -150,6 +157,7 @@
 	function stepCopy(step: Step): StepCopy {
 		if (step.id === 'plan' || step.id === 'subscription') return planCopy(step);
 		if (step.id === 'settings' && terms) return copy.settingsWithTerms;
+		if (step.id === 'storage_app' && step.warning) return copy.storageAppAccess;
 		return (
 			copy[step.id] ?? {
 				title: step.id.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()),
