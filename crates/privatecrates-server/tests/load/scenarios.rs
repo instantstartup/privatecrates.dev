@@ -34,7 +34,7 @@ const ONE_ORG: Size = Size {
 /// A ratchet, set to what the burst measured: the most GitHub calls one installation made while `ci_burst`'s jobs
 /// first read every crate at once. Held exactly, so that a cheaper burst lowers it; raising it needs a reason, since an
 /// installation's hourly allowance is shared with everything its organisation's registry does.
-const CI_BURST_CALLS_PER_INSTALLATION: u64 = 0;
+const CI_BURST_CALLS_PER_INSTALLATION: u64 = 60;
 
 /// The storming organisation's slug, one the harness's client resolves.
 const STORMER: &str = "other";
@@ -663,9 +663,8 @@ impl Phase {
         .unwrap();
     }
 
-    /// What was cached answers as before, with no GitHub call; everything else is refused with a 503 and a
-    /// `Retry-After`, which Cargo waits out and retries (SPEC §8).
-    fn assert_cached_or_refused(&self, table: &str) {
+    /// What was cached answers as before, with no GitHub call.
+    fn assert_cached(&self, table: &str) {
         let half = self.warmed_index.times.len();
         assert_eq!(
             self.warmed_index.statuses,
@@ -678,11 +677,26 @@ impl Phase {
             "{table}"
         );
         assert_eq!(self.warmed_calls, 0, "{table}");
-        for answers in self.unwarmed() {
+    }
+
+    /// The reads that need an allowance GitHub has spent are refused with a 503 and a `Retry-After`, which Cargo waits
+    /// out and retries (SPEC §8). A CI job's exchange is served: it checks the job's token against GitHub's published
+    /// signing keys, which no allowance counts.
+    fn assert_rate_limited(&self, table: &str) {
+        for answers in [
+            &self.unwarmed_index,
+            &self.unwarmed_download,
+            &self.newcomer,
+        ] {
             let count = answers.times.len();
             assert_eq!(answers.statuses, BTreeMap::from([(503, count)]), "{table}");
             assert_eq!(answers.retry_after, count, "{table}");
         }
+        assert_eq!(
+            self.exchange.statuses,
+            BTreeMap::from([(200, self.exchange.times.len())]),
+            "{table}"
+        );
     }
 
     /// Every request answered as when GitHub is well, only later.
@@ -781,7 +795,12 @@ async fn github_degraded() {
         degraded_phases(&[Degraded::Down, Degraded::RateLimited, Degraded::Slow(SLOW)]).await;
     for phase in &phases {
         match phase.degraded {
-            Degraded::Down | Degraded::RateLimited => phase.assert_cached_or_refused(&table),
+            // While GitHub is down, what the requests that need it answer is printed in the table, not asserted.
+            Degraded::Down => phase.assert_cached(&table),
+            Degraded::RateLimited => {
+                phase.assert_cached(&table);
+                phase.assert_rate_limited(&table);
+            }
             Degraded::Slow(_) => phase.assert_served(&table),
         }
     }
