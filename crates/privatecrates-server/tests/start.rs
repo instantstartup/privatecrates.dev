@@ -58,12 +58,13 @@ async fn a_registry_with_many_crates_loads_with_one_archive_call() {
     assert_eq!(count("/git/blobs/"), 0, "no file read one by one");
 
     let reader = h.fake.add_user("reader", "ghu_", &[(engine, false)]);
+    let (h, reader) = (&h, &reader);
     // Each cold index read fetches its file: the fake's minute moves on between batches, under its secondary limit.
     for batch in names.chunks(MANY_CRATES / 4) {
         let refused: Vec<(&String, u16)> = futures_util::stream::iter(batch)
-            .map(|name| async {
+            .map(|name| async move {
                 let path = format!("/index/{}", index::path(name));
-                (name, h.get(&path, Some(&reader)).await.status().as_u16())
+                (name, h.get(&path, Some(reader)).await.status().as_u16())
             })
             .buffer_unordered(8)
             .filter(|(_, status)| std::future::ready(*status != 200))
