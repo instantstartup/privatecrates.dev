@@ -73,3 +73,73 @@ the requests made, over the time the requests took; and how many requests answer
 test's process behind one lock, so its share is time GitHub would have spent. When one request makes GitHub calls at
 once, their handler times overlap and are each counted, so the share can overstate the fake's part of the wall time,
 and can pass 100%.
+
+## Scenarios
+
+`tests/load/scenarios.rs` puts the server under three kinds of pressure beyond growth. Each test prints one markdown
+table. The small sizes run in the normal suite and assert GitHub calls and statuses, never a time; the larger ones are
+ignored and run on demand, as the growth sizes are:
+
+```sh
+cargo nextest run --test load scenarios:: --no-capture
+cargo nextest run --test load --run-ignored only ci_burst_large --no-capture
+```
+
+| test | what | in the normal suite |
+|---|---|---|
+| `ci_burst` | 1 organisation of `load_small`'s shape, 20 CI jobs at once | yes |
+| `ci_burst_large` | 1 organisation with 200 crates, 200 CI jobs at once | no |
+| `one_org_storm` | 10 organisations, one storming with 100 clients | yes |
+| `one_org_storm_large` | 10 organisations, one storming with 1,000 clients, past the server's limit on requests in flight | no |
+| `github_degraded` | 1 organisation, GitHub down, then rate limited, then 300 ms slow | yes |
+| `github_slow_large` | 1 organisation, GitHub 5 s slow | no |
+
+### A CI burst
+
+Each job exchanges its own Actions OIDC token at `/api/v1/oidc/exchange`, then reads `config.json`, every crate's
+index file and every crate's download, as `cargo fetch` would. Every job starts at once against a server that has read
+nothing yet (`cold`), then the same jobs run again against it (`warm`).
+
+Columns: jobs, crates, requests sent, index read and download p50 / p99, how many requests answered each status, and
+the GitHub calls the burst made: in all, on the organisation's reader installation, on its storage installation, and
+on any user token.
+
+Both sizes assert that every exchange and read answers 200 and every download 302, that no call is made on a user
+token (CI spends nothing of a developer's rate limit, SPEC §8), and that the warm burst makes no call on the storage
+installation: the download links the cold burst fetched are still valid. `ci_burst` also holds the most calls on one
+installation during the cold burst to a ratchet, `CI_BURST_CALLS_PER_INSTALLATION`, as `load_small` holds start-up's.
+
+### One organisation's storm
+
+Org B's reader reads alone: one cached index file again and again, then cold index files and downloads, one request
+after another. Then it reads other crates the same way while org A's clients, each with a token the server has not
+seen, read A's index files and downloads as fast as they are answered.
+
+Columns: B's cached read, cold read and download p50 / p99 and statuses, alone and during the storm; the GitHub calls
+B's cached reads made; the calls on B's reader and storage installations; and during the storm, A's clients, how many
+of A's requests answered each status (a 503 and a 429 are counted apart), and the calls on A's installations.
+
+`one_org_storm` asserts that B's cached reads make no GitHub call, that every B request answers 200 or 302, and that
+B's installations make as many calls during the storm as alone: A's storm spends none of B's GitHub allowance.
+
+### GitHub down, rate limited or slow
+
+Each phase starts a server of its own and warms it: the reader's permissions, half the crates' index files and half
+their downloads. Then GitHub is degraded and the warmed requests are sent again at once; then, at once, those that
+need GitHub: the other index files and downloads, a new user's first read and a CI job's exchange.
+
+- **down**: every GitHub call answers 503.
+- **rate limited**: every installation and user token has no calls left this hour.
+- **slow**: every GitHub call answers 300 ms later (5 s in `github_slow_large`).
+
+Columns, one row per phase: each kind of request's p50 / p99 and statuses, the GitHub calls the warmed requests made,
+and how many refusals carried `Retry-After`.
+
+`github_degraded` asserts that in the down and rate limited phases the warmed index reads answer 200 and the warmed
+downloads 302 with no GitHub call. In the rate limited phase, the reads that need GitHub answer 503 with
+`Retry-After` (SPEC §8), and the CI job's exchange answers 200: it checks the job's token against GitHub's published
+signing keys, which no allowance counts. In the slow phase every request answers as when GitHub is well.
+
+How long the warmed answers keep coming without GitHub is not measured: it follows the caches' lifetimes, not
+anything this test waits for. A reader's permissions last `PERMISSION_TTL_SECS` (SPEC §8), an index file until the
+server restarts or a webhook clears it, and a download link `DOWNLOAD_URL_TTL` (`src/routes.rs`).
