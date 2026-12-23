@@ -26,9 +26,9 @@ What the walk found, one line each, with the code or page that shows it; each is
    says only "invalid, or its registry name is taken" (`onboarding_doc`), and every request answers
    `registry::internal`, "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev"
    (`From<TenantError>` in the server's `error.rs`). Stops everyone using the registry.
-3. **`cargo privatecrates setup`'s note** "The registry keeps working, reads and publishing included" when the terms
-   are not accepted (`describe` in `crates/cargo-privatecrates/src/account.rs`) is untrue once `PREVIEW` is off, for
-   an organisation over the free limit: `billing::terms_not_accepted` stops it, as `TermsBanner.svelte` says.
+3. **Resolved: `cargo privatecrates setup`'s note on terms not accepted** said the registry keeps working even for an
+   organisation over the free limit, whose registry `billing::terms_not_accepted` stops. It now says the registry has
+   stopped whenever the plan step is to do (`terms_pending` in `crates/cargo-privatecrates/src/account.rs`).
 4. **`cargo privatecrates doctor` reads only the project's `.cargo/config.toml`** (`run` in `doctor.rs`), while
    `/docs/setup` also offers `~/.cargo/config.toml`, which doctor then reports as "configures no registry".
 5. **`doctor` without `--crate` fails a project that only consumes crates**, on "no workflow runs cargo publish".
