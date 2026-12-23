@@ -80,10 +80,25 @@ impl Harness {
         Self::launch(Options::default(), prepare).await
     }
 
+    /// Starts the server serving, once `prepare` has set up the fake GitHub and the config, with no discovery run:
+    /// the caller runs the first one (`state.discover()`), as the server's own start-up does while it serves.
+    pub async fn start_undiscovered(prepare: impl FnOnce(&FakeGitHub, &mut Config)) -> Self {
+        let harness = Self::serve(Options::default(), prepare).await;
+        harness.state.billing.load().await.unwrap();
+        harness
+    }
+
     async fn launch(
         options: Options,
         prepare: impl FnOnce(&FakeGitHub, &mut Config),
     ) -> (Self, Result<(), GitHubError>) {
+        let harness = Self::serve(options, prepare).await;
+        let discovered = harness.state.discover().await;
+        harness.state.billing.load().await.unwrap();
+        (harness, discovered)
+    }
+
+    async fn serve(options: Options, prepare: impl FnOnce(&FakeGitHub, &mut Config)) -> Self {
         let fake = FakeGitHub::start().await;
         let stripe = match options.stripe {
             true => Some(FakeStripe::start().await),
@@ -142,8 +157,6 @@ impl Harness {
         };
         prepare(&fake, &mut config);
         let state = Arc::new(AppState::new(config).unwrap());
-        let discovered = state.discover().await;
-        state.billing.load().await.unwrap();
         let app = router(state.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
         let local = SocketAddr::from(([127, 0, 0, 1], port));
@@ -157,15 +170,14 @@ impl Harness {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
-        let harness = Self {
+        Self {
             fake,
             stripe,
             org,
             state,
             port,
             client,
-        };
-        (harness, discovered)
+        }
     }
 
     /// Records that an admin of `acme` accepted the current terms, as setting its registry up does today: the
@@ -332,6 +344,8 @@ pub struct Crate {
     pub vcs: Option<String>,
     /// Bytes that are not a gzip tar archive at all.
     pub corrupt: bool,
+    /// Archived without compression, so that the `.crate` is as large as `extra` makes it.
+    pub stored: bool,
 }
 
 /// The commit test crates say they were packaged from.
@@ -351,7 +365,14 @@ impl Crate {
                 "{{\n  \"git\": {{\n    \"sha1\": \"{COMMIT}\"\n  }},\n  \"path_in_vcs\": \"\"\n}}"
             )),
             corrupt: false,
+            stored: false,
         }
+    }
+
+    /// Archived without compression, as large as `extra` makes it.
+    pub fn stored(mut self) -> Self {
+        self.stored = true;
+        self
     }
 
     /// Not a gzip tar archive.
@@ -392,10 +413,11 @@ impl Crate {
         if self.corrupt {
             return b"not a crate".to_vec();
         }
-        let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
-            Vec::new(),
-            flate2::Compression::default(),
-        ));
+        let compression = match self.stored {
+            true => flate2::Compression::none(),
+            false => flate2::Compression::default(),
+        };
+        let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), compression));
         let prefix = format!("{}-{}", self.name, self.version);
         let mut manifest = format!(
             "[package]\nname = \"{}\"\nversion = \"{}\"\n",
