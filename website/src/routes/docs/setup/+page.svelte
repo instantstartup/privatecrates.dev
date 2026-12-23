@@ -51,8 +51,12 @@
 	<li>
 		<strong>Choose the storage repository</strong>: a new private repository, conventionally
 		<code>crates-store</code>, or an existing empty one. It holds your registry and nothing else: the index,
-		and every crate file as a release. Enable <strong>immutable releases</strong> in Settings → General → Releases.
-		Immutability means that once a version is published, nobody (including us) can change its bytes.
+		and every crate file as a release. Enable <strong>immutable releases</strong> in Settings → General →
+		Releases. Immutability means that once a version is published, nobody (including us) can change its bytes.
+		With GitHub’s
+		<a href="https://cli.github.com">gh</a> signed in as an admin,
+		<code>cargo privatecrates setup your-org --create-storage</code>
+		does both with your own login: it shows the <code>gh</code> commands, asks, then runs them.
 	</li>
 	<li>
 		<strong>Install the storage App</strong> on that one repository only. It has contents write there, which it

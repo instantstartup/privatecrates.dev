@@ -74,7 +74,8 @@ enum Command {
     /// Forget the stored token.
     Logout,
     /// Show an organisation's set-up checklist, and do the steps the account API can: choose the registry name and
-    /// start the trial. Needs `login` first.
+    /// start the trial. With --create-storage, also create the storage repository and turn on its immutable releases
+    /// with your own `gh` login. Needs `login` first.
     Setup {
         /// The GitHub organisation.
         org: String,
@@ -96,6 +97,14 @@ enum Command {
         /// Where Stripe sends the reminder before the trial ends, and the invoices after it.
         #[arg(long, value_name = "EMAIL", requires = "start_trial")]
         billing_email: Option<String>,
+        /// Create the storage repository and turn on its immutable releases, with your own `gh` login: runs only the
+        /// `gh` commands still needed, after showing them and asking. Our Apps get no new permission.
+        #[arg(long)]
+        create_storage: bool,
+        /// With --create-storage: run the commands without asking (for scripts and coding agents, once a person has
+        /// agreed).
+        #[arg(long, short = 'y', requires = "create_storage")]
+        yes: bool,
     },
     /// Show whether an organisation has accepted the current PrivateCrates terms, or accept them for a registry
     /// set up before them. Exits non-zero while they are not accepted. Needs `login` first.
@@ -237,6 +246,8 @@ fn run(cli: &Cli) -> Result<Outcome, Error> {
             allow_manual_publish,
             start_trial,
             billing_email,
+            create_storage,
+            yes,
         } => {
             let setup = account::setup(
                 &domain,
@@ -249,7 +260,53 @@ fn run(cli: &Cli) -> Result<Outcome, Error> {
                     billing_email: billing_email.as_deref(),
                 },
             )?;
-            Outcome::new(&setup, true)
+            let lines = setup.storage.lines();
+            if !create_storage || lines.is_empty() {
+                return Ok(Outcome::new(&setup, true));
+            }
+            account::storage_runnable(&setup)?;
+            let plan = format!(
+                "With your own gh login, this runs:\n  {}",
+                lines.join("\n  ")
+            );
+            if !yes {
+                // Without a person to ask, show the commands and run nothing.
+                let declined = if cli.json || !std::io::stdin().is_terminal() {
+                    Some(format!(
+                        "{setup}\n\n{plan}\nNothing was run. Run it again with --yes to run them."
+                    ))
+                } else {
+                    eprintln!("{plan}");
+                    (!confirm("Go ahead?")?).then(|| "Nothing was run.".to_owned())
+                };
+                if let Some(text) = declined {
+                    let mut outcome = Outcome::new(&setup, false);
+                    outcome.json["ran"] = json!([]);
+                    outcome.text = text;
+                    return Ok(outcome);
+                }
+            }
+            account::create_storage(&setup)?;
+            // Read again: the checklist now ends with the App installs, which need a person.
+            let mut after = account::setup(
+                &domain,
+                &account::SetupOptions {
+                    org,
+                    slug: None,
+                    accept_terms: None,
+                    allow_manual_publish: false,
+                    start_trial: false,
+                    billing_email: None,
+                },
+            )?;
+            after.performed = setup.performed;
+            let mut outcome = Outcome::new(&after, true);
+            outcome.json["ran"] = json!(lines);
+            outcome.text = format!(
+                "Ran with your own gh login:\n  {}\n\n{after}",
+                lines.join("\n  ")
+            );
+            outcome
         }
         Command::Terms { org, accept } => {
             let report = account::terms(&domain, org, accept.as_deref())?;

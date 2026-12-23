@@ -232,8 +232,28 @@ pub struct Setup {
     /// What the admin should know that no step says, such as the terms waiting to be accepted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// What `--create-storage` would run.
+    #[serde(skip)]
+    pub storage: StorageRun,
     #[serde(skip)]
     domain_flag: String,
+}
+
+/// The `gh` calls still needed to create the storage repository and turn on its immutable releases, run with the
+/// admin's own login by [`create_storage`].
+pub struct StorageRun {
+    repository: String,
+    seen: Seen,
+    commands: Vec<Vec<String>>,
+    /// The storage repository step's link, for doing it in the browser instead.
+    on_github: Option<String>,
+}
+
+impl StorageRun {
+    /// The calls as a person types them.
+    pub fn lines(&self) -> Vec<String> {
+        self.commands.iter().map(|args| gh_line(args)).collect()
+    }
 }
 
 /// The current terms, as the account API reports them.
@@ -312,6 +332,99 @@ impl Onboarding {
 
 /// The storage repository's conventional name, as the onboarding document suggests.
 const STORAGE_REPO: &str = "crates-store";
+
+/// The storage repository's description, as the onboarding document's link to create it fills it in.
+const STORAGE_DESCRIPTION: &str = "PrivateCrates registry storage: the index and crate releases";
+
+/// The `gh` calls, each as its arguments, that create the storage repository and turn on its immutable releases with
+/// the admin's own login: only those still needed. `immutable` is `None` when it could not be checked. Where `gh` could
+/// not say whether the repository exists, they are all of them, as a person starting from nothing types them.
+fn storage_commands(repository: &str, seen: &Seen, immutable: Option<bool>) -> Vec<Vec<String>> {
+    let create = [
+        "repo",
+        "create",
+        repository,
+        "--private",
+        "--description",
+        STORAGE_DESCRIPTION,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    match (seen, immutable) {
+        (Seen::Exists, Some(true)) => Vec::new(),
+        (Seen::Exists, _) => vec![protect_command(repository)],
+        _ => vec![create, protect_command(repository)],
+    }
+}
+
+/// The `gh` call that turns on the repository's immutable releases.
+fn protect_command(repository: &str) -> Vec<String> {
+    [
+        "api",
+        "-X",
+        "PUT",
+        &format!("repos/{repository}/immutable-releases"),
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// What the admin's own `gh` login sees of the storage repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Seen {
+    Exists,
+    Missing,
+    /// `gh` is not installed.
+    NoGh,
+    /// `gh` failed another way (not signed in, say), with this error output.
+    Unknown(String),
+}
+
+/// Whether the repository exists, asked with the admin's `gh` login.
+fn storage_seen(repository: &str) -> Seen {
+    let output = std::process::Command::new(gh_program())
+        .args(["api", "--include", &format!("repos/{repository}")])
+        .stdin(std::process::Stdio::null())
+        .output();
+    match output {
+        Ok(output) => seen_from(output.status.success(), &output.stdout, &output.stderr),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Seen::NoGh,
+        Err(e) => Seen::Unknown(e.to_string()),
+    }
+}
+
+/// What `gh api --include repos/{repository}` answered: missing only on a 404, whose status line `--include` puts first
+/// (`HTTP/2.0 404 Not Found`); any other failure cannot say.
+fn seen_from(success: bool, stdout: &[u8], stderr: &[u8]) -> Seen {
+    if success {
+        return Seen::Exists;
+    }
+    let status_line = stdout
+        .split(|&b| b == b'\n')
+        .next()
+        .map(String::from_utf8_lossy);
+    match status_line
+        .as_deref()
+        .and_then(|line| line.split_whitespace().nth(1))
+    {
+        Some("404") => Seen::Missing,
+        _ => Seen::Unknown(String::from_utf8_lossy(stderr).trim().to_owned()),
+    }
+}
+
+/// A `gh` call as a person types it in a shell.
+fn gh_line(args: &[String]) -> String {
+    let mut line = String::from("gh");
+    for arg in args {
+        if arg.contains(' ') {
+            line.push_str(&format!(" \"{arg}\""));
+        } else {
+            line.push(' ');
+            line.push_str(arg);
+        }
+    }
+    line
+}
 
 pub fn setup(domain: &Domain, options: &SetupOptions<'_>) -> Result<Setup, Error> {
     let api = Api::signed_in(domain)?;
@@ -396,16 +509,20 @@ pub fn setup(domain: &Domain, options: &SetupOptions<'_>) -> Result<Setup, Error
             || format!("{}/{STORAGE_REPO}", onboarding.org.login),
             str::to_owned,
         );
-    let storage_exists = onboarding
-        .steps
-        .iter()
-        .any(|s| s.id == "storage_repo" && s.done());
-    let immutable = storage_exists.then(|| immutable_releases(&repository));
+    // Our Apps may not see a repository that exists (not installed yet, or installed on other repositories), so the
+    // admin's own login says whether it does.
+    let seen = storage_seen(&repository);
+    let immutable = match seen {
+        Seen::Exists => immutable_releases(&repository),
+        _ => None,
+    };
     Ok(describe(
         domain,
         onboarding,
         performed,
-        immutable.map(|i| (repository, i)),
+        &repository,
+        seen,
+        immutable,
     ))
 }
 
@@ -423,10 +540,14 @@ fn trial_email<'a>(options: &SetupOptions<'a>) -> Result<Option<&'a str>, Error>
     })
 }
 
+/// The `gh` to run: `PRIVATECRATES_GH`, for tests, or `gh` from the PATH.
+fn gh_program() -> std::ffi::OsString {
+    std::env::var_os("PRIVATECRATES_GH").unwrap_or_else(|| "gh".into())
+}
+
 /// Whether the repository has immutable releases on, asked with the admin's `gh` login; `None` if `gh` could not say.
 fn immutable_releases(repository: &str) -> Option<bool> {
-    let gh = std::env::var_os("PRIVATECRATES_GH").unwrap_or_else(|| "gh".into());
-    let output = std::process::Command::new(gh)
+    let output = std::process::Command::new(gh_program())
         .args([
             "api",
             &format!("repos/{repository}/immutable-releases"),
@@ -503,12 +624,16 @@ impl std::fmt::Display for TermsReport {
     }
 }
 
-/// Adds to each step what a person or an agent does about it.
+/// Adds to each step what a person or an agent does about it. `seen` is what the admin's `gh` login sees of
+/// `repository`, the storage repository, and `immutable` whether it has immutable releases on: `None` when it is
+/// missing or could not be checked.
 fn describe(
     domain: &Domain,
     onboarding: Onboarding,
     performed: Vec<&'static str>,
-    immutable: Option<(String, Option<bool>)>,
+    repository: &str,
+    seen: Seen,
+    immutable: Option<bool>,
 ) -> Setup {
     let org = &onboarding.org.login;
     let cli = |args: String| format!("cargo privatecrates {args}{}", domain.flag());
@@ -516,6 +641,30 @@ fn describe(
         .steps
         .iter()
         .any(|s| s.id == "storage_app" && s.done());
+    let storage_repo_done = onboarding
+        .steps
+        .iter()
+        .any(|s| s.id == "storage_repo" && s.done());
+    // GitHub answers 404 for a private repository the caller cannot read, so where our Apps see the repository a 404
+    // says only that this gh login cannot.
+    let seen = match seen {
+        Seen::Missing if storage_repo_done => Seen::Unknown(format!(
+            "GitHub answered 404 Not Found to your gh login, yet {repository} exists: gh may be signed in as an \
+             account that cannot read it, or with a token without the `repo` scope"
+        )),
+        seen => seen,
+    };
+    let storage = StorageRun {
+        repository: repository.to_owned(),
+        commands: storage_commands(repository, &seen, immutable),
+        seen,
+        on_github: onboarding
+            .steps
+            .iter()
+            .find(|s| s.id == "storage_repo")
+            .and_then(|s| s.action_url.clone()),
+    };
+    let storage_lines = storage.lines();
     let settings_done = onboarding
         .steps
         .iter()
@@ -529,16 +678,8 @@ fn describe(
                 "reader_app" | "storage_app" => step.needs_person = !step.done(),
                 // Our Apps cannot create repositories or turn immutable releases on (that needs administration
                 // rights), so the admin does it with their own login.
-                "storage_repo" if todo => {
-                    step.commands = vec![
-                        format!("gh repo create {org}/{STORAGE_REPO} --private"),
-                        format!("gh api -X PUT repos/{org}/{STORAGE_REPO}/immutable-releases"),
-                    ];
-                }
-                "storage_repo" if step.done() && !storage_app_done => {
-                    step.commands = vec![format!(
-                        "gh api -X PUT repos/{org}/{STORAGE_REPO}/immutable-releases"
-                    )];
+                "storage_repo" if todo || (step.done() && !storage_app_done) => {
+                    step.commands.clone_from(&storage_lines);
                 }
                 "settings" if todo => {
                     step.commands = vec![cli(format!(
@@ -563,9 +704,15 @@ fn describe(
             step
         })
         .collect();
-    if let Some((repository, enabled)) = immutable {
-        let turn_on = format!("gh api -X PUT repos/{repository}/immutable-releases");
-        let step = match enabled {
+    let gh_unsure = matches!(storage.seen, Seen::NoGh | Seen::Unknown(_));
+    let immutable = match (&storage.seen, immutable) {
+        (Seen::Exists, immutable) => Some(immutable),
+        // gh cannot say, but our Apps see the repository.
+        _ if gh_unsure && storage_repo_done => Some(None),
+        _ => None,
+    };
+    if let Some(immutable) = immutable {
+        let step = match immutable {
             Some(true) => Step {
                 id: "immutable_releases".into(),
                 status: "done".into(),
@@ -585,7 +732,7 @@ fn describe(
                 )),
                 action_url: None,
                 needs_person: false,
-                commands: vec![turn_on],
+                commands: storage_lines,
             },
             None => Step {
                 id: "immutable_releases".into(),
@@ -599,7 +746,7 @@ fn describe(
                 needs_person: false,
                 commands: vec![
                     format!("gh api repos/{repository}/immutable-releases"),
-                    turn_on,
+                    gh_line(&protect_command(repository)),
                 ],
             },
         };
@@ -629,6 +776,7 @@ fn describe(
         terms: onboarding.terms,
         domain_flag: domain.flag(),
         performed,
+        storage,
     }
 }
 
@@ -779,6 +927,66 @@ fn repository_in(repository: &str, org: &str) -> bool {
     })
 }
 
+/// Whether [`create_storage`] can run the storage repository's `gh` calls: refused before asking the person when it
+/// cannot.
+pub fn storage_runnable(setup: &Setup) -> Result<(), Error> {
+    let run = &setup.storage;
+    let org = &setup.org.login;
+    if !repository_in(&run.repository, org) {
+        return Err(Error::Invalid(format!(
+            "the server named `{}` as the storage repository, which is not a repository of {org}",
+            run.repository
+        )));
+    }
+    match &run.seen {
+        Seen::Exists | Seen::Missing => Ok(()),
+        Seen::NoGh => Err(Error::GhMissing {
+            on_github: run.on_github.clone(),
+        }),
+        Seen::Unknown(stderr) => Err(Error::GhUnchecked {
+            repository: run.repository.clone(),
+            stderr: stderr.clone(),
+            on_github: run.on_github.clone(),
+        }),
+    }
+}
+
+/// Runs the storage repository's `gh` calls with the person's own login, in order, stopping at the first that fails:
+/// never with our Apps, which cannot create repositories or change their settings.
+pub fn create_storage(setup: &Setup) -> Result<(), Error> {
+    storage_runnable(setup)?;
+    let run = &setup.storage;
+    let mut done = Vec::new();
+    for args in &run.commands {
+        let command = gh_line(args);
+        let output = std::process::Command::new(gh_program())
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Error::GhMissing {
+                    on_github: run.on_github.clone(),
+                },
+                _ => Error::Command {
+                    command: command.clone(),
+                    detail: e.to_string(),
+                },
+            })?;
+        if !output.status.success() {
+            return Err(Error::GhFailed {
+                command,
+                status: output.status,
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                done,
+            });
+        }
+        done.push(command);
+    }
+    Ok(())
+}
+
 /// Commits the verifier workflow to the storage repository with the person's own `gh` login: never with our Apps,
 /// which cannot write workflows and should not maintain what checks them.
 pub fn add_verifier(verifier: &Verifier) -> Result<(), Error> {
@@ -877,6 +1085,12 @@ mod tests {
             },
             performed: Vec::new(),
             notes: Vec::new(),
+            storage: StorageRun {
+                repository: "acme/crates-store".into(),
+                seen: Seen::Exists,
+                commands: Vec::new(),
+                on_github: None,
+            },
             domain_flag: String::new(),
         }
     }
@@ -891,6 +1105,178 @@ mod tests {
             needs_person: false,
             commands: Vec::new(),
         }
+    }
+
+    #[test]
+    fn only_a_404_says_the_repository_is_missing() {
+        let cases: [(bool, &str, &str, Seen); 5] = [
+            (true, "HTTP/2.0 200 OK\n{}", "", Seen::Exists),
+            (
+                false,
+                "HTTP/2.0 404 Not Found\n{}",
+                "HTTP 404",
+                Seen::Missing,
+            ),
+            (
+                false,
+                "HTTP/2.0 401 Unauthorized\n",
+                "HTTP 401: Bad credentials\n",
+                Seen::Unknown("HTTP 401: Bad credentials".into()),
+            ),
+            (
+                false,
+                "HTTP/2.0 403 Forbidden\n",
+                "HTTP 403",
+                Seen::Unknown("HTTP 403".into()),
+            ),
+            (
+                false,
+                "",
+                "To get started with GitHub CLI, please run:  gh auth login",
+                Seen::Unknown("To get started with GitHub CLI, please run:  gh auth login".into()),
+            ),
+        ];
+        for (success, stdout, stderr, seen) in cases {
+            assert_eq!(
+                seen_from(success, stdout.as_bytes(), stderr.as_bytes()),
+                seen,
+                "{stdout:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn create_storage_is_refused_before_asking_when_gh_cannot_say() {
+        let with_seen = |seen: Seen| {
+            let mut setup = setup_with(Vec::new());
+            setup.storage.seen = seen;
+            storage_runnable(&setup)
+        };
+        assert!(with_seen(Seen::Exists).is_ok());
+        assert!(with_seen(Seen::Missing).is_ok());
+        assert!(matches!(
+            with_seen(Seen::NoGh),
+            Err(Error::GhMissing { .. })
+        ));
+        assert!(matches!(
+            with_seen(Seen::Unknown("HTTP 401".into())),
+            Err(Error::GhUnchecked { stderr, .. }) if stderr == "HTTP 401"
+        ));
+    }
+
+    fn step(id: &str, status: &str) -> Step {
+        Step {
+            id: id.into(),
+            status: status.into(),
+            warning: None,
+            detail: None,
+            action_url: None,
+            needs_person: false,
+            commands: Vec::new(),
+        }
+    }
+
+    fn described(storage_repo: &str, seen: Seen) -> Setup {
+        let onboarding = Onboarding {
+            org: Org {
+                id: 1,
+                login: "acme".into(),
+            },
+            steps: vec![
+                step("reader_app", "done"),
+                step("storage_repo", storage_repo),
+                step("storage_app", storage_repo),
+            ],
+            suggested_slug: "acme".into(),
+            terms: Terms {
+                version: "1".into(),
+                url: "https://privatecrates.dev/terms".into(),
+                accepted: false,
+            },
+            verifier: None,
+        };
+        describe(
+            &Domain::default(),
+            onboarding,
+            Vec::new(),
+            "acme/crates-store",
+            seen,
+            None,
+        )
+    }
+
+    #[test]
+    fn a_repository_our_apps_see_keeps_its_unchecked_immutable_step() {
+        // gh cannot say, or answers 404 for a repository our Apps see: unchecked, never missing.
+        for seen in [Seen::NoGh, Seen::Unknown("HTTP 401".into()), Seen::Missing] {
+            let setup = described("done", seen.clone());
+            let immutable = setup
+                .steps
+                .iter()
+                .find(|s| s.id == "immutable_releases")
+                .unwrap_or_else(|| panic!("no immutable_releases step for {seen:?}"));
+            assert_eq!(immutable.status, "todo", "{seen:?}");
+            assert!(
+                immutable
+                    .detail
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with("Could not check acme/crates-store")),
+                "{seen:?}"
+            );
+            assert!(storage_runnable(&setup).is_err(), "{seen:?}");
+        }
+        // A 404 where our Apps see nothing yet: missing, and created.
+        let setup = described("todo", Seen::Missing);
+        assert!(!setup.steps.iter().any(|s| s.id == "immutable_releases"));
+        assert!(storage_runnable(&setup).is_ok());
+        assert_eq!(setup.storage.commands.len(), 2);
+    }
+
+    fn gh_lines(commands: &[Vec<String>]) -> Vec<String> {
+        commands.iter().map(|args| gh_line(args)).collect()
+    }
+
+    #[test]
+    fn storage_commands_create_and_protect_a_missing_repository() {
+        // gh unable to say is the same: all of them, as a person starting from nothing types them.
+        for seen in [
+            Seen::Missing,
+            Seen::NoGh,
+            Seen::Unknown("not signed in".into()),
+        ] {
+            for immutable in [None, Some(false), Some(true)] {
+                assert_eq!(
+                    gh_lines(&storage_commands("acme/crates-store", &seen, immutable)),
+                    [
+                        "gh repo create acme/crates-store --private --description \"PrivateCrates registry \
+                         storage: the index and crate releases\"",
+                        "gh api -X PUT repos/acme/crates-store/immutable-releases",
+                    ],
+                    "{seen:?} {immutable:?}"
+                );
+            }
+        }
+        // Each argument is passed whole, the description included.
+        assert_eq!(
+            storage_commands("acme/crates-store", &Seen::Missing, None)[0][5],
+            STORAGE_DESCRIPTION
+        );
+    }
+
+    #[test]
+    fn storage_commands_only_protect_an_existing_repository() {
+        for immutable in [None, Some(false)] {
+            assert_eq!(
+                storage_commands("acme/store", &Seen::Exists, immutable),
+                [["api", "-X", "PUT", "repos/acme/store/immutable-releases"]],
+                "{immutable:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn storage_commands_are_empty_once_protected() {
+        assert!(storage_commands("acme/crates-store", &Seen::Exists, Some(true)).is_empty());
     }
 
     #[test]
