@@ -27,8 +27,9 @@
 		"@fontsource-variable/big-shoulders": "^5.3.1",
 		"@types/node": "^26.6.12",
 		"typescript": "~7.1.2",
+		"vite": "^8.4.5",
 		"vitest": "^5.1.2",
-		"wrangler": "^4.176.0",
+		"wrangler": "^4.177.0",
 		"yaml": "^2.9.1"
 	}
 }
