@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-/// Why a command failed. Each message says what to do next.
+/// Why a command failed. Each message says what to do next, and holds its cause's text: so no variant has a
+/// `source()`, and a reader walking the chain shows each cause once.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -23,14 +24,10 @@ pub enum Error {
     NotSignedIn { apex: String, domain_flag: String },
 
     #[error(
-        "could not reach {url}: {source}; check your connection and the URL, then try again (see \
+        "could not reach {url}: {error}; check your connection and the URL, then try again (see \
          https://status.privatecrates.dev)"
     )]
-    Unreachable {
-        url: String,
-        #[source]
-        source: reqwest::Error,
-    },
+    Unreachable { url: String, error: reqwest::Error },
 
     #[error("{url} answered {status}: {detail}")]
     Api {
@@ -41,21 +38,19 @@ pub enum Error {
     },
 
     #[error(
-        "cannot {action} {}: {source}; check the path and its permissions, then run the command again",
+        "cannot {action} {}: {error}; check the path and its permissions, then run the command again",
         path.display()
     )]
     Io {
         action: &'static str,
         path: PathBuf,
-        #[source]
-        source: std::io::Error,
+        error: std::io::Error,
     },
 
-    #[error("{} is not valid TOML: {source}; fix it and run the command again", path.display())]
+    #[error("{} is not valid TOML: {error}; fix it and run the command again", path.display())]
     Toml {
         path: PathBuf,
-        #[source]
-        source: toml_edit::TomlError,
+        error: toml_edit::TomlError,
     },
 
     #[error("`cargo metadata` failed: {detail}; fix what it reports, then run the command again")]
@@ -149,10 +144,10 @@ impl Error {
         path: impl Into<PathBuf>,
     ) -> impl FnOnce(std::io::Error) -> Self {
         let path = path.into();
-        move |source| Self::Io {
+        move |error| Self::Io {
             action,
             path,
-            source,
+            error,
         }
     }
 }
@@ -224,7 +219,7 @@ mod tests {
             },
             Error::Unreachable {
                 url: "https://privatecrates.dev/api/me".into(),
-                source: reqwest::blocking::Client::new()
+                error: reqwest::blocking::Client::new()
                     .get("not a url")
                     .build()
                     .unwrap_err(),
@@ -238,11 +233,11 @@ mod tests {
             Error::Io {
                 action: "write",
                 path: path(),
-                source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+                error: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
             },
             Error::Toml {
                 path: PathBuf::from("Cargo.toml"),
-                source: "x = ".parse::<toml_edit::DocumentMut>().unwrap_err(),
+                error: "x = ".parse::<toml_edit::DocumentMut>().unwrap_err(),
             },
             Error::CargoMetadata {
                 detail: "error: failed to parse manifest".into(),
@@ -278,11 +273,7 @@ mod tests {
 
     #[test]
     fn every_cli_error_names_a_next_step() {
-        let examples: Vec<_> = examples()
-            .iter()
-            .map(|e| (variant(e), e.to_string()))
-            .collect();
-        privatecrates_testkit::assert_next_steps(VARIANTS, &examples, EXEMPT);
+        privatecrates_testkit::assert_next_steps(VARIANTS, variant, &examples(), EXEMPT);
     }
 
     #[test]

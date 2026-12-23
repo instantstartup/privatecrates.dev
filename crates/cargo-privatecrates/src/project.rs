@@ -65,9 +65,9 @@ impl Project {
         let text = std::fs::read_to_string(&manifest).map_err(Error::io("read", &manifest))?;
         let workspace = text
             .parse::<toml_edit::DocumentMut>()
-            .map_err(|source| Error::Toml {
+            .map_err(|error| Error::Toml {
                 path: manifest,
-                source,
+                error,
             })?
             .contains_key("workspace");
         Ok(Self {

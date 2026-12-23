@@ -313,9 +313,9 @@ fn edit_toml(
         .as_deref()
         .unwrap_or_default()
         .parse::<DocumentMut>()
-        .map_err(|source| Error::Toml {
+        .map_err(|error| Error::Toml {
             path: path.to_owned(),
-            source,
+            error,
         })?;
     let Some(detail) = edit(&mut doc)? else {
         return Ok(Change {

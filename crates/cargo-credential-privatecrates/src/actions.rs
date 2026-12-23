@@ -53,7 +53,7 @@ impl Job {
             value: String,
         }
         let mut url = url::Url::parse(&self.request_url)
-            .map_err(|source| Failure::RequestUrlInvalid { source })?;
+            .map_err(|error| Failure::RequestUrlInvalid { error })?;
         url.query_pairs_mut().append_pair("audience", audience);
         let http = crate::http()?;
         // GitHub's token endpoint does fail now and then (504s); asking again is harmless.
@@ -63,10 +63,10 @@ impl Job {
                 .send()
         })
         .and_then(|r| r.error_for_status())
-        .map_err(|source| Failure::OidcUnavailable { source })?;
+        .map_err(|error| Failure::OidcUnavailable { error })?;
         let response: Response = response
             .json()
-            .map_err(|source| Failure::OidcResponse { source })?;
+            .map_err(|error| Failure::OidcResponse { error })?;
         Ok(response.value)
     }
 }
@@ -112,33 +112,19 @@ fn exchange(base: &str, oidc: &str) -> Result<RegistryToken, Error> {
             .bearer_auth(oidc)
             .send()
     })
-    .map_err(|source| Failure::RegistryUnreachable {
+    .map_err(|error| Failure::RegistryUnreachable {
         base: base.to_owned(),
-        source,
+        error,
     })?;
     if !response.status().is_success() {
         let status = response.status();
-        let base = base.to_owned();
-        // Only PrivateCrates' own JSON error carries a detail; anything else did not come from a registry.
-        let failure = match response
-            .json::<serde_json::Value>()
-            .ok()
-            .and_then(|v| v["errors"][0]["detail"].as_str().map(str::to_owned))
-            .filter(|detail| !detail.is_empty())
-        {
-            Some(detail) => Failure::Refused {
-                base,
-                status,
-                detail,
-            },
-            None => Failure::RefusedUnexplained { base, status },
-        };
-        return Err(failure.into());
+        // A body that is not JSON did not come from a registry: `refusal` reports that, so its parse error is not lost.
+        return Err(Failure::refusal(base, status, response.json().ok()).into());
     }
-    response.json().map_err(|source| {
+    response.json().map_err(|error| {
         Failure::TokenResponse {
             base: base.to_owned(),
-            source,
+            error,
         }
         .into()
     })

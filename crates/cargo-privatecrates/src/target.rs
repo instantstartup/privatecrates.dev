@@ -113,9 +113,9 @@ pub fn http(base: &str) -> Result<Client, Error> {
             ],
         );
     }
-    builder.build().map_err(|source| Error::Unreachable {
+    builder.build().map_err(|error| Error::Unreachable {
         url: base.to_owned(),
-        source,
+        error,
     })
 }
 

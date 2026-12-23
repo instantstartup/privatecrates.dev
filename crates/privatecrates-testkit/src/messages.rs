@@ -75,11 +75,30 @@ pub fn next_step(message: &str) -> Result<(), &'static str> {
 }
 
 /// Checks an error type's messages against [`next_step`]: every name in `variants` has an example, every example not
-/// in `exempt` names a next step, and every exempt name is still a variant. `examples` pairs each example's variant
-/// name with its text; [`error_variants!`](crate::error_variants) gives the names. Panics naming each variant that
-/// fails, with its text.
-pub fn assert_next_steps(variants: &[&str], examples: &[(&str, String)], exempt: &[(&str, &str)]) {
+/// in `exempt` names a next step, every exempt name is still a variant, and no example has a `source()`: its message
+/// holds its cause's text, so a reader walking the chain would show that cause twice.
+/// [`error_variants!`](crate::error_variants) gives `variants` and `variant`. Panics naming each variant that fails,
+/// with its text.
+pub fn assert_next_steps<E: std::error::Error>(
+    variants: &[&str],
+    variant: fn(&E) -> &'static str,
+    examples: &[E],
+    exempt: &[(&str, &str)],
+) {
     let mut failures = Vec::new();
+    for example in examples {
+        if example.source().is_some() {
+            failures.push(format!(
+                "{}: it has a source() besides a message that holds its cause, so the cause shows twice; keep the \
+                 cause in the message alone, in a field not named `source` and without #[source]",
+                variant(example)
+            ));
+        }
+    }
+    let examples: Vec<_> = examples
+        .iter()
+        .map(|e| (variant(e), e.to_string()))
+        .collect();
     for name in variants {
         if !examples.iter().any(|(example, _)| example == name) {
             failures.push(format!("{name}: no example; add one to examples()"));
@@ -92,7 +111,7 @@ pub fn assert_next_steps(variants: &[&str], examples: &[(&str, String)], exempt:
             ));
         }
     }
-    for (name, text) in examples {
+    for (name, text) in &examples {
         if exempt.iter().any(|(exempt, _)| exempt == name) {
             continue;
         }
@@ -168,51 +187,75 @@ mod tests {
 
     #[derive(Debug)]
     enum Sample {
-        Told,
+        Told { caused: bool },
         Untold(&'static str),
+    }
+
+    const TOLD: Sample = Sample::Told { caused: false };
+
+    static CAUSE: std::fmt::Error = std::fmt::Error;
+
+    impl std::fmt::Display for Sample {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Sample::Told { .. } => f.write_str("it failed; run it again"),
+                Sample::Untold(text) => f.write_str(text),
+            }
+        }
+    }
+
+    impl std::error::Error for Sample {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            match self {
+                Sample::Told { caused: true } => Some(&CAUSE),
+                _ => None,
+            }
+        }
     }
 
     crate::error_variants!(Sample; Told, Untold);
 
-    fn checked(examples: &[Sample], exempt: &[(&str, &str)]) -> Result<(), String> {
-        let examples: Vec<_> = examples
-            .iter()
-            .map(|e| {
-                let text = match e {
-                    Sample::Told => "it failed; run it again".to_owned(),
-                    Sample::Untold(text) => (*text).to_owned(),
-                };
-                (variant(e), text)
-            })
-            .collect();
-        std::panic::catch_unwind(|| assert_next_steps(VARIANTS, &examples, exempt))
+    fn checked(examples: Vec<Sample>, exempt: &[(&str, &str)]) -> Result<(), String> {
+        std::panic::catch_unwind(|| assert_next_steps(VARIANTS, variant, &examples, exempt))
             .map_err(|panic| panic.downcast_ref::<String>().cloned().unwrap_or_default())
     }
 
     #[test]
     fn every_variant_needs_an_example_with_a_next_step() {
         assert_eq!(
-            checked(&[Sample::Told, Sample::Untold("it failed; check it")], &[]),
+            checked(vec![TOLD, Sample::Untold("it failed; check it")], &[]),
             Ok(())
         );
-        let missing = checked(&[Sample::Told], &[]).unwrap_err();
+        let missing = checked(vec![TOLD], &[]).unwrap_err();
         assert!(missing.contains("Untold: no example"), "{missing}");
-        let untold = checked(&[Sample::Told, Sample::Untold("it failed")], &[]).unwrap_err();
+        let untold = checked(vec![TOLD, Sample::Untold("it failed")], &[]).unwrap_err();
         assert!(untold.contains("Untold: it has no clause"), "{untold}");
         assert!(untold.contains("\"it failed\""), "{untold}");
         assert_eq!(
             checked(
-                &[Sample::Told, Sample::Untold("it failed")],
+                vec![TOLD, Sample::Untold("it failed")],
                 &[("Untold", "its text comes from elsewhere")]
             ),
             Ok(())
         );
-        let stale =
-            checked(&[Sample::Told, Sample::Untold("x; see y")], &[("Gone", "")]).unwrap_err();
+        let stale = checked(vec![TOLD, Sample::Untold("x; see y")], &[("Gone", "")]).unwrap_err();
         assert!(
             stale.contains("Gone is exempt but is not a variant"),
             "{stale}"
         );
+    }
+
+    #[test]
+    fn an_error_whose_message_holds_its_cause_has_no_source() {
+        let caused = checked(
+            vec![
+                Sample::Told { caused: true },
+                Sample::Untold("it failed; check it"),
+            ],
+            &[],
+        )
+        .unwrap_err();
+        assert!(caused.contains("Told: it has a source()"), "{caused}");
     }
 
     #[test]

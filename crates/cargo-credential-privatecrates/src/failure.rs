@@ -1,5 +1,5 @@
-//! Why the credential provider failed, each message saying what happened and then what to do. Cargo shows the
-//! message as the error.
+//! Why the credential provider failed, each message saying what happened and then what to do. Each message holds its
+//! cause's text, so no failure has a `source()` and Cargo shows each cause once.
 
 use reqwest::StatusCode;
 
@@ -33,41 +33,28 @@ pub enum Failure {
     YankInActions { base: String },
 
     #[error(
-        "ACTIONS_ID_TOKEN_REQUEST_URL is invalid: {source}; re-run the job, and if it keeps failing see \
+        "ACTIONS_ID_TOKEN_REQUEST_URL is invalid: {error}; re-run the job, and if it keeps failing see \
          https://www.githubstatus.com"
     )]
-    RequestUrlInvalid {
-        #[source]
-        source: url::ParseError,
-    },
+    RequestUrlInvalid { error: url::ParseError },
 
     #[error(
-        "could not get an OIDC token from GitHub Actions: {source}; re-run the job, and if it keeps failing see \
+        "could not get an OIDC token from GitHub Actions: {error}; re-run the job, and if it keeps failing see \
          https://www.githubstatus.com"
     )]
-    OidcUnavailable {
-        #[source]
-        source: reqwest::Error,
-    },
+    OidcUnavailable { error: reqwest::Error },
 
     #[error(
-        "GitHub Actions returned an unexpected OIDC response: {source}; re-run the job, and if it keeps failing see \
+        "GitHub Actions returned an unexpected OIDC response: {error}; re-run the job, and if it keeps failing see \
          https://www.githubstatus.com"
     )]
-    OidcResponse {
-        #[source]
-        source: reqwest::Error,
-    },
+    OidcResponse { error: reqwest::Error },
 
     #[error(
-        "could not reach {base}: {source}; check the registry URL in the job's Cargo config and the runner's \
+        "could not reach {base}: {error}; check the registry URL in the job's Cargo config and the runner's \
          connection, then re-run the job (see https://status.privatecrates.dev)"
     )]
-    RegistryUnreachable {
-        base: String,
-        #[source]
-        source: reqwest::Error,
-    },
+    RegistryUnreachable { base: String, error: reqwest::Error },
 
     /// The registry's own answer: its detail says why and what to do.
     #[error("{base} refused the OIDC token ({status}): {detail} (see {base}/login#ci)")]
@@ -84,18 +71,35 @@ pub enum Failure {
     RefusedUnexplained { base: String, status: StatusCode },
 
     #[error(
-        "{base} returned an unexpected token response: {source}; check that the registry index URL in the job's \
+        "{base} returned an unexpected token response: {error}; check that the registry index URL in the job's \
          Cargo config is this registry's (see https://status.privatecrates.dev)"
     )]
-    TokenResponse {
-        base: String,
-        #[source]
-        source: reqwest::Error,
-    },
+    TokenResponse { base: String, error: reqwest::Error },
 }
 
-/// Cargo prints a boxed error's sources under "Caused by", and each message here already holds its source's text, so
-/// Cargo gets the message alone.
+impl Failure {
+    /// The registry's refusal of an OIDC token, from the answer's body when it is JSON. Only PrivateCrates' own error
+    /// carries a detail; any other answer did not come from a registry.
+    pub fn refusal(base: &str, status: StatusCode, body: Option<serde_json::Value>) -> Self {
+        let detail = body
+            .as_ref()
+            .and_then(|body| body["errors"][0]["detail"].as_str())
+            .filter(|detail| !detail.is_empty());
+        match detail {
+            Some(detail) => Self::Refused {
+                base: base.to_owned(),
+                status,
+                detail: detail.to_owned(),
+            },
+            None => Self::RefusedUnexplained {
+                base: base.to_owned(),
+                status,
+            },
+        }
+    }
+}
+
+/// Cargo shows the message, which holds every cause's text.
 impl From<Failure> for cargo_credential::Error {
     fn from(failure: Failure) -> Self {
         Self::Other(failure.to_string().into())
@@ -141,17 +145,17 @@ mod tests {
             },
             Failure::YankInActions { base: base() },
             Failure::RequestUrlInvalid {
-                source: url::Url::parse("not a url").unwrap_err(),
+                error: url::Url::parse("not a url").unwrap_err(),
             },
             Failure::OidcUnavailable {
-                source: reqwest_error(),
+                error: reqwest_error(),
             },
             Failure::OidcResponse {
-                source: reqwest_error(),
+                error: reqwest_error(),
             },
             Failure::RegistryUnreachable {
                 base: base(),
-                source: reqwest_error(),
+                error: reqwest_error(),
             },
             Failure::Refused {
                 base: base(),
@@ -164,17 +168,39 @@ mod tests {
             },
             Failure::TokenResponse {
                 base: base(),
-                source: reqwest_error(),
+                error: reqwest_error(),
             },
         ]
     }
 
     #[test]
+    fn a_refusal_is_explained_only_by_a_registry_error_with_a_detail() {
+        let detail = |body: Option<serde_json::Value>| match Failure::refusal(
+            "https://acme.privatecrates.dev",
+            StatusCode::FORBIDDEN,
+            body,
+        ) {
+            Failure::Refused { detail, .. } => Some(detail),
+            Failure::RefusedUnexplained { .. } => None,
+            other => panic!("not a refusal: {other}"),
+        };
+        let errors =
+            |detail: serde_json::Value| serde_json::json!({ "errors": [{ "detail": detail }] });
+        assert_eq!(
+            detail(Some(errors("the workflow is not allowed".into()))),
+            Some("the workflow is not allowed".to_owned())
+        );
+        assert_eq!(detail(Some(errors("".into()))), None);
+        assert_eq!(detail(Some(errors(5.into()))), None);
+        assert_eq!(
+            detail(Some(serde_json::json!({ "message": "Not Found" }))),
+            None
+        );
+        assert_eq!(detail(None), None, "a body that is not JSON");
+    }
+
+    #[test]
     fn every_failure_names_a_next_step() {
-        let examples: Vec<_> = examples()
-            .iter()
-            .map(|e| (variant(e), e.to_string()))
-            .collect();
-        privatecrates_testkit::assert_next_steps(VARIANTS, &examples, EXEMPT);
+        privatecrates_testkit::assert_next_steps(VARIANTS, variant, &examples(), EXEMPT);
     }
 }

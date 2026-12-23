@@ -54,7 +54,7 @@ impl Store {
             Self::Keyring => match entry(base)?.get_password() {
                 Ok(text) => text,
                 Err(keyring_core::Error::NoEntry) => return Ok(None),
-                Err(source) => return Err(Error::Keyring { source }),
+                Err(error) => return Err(Error::Keyring { error }),
             },
             Self::File(path) => match read_file(path)?.remove(base) {
                 Some(stored) => return Ok(Some(stored)),
@@ -69,9 +69,9 @@ impl Store {
         match self {
             Self::Keyring => entry(base)?
                 .set_password(
-                    &serde_json::to_string(stored).map_err(|source| Error::Serialise { source })?,
+                    &serde_json::to_string(stored).map_err(|error| Error::Serialise { error })?,
                 )
-                .map_err(|source| Error::Keyring { source }),
+                .map_err(|error| Error::Keyring { error }),
             Self::File(path) => {
                 let mut all = read_file(path)?;
                 all.insert(base.to_owned(), stored.clone());
@@ -84,7 +84,7 @@ impl Store {
         match self {
             Self::Keyring => match entry(base)?.delete_credential() {
                 Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-                Err(source) => Err(Error::Keyring { source }),
+                Err(error) => Err(Error::Keyring { error }),
             },
             Self::File(path) => {
                 let mut all = read_file(path)?;
@@ -132,7 +132,7 @@ fn entry(base: &str) -> Result<keyring_core::Entry, Error> {
             reason: e.to_string(),
         });
     }
-    keyring_core::Entry::new(SERVICE, base).map_err(|source| Error::Keyring { source })
+    keyring_core::Entry::new(SERVICE, base).map_err(|error| Error::Keyring { error })
 }
 
 /// Where PrivateCrates keeps its files: `PRIVATECRATES_CONFIG_DIR`, or the platform's configuration directory.
@@ -155,22 +155,22 @@ fn read_file(path: &Path) -> Result<BTreeMap<String, Stored>, Error> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(source) => Err(Error::ReadStore {
+        Err(error) => Err(Error::ReadStore {
             path: path.to_owned(),
-            source,
+            error,
         }),
     }
 }
 
 fn write_file(path: &Path, all: &BTreeMap<String, Stored>) -> Result<(), Error> {
-    let fail = |source: std::io::Error| Error::WriteStore {
+    let fail = |error: std::io::Error| Error::WriteStore {
         path: path.to_owned(),
-        source,
+        error,
     };
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(fail)?;
     }
-    let text = serde_json::to_string_pretty(all).map_err(|source| Error::Serialise { source })?;
+    let text = serde_json::to_string_pretty(all).map_err(|error| Error::Serialise { error })?;
     // Write to a new file readable only by the user, then rename over the old one.
     let tmp = path.with_extension("json.tmp");
     let mut options = fs::OpenOptions::new();

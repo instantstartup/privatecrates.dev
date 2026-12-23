@@ -180,9 +180,9 @@ impl Api {
             request
                 .bearer_auth(&self.token)
                 .send()
-                .map_err(|source| Error::Unreachable {
+                .map_err(|error| Error::Unreachable {
                     url: url.clone(),
-                    source,
+                    error,
                 })?;
         let status = response.status();
         let body: Value = response.json().unwrap_or(Value::Null);
@@ -983,16 +983,7 @@ pub fn create_storage(setup: &Setup) -> Result<(), Error> {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .output()
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => Error::GhMissing {
-                    on_github: run.on_github.clone(),
-                },
-                _ => Error::Gh {
-                    command: command.clone(),
-                    detail: e.to_string(),
-                    on_github: run.on_github.clone(),
-                },
-            })?;
+            .map_err(|e| gh_not_run(e, &command, run.on_github.clone()))?;
         if !output.status.success() {
             return Err(Error::GhFailed {
                 command,
@@ -1004,6 +995,18 @@ pub fn create_storage(setup: &Setup) -> Result<(), Error> {
         done.push(command);
     }
     Ok(())
+}
+
+/// Why `gh` could not be run at all: missing from the PATH, or failing to start.
+fn gh_not_run(error: std::io::Error, command: &str, on_github: Option<String>) -> Error {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => Error::GhMissing { on_github },
+        _ => Error::Gh {
+            command: command.to_owned(),
+            detail: error.to_string(),
+            on_github,
+        },
+    }
 }
 
 /// Commits the verifier workflow to the storage repository with the person's own `gh` login: never with our Apps,
@@ -1023,7 +1026,7 @@ pub fn add_verifier(verifier: &Verifier) -> Result<(), Error> {
         detail,
         on_github: Some(verifier.add_url.clone()),
     };
-    let mut child = std::process::Command::new("gh")
+    let mut child = std::process::Command::new(gh_program())
         .args([
             "api",
             "-X",
@@ -1036,12 +1039,7 @@ pub fn add_verifier(verifier: &Verifier) -> Result<(), Error> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => Error::GhMissing {
-                on_github: Some(verifier.add_url.clone()),
-            },
-            _ => gh_error(e.to_string()),
-        })?;
+        .map_err(|e| gh_not_run(e, &command, Some(verifier.add_url.clone())))?;
     {
         use std::io::Write as _;
         let mut stdin = child.stdin.take().expect("piped");
@@ -1065,6 +1063,19 @@ pub fn add_verifier(verifier: &Verifier) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gh_that_cannot_run_says_whether_it_is_missing() {
+        let url = || Some("https://github.com/acme/crates-store/new/main".to_owned());
+        assert!(matches!(
+            gh_not_run(std::io::ErrorKind::NotFound.into(), "gh api", url()),
+            Error::GhMissing { on_github } if on_github == url()
+        ));
+        assert!(matches!(
+            gh_not_run(std::io::ErrorKind::PermissionDenied.into(), "gh api", url()),
+            Error::Gh { command, on_github, .. } if command == "gh api" && on_github == url()
+        ));
+    }
 
     #[test]
     fn the_verifier_goes_only_to_a_repository_of_the_organisation() {

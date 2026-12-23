@@ -13,7 +13,8 @@ use std::{
 };
 
 /// Why signing in, or reading or writing the stored tokens, failed. Each message says what happened, then what to
-/// do; it holds its source's text, since Cargo and `cargo privatecrates` show the message alone.
+/// do, and holds its cause's text: so no variant has a `source()`, and a reader walking the chain (`{:#}`, Cargo's
+/// "Caused by") shows each cause once. Show the message as it is.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("PRIVATECRATES_CREDENTIAL_STORE is `{value}`; set it to `keyring` or `file`")]
@@ -26,75 +27,57 @@ pub enum Error {
     KeyringUnavailable { reason: String },
 
     #[error(
-        "the system keyring failed: {source}. Set PRIVATECRATES_CREDENTIAL_STORE=file to store the token in a file \
+        "the system keyring failed: {error}. Set PRIVATECRATES_CREDENTIAL_STORE=file to store the token in a file \
          instead"
     )]
-    Keyring {
-        #[source]
-        source: keyring_core::Error,
-    },
+    Keyring { error: keyring_core::Error },
 
     #[error("cannot find a configuration directory; set PRIVATECRATES_CONFIG_DIR")]
     NoConfigDir,
 
     #[error(
-        "cannot read {}: {source}; check that you can read it, or set PRIVATECRATES_CONFIG_DIR to a directory of \
+        "cannot read {}: {error}; check that you can read it, or set PRIVATECRATES_CONFIG_DIR to a directory of \
          your own",
         path.display()
     )]
     ReadStore {
         path: PathBuf,
-        #[source]
-        source: std::io::Error,
+        error: std::io::Error,
     },
 
     #[error(
-        "cannot write {}: {source}; check that you can write to its directory, or set PRIVATECRATES_CONFIG_DIR to \
+        "cannot write {}: {error}; check that you can write to its directory, or set PRIVATECRATES_CONFIG_DIR to \
          a directory you can write to",
         path.display()
     )]
     WriteStore {
         path: PathBuf,
-        #[source]
-        source: std::io::Error,
+        error: std::io::Error,
     },
 
     #[error(
-        "cannot serialise the PrivateCrates token: {source}; this is a bug: please report it to \
+        "cannot serialise the PrivateCrates token: {error}; this is a bug: please report it to \
          contact@privatecrates.dev"
     )]
-    Serialise {
-        #[source]
-        source: serde_json::Error,
-    },
+    Serialise { error: serde_json::Error },
 
     #[error(
-        "could not reach {base}: {source}; check the registry URL and your connection, then try again (see \
+        "could not reach {base}: {error}; check the registry URL and your connection, then try again (see \
          https://status.privatecrates.dev)"
     )]
-    RegistryUnreachable {
-        base: String,
-        #[source]
-        source: reqwest::Error,
-    },
+    RegistryUnreachable { base: String, error: reqwest::Error },
 
     #[error(
-        "could not start signing in with GitHub: {source}; check your connection to GitHub and try again (see \
+        "could not start signing in with GitHub: {error}; check your connection to GitHub and try again (see \
          https://www.githubstatus.com)"
     )]
-    StartSignIn {
-        #[source]
-        source: reqwest::Error,
-    },
+    StartSignIn { error: reqwest::Error },
 
     #[error(
-        "could not sign in with GitHub: {source}; check your connection to GitHub and try again (see \
+        "could not sign in with GitHub: {error}; check your connection to GitHub and try again (see \
          https://www.githubstatus.com)"
     )]
-    FinishSignIn {
-        #[source]
-        source: reqwest::Error,
-    },
+    FinishSignIn { error: reqwest::Error },
 
     #[error(
         "the GitHub sign-in was declined; run the command again and approve the code on GitHub's page"
@@ -157,29 +140,29 @@ mod tests {
                 reason: "no secret service".into(),
             },
             Error::Keyring {
-                source: keyring_core::Error::NoDefaultStore,
+                error: keyring_core::Error::NoDefaultStore,
             },
             Error::NoConfigDir,
             Error::ReadStore {
                 path: path.clone(),
-                source: io_error(),
+                error: io_error(),
             },
             Error::WriteStore {
                 path,
-                source: io_error(),
+                error: io_error(),
             },
             Error::Serialise {
-                source: serde_json::from_str::<u8>("x").unwrap_err(),
+                error: serde_json::from_str::<u8>("x").unwrap_err(),
             },
             Error::RegistryUnreachable {
                 base: "https://acme.privatecrates.dev".into(),
-                source: reqwest_error(),
+                error: reqwest_error(),
             },
             Error::StartSignIn {
-                source: reqwest_error(),
+                error: reqwest_error(),
             },
             Error::FinishSignIn {
-                source: reqwest_error(),
+                error: reqwest_error(),
             },
             Error::Declined,
             Error::Expired,
@@ -191,10 +174,6 @@ mod tests {
 
     #[test]
     fn every_auth_error_names_a_next_step() {
-        let examples: Vec<_> = examples()
-            .iter()
-            .map(|e| (variant(e), e.to_string()))
-            .collect();
-        privatecrates_testkit::assert_next_steps(VARIANTS, &examples, EXEMPT);
+        privatecrates_testkit::assert_next_steps(VARIANTS, variant, &examples(), EXEMPT);
     }
 }

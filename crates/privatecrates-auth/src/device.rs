@@ -131,7 +131,7 @@ pub fn start(http: &Client, base: &str) -> Result<Started, Error> {
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.json())
-        .map_err(|source| Error::StartSignIn { source })?;
+        .map_err(|error| Error::StartSignIn { error })?;
     Ok(Started {
         verification_uri: code.verification_uri,
         user_code: code.user_code,
@@ -204,7 +204,7 @@ fn grant(http: &Client, info: &AuthInfo, params: &[(&str, &str)]) -> Result<Opti
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.json())
-        .map_err(|source| Error::FinishSignIn { source })?;
+        .map_err(|error| Error::FinishSignIn { error })?;
     match (response.access_token, response.error.as_deref()) {
         (Some(access_token), _) => {
             let now = now();
@@ -232,9 +232,9 @@ fn auth_info(http: &Client, base: &str) -> Result<AuthInfo, Error> {
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.json())
-        .map_err(|source| Error::RegistryUnreachable {
+        .map_err(|error| Error::RegistryUnreachable {
             base: base.to_owned(),
-            source,
+            error,
         })?;
     // Sign-ins and refresh tokens go to GitHub itself, never to wherever a registry says GitHub is: a compromised or
     // impostor registry must not collect them. Tests against a fake GitHub opt in to the registry's answer.
