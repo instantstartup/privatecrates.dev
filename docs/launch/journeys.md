@@ -54,9 +54,10 @@ What the walk found, one line each, with the code or page that shows it; each is
    `/docs/publishing` says the registry checks crates.io clashes daily, where the server checks when the compliance
    tab is opened and the daily check is the customer's verifier workflow. Each page now says what is stored and
    logged, both log retentions, and when the registry checks crates.io names.
-10. **No per-OS guidance on the site:** where each OS keeps the token, the file fallback over SSH, in containers and
-    WSL, `PRIVATECRATES_CREDENTIAL_STORE`, the config directories, and the targets with no prebuilt binary (Windows on
-    ARM64, musl), which compile from source. Journey 3 has the table.
+10. **Resolved: per-OS guidance on the site.** `/docs/setup#per-os` says where each OS keeps the token, the file
+    fallback over SSH, in containers and WSL, `PRIVATECRATES_CREDENTIAL_STORE`, `PRIVATECRATES_CONFIG_DIR`, the config
+    directories, and the targets with no prebuilt binary (Windows on ARM64, musl), which compile from source. Journey 3
+    has the table.
 11. **Resolved: accessibility gaps in the markup** (listed under
     [Accessibility, from the markup](#accessibility-from-the-markup)). A form refused for a missing or wrong name or
     billing email now moves focus to that field, so a screen reader reads its problem; every wide table scrolls in a
@@ -234,10 +235,11 @@ polling every few seconds (`device.rs` `finish`); every request to PrivateCrates
 | Otherwise | musl (Alpine) and other targets compile with `cargo install` | — | ARM64 compiles with `cargo install` |
 | Token kept in | the Secret Service over D-Bus (GNOME Keyring, KWallet) | the login Keychain | Credential Manager |
 | Without a keyring | a file, `$XDG_CONFIG_HOME/privatecrates/credentials.json` or `~/.config/privatecrates/credentials.json`, readable only by the user, with a note on stderr: the usual case over SSH, in containers and in WSL | — | — |
-| Config directory (pending sign-ins, the file store) | `$XDG_CONFIG_HOME/privatecrates` or `~/.config/privatecrates` | `~/.config/privatecrates` | `%APPDATA%\privatecrates` |
+| Config directory (pending sign-ins, the file store) | `$XDG_CONFIG_HOME/privatecrates` or `~/.config/privatecrates` | `~/.config/privatecrates`, or `$XDG_CONFIG_HOME/privatecrates` when set | `%APPDATA%\privatecrates` |
 
-`PRIVATECRATES_CREDENTIAL_STORE=file` forces the file store, and every keyring failure says so. None of this table
-is on the website: `/docs/setup` says only "your operating system's keyring".
+`PRIVATECRATES_CONFIG_DIR` overrides every config directory above. `PRIVATECRATES_CREDENTIAL_STORE=file` forces the
+file store, `keyring` forces the keyring and any other value is an error; every keyring failure names the `file`
+setting. `/docs/setup#per-os` holds this table.
 
 **`cargo privatecrates doctor`** (`doctor.rs` `run`) checks the registries in Cargo's configuration files, read as
 Cargo reads them (the project's `.cargo/config.toml`, its ancestors' and `$CARGO_HOME/config.toml`), the provider on
