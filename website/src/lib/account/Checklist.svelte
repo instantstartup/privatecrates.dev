@@ -18,6 +18,7 @@
 	import ErrorNotice from './ErrorNotice.svelte';
 	import { baseDomain, plural } from './format';
 	import SlugForm from './SlugForm.svelte';
+	import { isPlanStep, listedSteps } from './steps';
 	import TrialForm from './TrialForm.svelte';
 
 	interface Props {
@@ -105,14 +106,7 @@
 					: null
 	);
 
-	const isPlan = (step: Step) => step.id === 'plan' || step.id === 'subscription';
-	/**
-	 * The steps listed. A done plan step asks nothing of the admin (free, personal, the preview, a trial or paid), so
-	 * it is left out; past due asks for a card, so it stays. The agent prompt keeps every step.
-	 */
-	const shown = $derived(
-		doc.steps.filter((s) => !(isPlan(s) && s.status === 'done' && (preview || planOf(org) !== 'past_due')))
-	);
+	const shown = $derived(listedSteps(doc.steps, planOf(org), preview));
 
 	function planCopy(step: Step): StepCopy {
 		// Listed once done only when past due: the server's detail says what to do.
@@ -136,7 +130,7 @@
 	}
 
 	function stepCopy(step: Step): StepCopy {
-		if (isPlan(step)) return planCopy(step);
+		if (isPlanStep(step)) return planCopy(step);
 		if (step.id === 'settings' && terms) return copy.settingsWithTerms;
 		if (step.id === 'storage_app' && step.warning) return copy.storageAppAccess;
 		return (
@@ -254,7 +248,7 @@
 							({step.status === 'done' ? 'done' : step.status === 'blocked' ? 'needs an admin' : 'to do'})
 						</span>
 					</h4>
-					{#if isPlan(step)}
+					{#if isPlanStep(step)}
 						<!-- Built from the server's detail where there is one (see planCopy). -->
 						{#if c.body}<p>{c.body}</p>{/if}
 					{:else if step.status !== 'done'}
@@ -277,7 +271,7 @@
 									onsaved={onchange}
 									bind:slug={chosenSlug}
 								/>
-							{:else if isPlan(step)}
+							{:else if isPlanStep(step)}
 								{#if planError}
 									<ErrorNotice error={planError} title={planErrorTitle} />
 								{/if}
