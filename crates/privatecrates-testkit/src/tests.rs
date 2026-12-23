@@ -135,14 +135,9 @@ async fn a_release_takes_an_asset_larger_than_two_megabytes() {
         .await
         .expect("the fake answers");
     assert_eq!(upload.status(), 201);
-    assert_eq!(
-        fake.releases(org.storage_repo),
-        [(
-            "big-1.0.0".to_owned(),
-            false,
-            vec!["big-1.0.0.crate".to_owned()]
-        )]
-    );
+    let asset: Value = upload.json().await.expect("a JSON answer");
+    assert_eq!(asset["name"], "big-1.0.0.crate");
+    assert_eq!(asset["size"], 5_000_000);
 }
 
 async fn repository_ids(fake: &FakeGitHub, token: &str) -> Vec<u64> {
