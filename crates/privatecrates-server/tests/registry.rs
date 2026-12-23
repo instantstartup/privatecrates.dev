@@ -1018,7 +1018,11 @@ async fn the_login_page_guides_a_developer_joining_the_team() {
     for expected in [
         "cargo binstall cargo-credential-privatecrates",
         "cargo install cargo-credential-privatecrates --locked",
-        "gh attestation verify",
+        &format!(
+            "uses: instantstartup/privatecrates.dev/actions/install@{}",
+            privatecrates_common::install::INSTALL_ACTION_SHA
+        ),
+        "id=\"ci\"",
         "cargo login --registry acme",
         "id=\"editors\"",
         "id=\"troubleshooting\"",
