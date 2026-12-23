@@ -101,7 +101,7 @@ describe('/healthz 503 with a known reason: the server is up but does not know i
 	const notReady = (reason: HealthzReason) =>
 		observation({ healthz: { ok: false, status: 503, ms: 20, error: 'HTTP 503' }, healthzReason: reason, server: undefined });
 
-	const cases: { reason: HealthzReason; body: string; github: UpstreamSnapshot; cause: 'ours' | 'upstream'; texts: string[] }[] = [
+	const cases: { reason: HealthzReason; body: string; github: UpstreamSnapshot; cause: 'ours' | 'upstream'; texts: string[]; website?: string[] }[] = [
 		{ reason: 'discovering', body: 'discovering tenants', github: snapshot('github'), cause: 'ours', texts: ['Our server is starting and loading its registries'] },
 		{ reason: 'refused-reader', body: 'GitHub refused the Reader App', github: snapshot('github'), cause: 'ours', texts: ["GitHub is refusing our server's Reader App"] },
 		// Our configuration: ours, whatever GitHub reports.
@@ -114,10 +114,12 @@ describe('/healthz 503 with a known reason: the server is up but does not know i
 			cause: 'upstream',
 			// GitHub's reason once, then ours as evidence.
 			texts: ['GitHub API Requests reports degraded performance', 'Our server cannot load its registries from GitHub'],
+			// The account pages wait on the same discovery: GitHub's too, still only degraded.
+			website: ['GitHub API Requests reports degraded performance', WEBSITE],
 		},
 	];
 
-	for (const { reason, body, github, cause, texts } of cases) {
+	for (const { reason, body, github, cause, texts, website } of cases) {
 		it(`${reason}, GitHub ${github.components.every((c) => c.status === 'operational') ? 'operational' : 'reporting a problem'}: ${cause}`, () => {
 			const ev = evaluate(notReady(reason), upstreams(github));
 			const c = byId(ev);
@@ -127,8 +129,9 @@ describe('/healthz 503 with a known reason: the server is up but does not know i
 				expect(c[id].reasons.map((r) => r.text).slice(0, texts.length), id).toEqual(texts);
 				expect(c[id].reasons.find((r) => r.kind === 'ours')?.detail).toBe(`Health check: HTTP 503: ${body}`);
 			}
-			expect(c.website).toMatchObject({ state: 'degraded', cause: 'ours' });
-			expect(c.website.reasons).toEqual([{ kind: 'ours', text: WEBSITE, detail: `Health check: HTTP 503: ${body}` }]);
+			expect(c.website).toMatchObject({ state: 'degraded', cause });
+			expect(c.website.reasons.map((r) => r.text)).toEqual(website ?? [WEBSITE]);
+			expect(c.website.reasons.at(-1)).toEqual({ kind: 'ours', text: WEBSITE, detail: `Health check: HTTP 503: ${body}` });
 			expect(c.billing).toMatchObject({ state: 'operational', cause: 'none', reasons: [] });
 		});
 	}
@@ -143,6 +146,19 @@ describe('/healthz 503 with a known reason: the server is up but does not know i
 		const signin = byId(evaluate(obs, upstreams(githubApiIncident()))).signin;
 		expect(signin).toMatchObject({ state: 'outage', cause: 'upstream', notes: [] });
 		expect(signin.reasons.map((r) => r.kind)).toEqual(['upstream', 'ours']);
+	});
+
+	it('the website takes a discovery failure as GitHub’s through any dependency the server calls, still degraded', () => {
+		const gh = snapshot('github', { 'Git Operations': 'major_outage' });
+		const c = byId(evaluate(notReady('discovery-failed'), upstreams(gh)));
+		// Only publishing calls Git Operations; reads does not, so its failure stays ours.
+		expect(c.reads).toMatchObject({ state: 'outage', cause: 'ours' });
+		expect(c.publishing).toMatchObject({ state: 'outage', cause: 'upstream' });
+		expect(c.website).toMatchObject({ state: 'degraded', cause: 'upstream' });
+		expect(c.website.reasons.map((r) => [r.kind, r.text.startsWith('GitHub Git Operations')])).toEqual([
+			['upstream', true],
+			['ours', false],
+		]);
 	});
 
 	it('a discovery failure stays ours when only a dependency we never call is in trouble', () => {

@@ -37,7 +37,9 @@ we are down. DNS is already on Cloudflare.
   means the server is up but has not yet discovered its tenants through GitHub: the website is degraded rather than
   down (its account pages wait), and the other components on our server are in outage. Starting up, or GitHub
   refusing our Reader or Storage App (our configuration), is ours; a discovery failure is GitHub's when GitHub reports
-  a problem with a dependency of that component we call, and ours otherwise. Any other `503` is ours.
+  a problem with a dependency of that component we call, and ours otherwise. The website takes a discovery failure as
+  GitHub's when GitHub reports a problem with any dependency the server calls for the other components, and stays
+  degraded either way. Any other `503` is ours.
 - **History**: 90 days of per-minute probe results, summarised per day (a bar per day, like Statuspage), in
   Cloudflare D1 (or KV). **Incidents**: written by us, as Markdown files in `status/incidents/` deployed with the
   Worker (title, start, end, affected components, updates); shown on the page, with an Atom feed at `/feed.xml`.

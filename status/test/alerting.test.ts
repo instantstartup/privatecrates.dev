@@ -177,8 +177,8 @@ describe('upstream problems', () => {
 			['downloads', 'upstream'],
 			['publishing', 'upstream'],
 			['signin', 'upstream'],
-			// The account pages wait on our server whatever the cause.
-			['website', 'page'],
+			// The account pages wait on the same discovery, so GitHub's trouble explains them too.
+			['website', 'upstream'],
 		]);
 		expect(simulate([refused, refused]).items[1]!.map((i) => [i.component, i.kind])).toEqual([
 			['reads', 'page'],
