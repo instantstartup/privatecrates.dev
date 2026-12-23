@@ -46,6 +46,16 @@ pub enum Error {
     },
 
     #[error(
+        "cannot read the PrivateCrates credentials in {}: {error}; delete the file, which signs you out of every \
+         registry it holds, then sign in again",
+        path.display()
+    )]
+    ParseStore {
+        path: PathBuf,
+        error: serde_json::Error,
+    },
+
+    #[error(
         "cannot write {}: {error}; check that you can write to its directory, or set PRIVATECRATES_CONFIG_DIR to \
          a directory you can write to",
         path.display()
@@ -115,6 +125,7 @@ mod tests {
         Keyring,
         NoConfigDir,
         ReadStore,
+        ParseStore,
         WriteStore,
         Serialise,
         RegistryUnreachable,
@@ -146,6 +157,10 @@ mod tests {
             Error::ReadStore {
                 path: path.clone(),
                 error: io_error(),
+            },
+            Error::ParseStore {
+                path: path.clone(),
+                error: serde_json::from_str::<u8>("{not json").unwrap_err(),
             },
             Error::WriteStore {
                 path,
