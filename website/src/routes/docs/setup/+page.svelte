@@ -54,8 +54,7 @@
 		and every crate file as a release. Turn on <strong>immutable releases</strong> in Settings → General →
 		Releases. Immutability means that once a version is published, nobody (including us) can change its bytes.
 		PrivateCrates can’t read this setting, so the checklist links to it and ticks the step after your first
-		successful publish; a publish with it off is refused and nothing is published.
-		With GitHub’s
+		successful publish; a publish with it off is refused and nothing is published. With GitHub’s
 		<a href="https://cli.github.com">gh</a> signed in as an admin,
 		<code>cargo privatecrates setup your-org --create-storage</code>
 		does both with your own login: it shows the <code>gh</code> commands, asks, then runs them.

@@ -116,14 +116,6 @@ when_changed = ["status", "scripts/pnpm.sh", "mise.toml"]
 run = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
 builds = "cargo"
 
-[[keel.steps.generate]]
-run = [
-  "sh", "-c",
-  "cd website && export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME=$HOME/.npm/_corepack && corepack pnpm install --frozen-lockfile --ignore-scripts --store-dir $HOME/.npm/_pnpm > /dev/null && corepack pnpm exec prettier --write src/lib/account/Checklist.svelte src/routes/docs/setup/+page.svelte",
-]
-builds = "nothing"
-yields = ["website/src/lib/account/Checklist.svelte", "website/src/routes/docs/setup/+page.svelte"]
-
 # A candidate and the full suite run the whole gate first, and a step named here that the gate names runs once.
 [[keel.steps.candidate]]
 run = ["cargo", "nextest", "run", "--no-tests=warn"]

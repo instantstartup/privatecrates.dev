@@ -362,8 +362,7 @@
 
 	{#if complete}
 		<p class="all-done" role="status">
-			{doneCount === shown.length ? 'Every step is done.' : 'Every step we can check is done.'} Opening your
-			registry…
+			{doneCount === shown.length ? 'Every step is done.' : 'Every step we can check is done.'} Opening your registry…
 			<button class="btn btn-quiet" type="button" onclick={onrefresh} disabled={refreshing}>
 				{refreshing ? 'Checking…' : 'Check again'}
 			</button>
