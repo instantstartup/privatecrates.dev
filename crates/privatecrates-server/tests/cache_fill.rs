@@ -7,7 +7,7 @@ use std::{future::Future, time::Duration};
 
 use common::{Crate, Harness};
 use futures_util::future::join_all;
-use privatecrates_common::storage::release_tag;
+use privatecrates_common::storage::{provenance_asset_name, release_tag};
 use privatecrates_server::github::AppKind;
 
 const REQUESTS: usize = 16;
@@ -231,6 +231,31 @@ async fn concurrent_report_misses_build_once() {
         h.fake.set_repo_role(&member, repo, "read");
     }
     let session = h.sign_in(&member).await;
+    // The report downloads the version's provenance, to verify it.
+    let token = h
+        .state
+        .gh
+        .installation_token(AppKind::Storage, h.org.storage_installation)
+        .await
+        .unwrap();
+    let release = h
+        .state
+        .gh
+        .release_by_tag(
+            &token,
+            "acme/crates-store",
+            &release_tag("story_engine", "0.2.0"),
+        )
+        .await
+        .unwrap()
+        .expect("the release is published");
+    let provenance = provenance_asset_name("story_engine", "0.2.0");
+    let provenance = release
+        .assets
+        .iter()
+        .find(|a| a.name == provenance)
+        .expect("the release has provenance")
+        .id;
     let statuses = burst(&h, &["/crates-store/releases"], || {
         h.api_get("/api/orgs/acme/compliance", &session)
     })
@@ -239,6 +264,9 @@ async fn concurrent_report_misses_build_once() {
     assert_calls(
         &h,
         "/crates-store/releases",
-        &[format!("GET {STORE}/releases")],
+        &[
+            format!("GET {STORE}/releases"),
+            format!("GET {STORE}/releases/assets/{provenance}"),
+        ],
     );
 }
