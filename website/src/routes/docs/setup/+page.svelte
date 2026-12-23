@@ -10,7 +10,7 @@
 		publishTarget,
 		settingsToml
 	} from '$lib/snippets';
-	import { FREE_MEMBER_LIMIT, PREVIEW, TERMS_PATH } from '$lib/site';
+	import { FREE_MEMBER_LIMIT, PREVIEW, TERMS_PATH, TRIAL_MONTHS } from '$lib/site';
 </script>
 
 <Seo
@@ -65,7 +65,8 @@
 	</li>
 	{#if !PREVIEW}
 		<li>
-			<strong>Start the free trial</strong> if the organisation has more than {FREE_MEMBER_LIMIT} members. Smaller
+			<strong>Start the {TRIAL_MONTHS}-month free trial</strong>, with one click and no card, if the organisation has
+			more than {FREE_MEMBER_LIMIT} members. Smaller
 			organisations and personal accounts are free, and the checklist has no step for them. See
 			<a href="/pricing">pricing</a>.
 		</li>
