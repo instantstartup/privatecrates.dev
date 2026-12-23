@@ -263,7 +263,7 @@ pub async fn callback(
         )
         .await
         .map_err(|e| {
-            log::warn!(error:% = e; "sign-in code exchange failed");
+            log::warn!(error:% = crate::log_chain::LogChain(&e); "sign-in code exchange failed");
             ApiError::SignInFailed
         })?;
     let lifetime = token

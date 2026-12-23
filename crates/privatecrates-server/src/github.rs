@@ -60,7 +60,7 @@ pub enum GitHubError {
         status: StatusCode,
         request_id: RequestId,
     },
-    #[error("request failed: {source}")]
+    #[error("request failed")]
     #[diagnostic(code(github::http))]
     Http {
         #[source]
@@ -69,7 +69,7 @@ pub enum GitHubError {
     #[error("unexpected response: {reason}")]
     #[diagnostic(code(github::unexpected))]
     Unexpected { reason: String },
-    #[error("could not sign the App JWT: {source}")]
+    #[error("could not sign the App JWT")]
     #[diagnostic(code(github::app_jwt))]
     Jwt {
         #[from]

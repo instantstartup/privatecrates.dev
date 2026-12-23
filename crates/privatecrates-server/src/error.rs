@@ -59,7 +59,10 @@ pub enum ApiError {
     #[error("could not fetch GitHub's OIDC signing keys; please try again")]
     #[diagnostic(code(auth::oidc_keys_unavailable))]
     #[http_status(503)]
-    OidcKeysUnavailable { reason: String },
+    OidcKeysUnavailable {
+        #[source]
+        source: crate::http_error::HttpError,
+    },
 
     #[error("send a GitHub Actions OIDC token in the Authorization header")]
     #[diagnostic(code(auth::oidc_token_required))]
@@ -682,10 +685,13 @@ pub enum ApiError {
         source: RecordsError,
     },
 
-    /// `reason` is fixed text: the type refuses a crate's or an organisation's name, so the log can't carry one.
+    /// The log shows what failed, as the error's source; the caller never sees it.
     #[error("internal error; please try again")]
     #[diagnostic(code(registry::internal))]
-    Internal { reason: &'static str },
+    Internal {
+        #[source]
+        source: InternalReason,
+    },
 }
 
 impl ApiError {
@@ -699,9 +705,24 @@ impl ApiError {
     }
 
     pub fn internal(reason: &'static str) -> Self {
-        Self::Internal { reason }
+        Self::Internal {
+            source: InternalReason(reason),
+        }
     }
 }
+
+/// What failed inside, in fixed words: the type refuses a crate's or an organisation's name, so the log can't carry
+/// one.
+#[derive(Debug)]
+pub struct InternalReason(&'static str);
+
+impl std::fmt::Display for InternalReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for InternalReason {}
 
 impl From<GitHubError> for ApiError {
     fn from(e: GitHubError) -> Self {
@@ -758,30 +779,8 @@ impl From<OidcError> for ApiError {
     fn from(e: OidcError) -> Self {
         match e {
             OidcError::Invalid { reason } => Self::OidcTokenInvalid { reason },
-            OidcError::Keys { reason } => Self::OidcKeysUnavailable { reason },
+            OidcError::Keys { source } => Self::OidcKeysUnavailable { source },
         }
-    }
-}
-
-/// What the log says of a failed request: the error's Display and each of its sources', joined by ": ", never their
-/// Debug, which prints every field. A Display names no organisation, repository or crate.
-struct LogChain<'a>(&'a ApiError);
-
-impl std::fmt::Display for LogChain<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)?;
-        if let ApiError::Internal { reason } = self.0 {
-            write!(f, ": {reason}")?;
-        }
-        if let ApiError::OidcKeysUnavailable { reason } = self.0 {
-            write!(f, ": {reason}")?;
-        }
-        let mut source = std::error::Error::source(self.0);
-        while let Some(error) = source {
-            write!(f, ": {error}")?;
-            source = error.source();
-        }
-        Ok(())
     }
 }
 
@@ -790,7 +789,7 @@ impl IntoResponse for ApiError {
         let status = self.http_status();
         let code = self.code().map(|c| c.to_string());
         if status.is_server_error() {
-            log::error!(code:? = code, status = status.as_u16(), error:% = LogChain(&self); "request failed");
+            log::error!(code:? = code, status = status.as_u16(), error:% = crate::log_chain::LogChain(&self); "request failed");
         }
         let body =
             Json(serde_json::json!({ "errors": [{ "detail": self.to_string(), "code": code }] }));
@@ -803,6 +802,7 @@ impl IntoResponse for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::log_chain::LogChain;
     use axum::http::{StatusCode, header};
 
     #[tokio::test]
@@ -836,15 +836,27 @@ mod tests {
 
     #[tokio::test]
     async fn the_5xx_log_names_no_repository() {
-        let e = ApiError::from(GitHubError::from(
-            crate::http_error::tests::refused_request().await,
-        ));
-        let logged = LogChain(&e).to_string();
-        assert!(
-            logged.starts_with("a request to GitHub failed; please try again: request failed:"),
-            "{logged}"
+        use crate::http_error::tests::{refused_request, undecodable_answer};
+        let logged =
+            |e: reqwest::Error| LogChain(&ApiError::from(GitHubError::from(e))).to_string();
+        assert_eq!(
+            logged(undecodable_answer().await),
+            "a request to GitHub failed; please try again: request failed: the answer did not have the expected \
+             shape"
         );
-        assert!(!logged.contains("sentinel"), "{logged}");
+        let refused = logged(refused_request().await);
+        assert!(
+            refused.starts_with(
+                "a request to GitHub failed; please try again: request failed: error sending request: "
+            ),
+            "{refused}"
+        );
+        assert_eq!(
+            refused.matches("error sending request").count(),
+            1,
+            "{refused}"
+        );
+        assert!(!refused.contains("sentinel"), "{refused}");
     }
 
     #[test]

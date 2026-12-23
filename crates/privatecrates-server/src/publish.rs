@@ -579,7 +579,7 @@ async fn check_name_clash(
     let clash = match state.crates_io.exists(name.as_str()).await {
         Ok(clash) => clash,
         Err(e) => {
-            log::warn!(error:% = e; "crates.io lookup failed");
+            log::warn!(error:% = crate::log_chain::LogChain(&e); "crates.io lookup failed");
             return match tenant.settings.name_clash {
                 NameClash::Refuse => Err(ApiError::CratesIoUnavailable),
                 NameClash::Warn => {

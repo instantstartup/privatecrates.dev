@@ -51,7 +51,7 @@ impl Members {
                 match lookup(gh, org_login, installation).await {
                     Ok(count) => count,
                     Err(e) => {
-                        log::warn!(org_id = org_id, error:% = e; "counting members failed; treating the organisation as free");
+                        log::warn!(org_id = org_id, error:% = crate::log_chain::LogChain(&e); "counting members failed; treating the organisation as free");
                         None
                     }
                 }

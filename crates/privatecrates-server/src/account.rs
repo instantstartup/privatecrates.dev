@@ -883,7 +883,7 @@ async fn start_trial_with_terms(state: &AppState, membership: &Membership, email
             log::info!(org_id = org.id, user_id = membership.user.id; "trial started with the terms");
         }
         Err(e) => {
-            log::warn!(org_id = org.id, error:% = e; "the trial did not start with the terms");
+            log::warn!(org_id = org.id, error:% = crate::log_chain::LogChain(&e); "the trial did not start with the terms");
         }
     }
 }
@@ -907,7 +907,7 @@ async fn give_the_trial_its_email(state: &AppState, membership: &Membership, ema
             log::info!(org_id = org.id, user_id = membership.user.id; "billing email set with the terms")
         }
         Err(e) => {
-            log::warn!(org_id = org.id, error:% = e; "setting the billing email with the terms failed")
+            log::warn!(org_id = org.id, error:% = crate::log_chain::LogChain(&e); "setting the billing email with the terms failed")
         }
     }
 }

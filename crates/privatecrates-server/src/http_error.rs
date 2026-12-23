@@ -74,12 +74,7 @@ pub(crate) mod tests {
             ),
         ] {
             assert_eq!(e.to_string(), shown);
-            let mut chain = format!("{e:?}");
-            let mut source = std::error::Error::source(&e);
-            while let Some(cause) = source {
-                chain.push_str(&cause.to_string());
-                source = cause.source();
-            }
+            let chain = format!("{e:?} {}", crate::log_chain::LogChain(&e));
             assert!(!chain.contains("sentinel"), "{chain}");
         }
     }

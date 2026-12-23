@@ -65,7 +65,7 @@ use crate::http_error::HttpError;
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum BillingError {
-    #[error("request to Stripe failed: {source}")]
+    #[error("request to Stripe failed")]
     #[diagnostic(code(billing::http))]
     Http {
         #[source]

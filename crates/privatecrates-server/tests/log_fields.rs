@@ -19,8 +19,9 @@ const BANNED: &[&str] = &[
     "url",
 ];
 
-/// Keys that hold an error, refused when formatted with `:?`: an error's Debug prints every field, a URL or a
-/// response body among them, where its Display is written to name nothing.
+/// Keys that hold an error, which a log call writes as `error:% = LogChain(&e)`: each cause's Display once. An
+/// error's Debug prints every field, a URL or a response body among them, where its Display is written to name
+/// nothing; a bare `:% = e` drops the causes.
 const ERROR_KEYS: &[&str] = &["error", "e"];
 
 /// Variables that hold a name, refused as a message capture or positional argument beside [`BANNED`].
@@ -47,18 +48,37 @@ fn no_log_call_names_an_account_repository_or_crate() {
 }
 
 #[test]
-fn no_log_call_formats_an_error_with_debug() {
+fn every_logged_error_goes_through_log_chain() {
     let found: Vec<String> = sources()
         .iter()
         .flat_map(|(file, source)| {
-            debug_errors(source)
+            unchained_errors(source)
                 .into_iter()
-                .map(move |(line, key)| format!("{}:{line}: `{key}:?`", file.display()))
+                .map(move |(line, key)| format!("{}:{line}: `{key}`", file.display()))
         })
         .collect();
     assert!(
         found.is_empty(),
-        "log errors with :% (Display), never :? (Debug):\n{}",
+        "log errors with :% (Display), never :? (Debug), as `error:% = crate::log_chain::LogChain(&e)`, which \
+         writes each cause:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn no_error_repeats_its_source_in_its_display() {
+    let found: Vec<String> = sources()
+        .iter()
+        .flat_map(|(file, source)| {
+            displays_with_source(source)
+                .into_iter()
+                .map(move |line| format!("{}:{line}", file.display()))
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "an `#[error(...)]` names `{{source}}`, which the log already writes after it through `LogChain`; leave \
+         it out:\n{}",
         found.join("\n")
     );
 }
@@ -122,16 +142,33 @@ fn banned_fields(source: &str) -> Vec<(usize, &str)> {
     found
 }
 
-/// The key-value fields in `source`'s `log::<level>!(` calls whose key is in [`ERROR_KEYS`] and that format with `:?`,
-/// each with its 1-based line.
-fn debug_errors(source: &str) -> Vec<(usize, &str)> {
+/// The key-value fields in `source`'s `log::<level>!(` calls whose key is in [`ERROR_KEYS`] and whose value is not
+/// `:% = LogChain(..)` (by any path), each with its 1-based line.
+fn unchained_errors(source: &str) -> Vec<(usize, &str)> {
     log_arguments(source)
         .into_iter()
         .filter_map(|(at, text)| {
             let (key, after) = field(text)?;
-            (ERROR_KEYS.contains(&key) && after.starts_with(":?"))
-                .then(|| (line_of(source, at), key))
+            let value = after.split_once('=').map_or("", |(_, value)| value.trim());
+            let chained = after.starts_with(":%")
+                && value
+                    .split_once('(')
+                    .is_some_and(|(path, _)| path == "LogChain" || path.ends_with("::LogChain"));
+            (ERROR_KEYS.contains(&key) && !chained).then(|| (line_of(source, at), key))
         })
+        .collect()
+}
+
+/// The 1-based lines of the `#[error(...)]` attributes in `source` that name `{source}`.
+fn displays_with_source(source: &str) -> Vec<usize> {
+    source
+        .match_indices("#[error(")
+        .filter(|&(at, _)| {
+            let attribute = &source[at..];
+            let end = attribute.find(")]").unwrap_or(attribute.len());
+            attribute[..end].contains("{source")
+        })
+        .map(|(at, _)| line_of(source, at))
         .collect()
 }
 
@@ -300,12 +337,24 @@ fn banned_fields_flags_names_and_passes_ids() {
 }
 
 #[test]
-fn debug_errors_flags_debug_and_passes_display() {
+fn unchained_errors_flags_debug_and_bare_display() {
     let cases: &[(&str, &[(usize, &str)])] = &[
         (r#"log::error!(error:? = self; "m");"#, &[(1, "error")]),
         (r#"log::warn!(n = 1, e:? = e; "m");"#, &[(1, "e")]),
-        (r#"log::error!(error:% = e; "m");"#, &[]),
-        (r#"log::error!(code:? = code, error:% = e; "m");"#, &[]),
+        (r#"log::error!(error:% = e; "m");"#, &[(1, "error")]),
+        (
+            r#"log::error!(error:? = LogChain(&e); "m");"#,
+            &[(1, "error")],
+        ),
+        (
+            r#"log::error!(error:% = NotLogChain(&e); "m");"#,
+            &[(1, "error")],
+        ),
+        (r#"log::error!(error:% = LogChain(&e); "m");"#, &[]),
+        (
+            r#"log::error!(code:? = code, error:% = crate::log_chain::LogChain(&self); "m");"#,
+            &[],
+        ),
         (r#"log::warn!("error:? = e");"#, &[]),
         (
             "log::info!(\"one\");\nlog::error!(\n    error:? = e;\n    \"m\"\n);",
@@ -313,6 +362,23 @@ fn debug_errors_flags_debug_and_passes_display() {
         ),
     ];
     for (source, expected) in cases {
-        assert_eq!(debug_errors(source), *expected, "for {source:?}");
+        assert_eq!(unchained_errors(source), *expected, "for {source:?}");
+    }
+}
+
+#[test]
+fn displays_with_source_flags_a_repeated_source() {
+    let cases: &[(&str, &[usize])] = &[
+        (r#"#[error("request failed: {source}")]"#, &[1]),
+        (r#"#[error("{source}")]"#, &[1]),
+        ("#[derive(Debug)]\n#[error(\n    \"a {source:?}\"\n)]", &[2]),
+        (
+            r#"#[error("request failed")] Http { #[source] source: E }"#,
+            &[],
+        ),
+        (r#"#[error("{reason}")]"#, &[]),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(displays_with_source(source), *expected, "for {source:?}");
     }
 }

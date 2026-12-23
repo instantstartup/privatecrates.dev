@@ -23,13 +23,13 @@ const ACCEPTED_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum RecordsError {
-    #[error("the database failed: {source}")]
+    #[error("the database failed")]
     #[diagnostic(code(records::database))]
     Database {
         #[from]
         source: sqlx::Error,
     },
-    #[error("migrating the database failed: {source}")]
+    #[error("migrating the database failed")]
     #[diagnostic(code(records::migrate))]
     Migrate {
         #[from]
@@ -286,7 +286,7 @@ impl Terms {
                 match self.records.acceptance(org_id, TERMS_VERSION).await {
                     Ok(accepted) => Some(accepted.is_some()),
                     Err(e) => {
-                        log::warn!(org_id = org_id, error:% = e; "looking up the terms acceptance failed");
+                        log::warn!(org_id = org_id, error:% = crate::log_chain::LogChain(&e); "looking up the terms acceptance failed");
                         None
                     }
                 }

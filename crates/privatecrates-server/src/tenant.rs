@@ -131,7 +131,7 @@ pub fn blob_cache() -> BlobCache {
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum TenantError {
-    #[error("{source}")]
+    #[error("a call to GitHub failed")]
     #[diagnostic(code(tenant::github))]
     GitHub {
         #[from]
@@ -350,7 +350,9 @@ impl Tenant {
                     owners.insert(name, owner);
                 }
                 // One bad owners file must not take the whole tenant down; its crate becomes unreadable.
-                Err(e) => log::warn!(org_id = self.org_id, error:% = e; "ignoring owners file"),
+                Err(e) => {
+                    log::warn!(org_id = self.org_id, error:% = crate::log_chain::LogChain(&e); "ignoring owners file")
+                }
             }
         }
         *self.snapshot.write().expect("snapshot lock") = Snapshot {
@@ -540,7 +542,7 @@ impl Tenants {
                     found.insert(tenant.slug.clone(), tenant);
                 }
                 Err(e) => {
-                    log::warn!(org_id = storage.account.id, error:% = e; "organisation is not a working tenant");
+                    log::warn!(org_id = storage.account.id, error:% = crate::log_chain::LogChain(&e); "organisation is not a working tenant");
                 }
             }
         }
