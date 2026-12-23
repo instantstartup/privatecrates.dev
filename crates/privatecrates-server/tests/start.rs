@@ -40,7 +40,7 @@ async fn start(
 /// What a server that has not discovered its tenants answers: `/healthz` says why, the website serves, and every
 /// registry name, real or not, answers the same 503, even to a member's token.
 async fn assert_not_ready(h: &Harness, readiness: Readiness, health: &str) {
-    assert_eq!(*h.state.readiness.subscribe().borrow(), readiness);
+    assert_eq!(*h.state.readiness.borrow(), readiness);
 
     let response = h.client.get(h.apex("/healthz")).send().await.unwrap();
     assert_eq!(response.status(), 503);
@@ -125,7 +125,7 @@ async fn recovers_once_github_accepts_the_app() {
     h.fake.set_app_refused(READER_APP_ID, false);
     h.state.discover().await.unwrap();
 
-    assert_eq!(*h.state.readiness.subscribe().borrow(), Readiness::Ready);
+    assert_eq!(*h.state.readiness.borrow(), Readiness::Ready);
     let response = h.client.get(h.apex("/healthz")).send().await.unwrap();
     assert_eq!(response.status(), 200);
     assert_eq!(response.text().await.unwrap(), "ok");
