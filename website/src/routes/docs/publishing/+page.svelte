@@ -203,6 +203,7 @@ cargo yank --registry acme --version 0.2.0 --undo story_engine`;
 <p>
 	A private crate whose name also exists on crates.io is a dependency-confusion risk. Publishing such a name
 	is refused unless <code>name_clash = "warn"</code> is set in <code>privatecrates.toml</code>. Someone could
-	also claim your crate’s name on crates.io later, so the registry checks daily and the verifier reports
-	clashes. For names that matter, reserve them on crates.io with a placeholder crate.
+	also claim your crate’s name on crates.io later, so the registry checks again when you open its compliance
+	tab, and the verifier reports clashes each time it runs. For names that matter, reserve them on crates.io
+	with a placeholder crate.
 </p>

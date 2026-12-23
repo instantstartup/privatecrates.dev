@@ -60,7 +60,7 @@ export const subprocessors: Subprocessor[] = [
 		name: 'Grafana Labs',
 		purpose:
 			'Grafana Cloud keeps the service’s logs, traces and metrics, so we can see how it is running and investigate problems.',
-		data: 'Service logs (GitHub logins, organisation and crate names, error codes; never tokens), and traces and metrics that record the kind of each request, its timing and status, never which crate or organisation it named.',
+		data: 'Service logs (GitHub organisation and user ids, crate versions, error codes; never names or tokens), and traces and metrics that record the kind of each request, its timing and status, never which crate or organisation it named.',
 		location: 'EU',
 		url: 'https://grafana.com/legal/privacy-policy/'
 	}

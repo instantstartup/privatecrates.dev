@@ -64,8 +64,8 @@ loading, trials, Checkout or portal, and `/webhooks/stripe` answers 404), and `/
   but nothing is enforced: every tenant is active, `trial_available` is `false`, and `tenant.status` is `null`.
 - Stripe is the source of truth for subscriptions. Each subscription's metadata holds `github_org_id` and
   `github_org_login`. The server loads subscriptions at start-up, re-lists them every 10 minutes, and keeps them
-  current from Stripe webhooks: billing state has no database of ours. The only thing the server stores itself is the
-  terms acceptance records, in Postgres (see *Terms* below).
+  current from Stripe webhooks: billing state has no database of ours. The only things the server stores itself are the
+  terms acceptance records and fingerprints of verified provenance, in Postgres (see *Terms* below).
 - A tenant is **active** when it is free (at or under the limit), or its subscription is `trialing`, `active` or
   `past_due` (Stripe retries payment). Otherwise (subscription `canceled`/`unpaid`, e.g. a trial that ended with no
   card): publishing is refused at once with `billing::subscription_inactive` (HTTP 402); reads keep working for 14 days
