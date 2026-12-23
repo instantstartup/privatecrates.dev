@@ -26,6 +26,8 @@ use crate::{
     metrics::{Metrics, Outcome},
 };
 
+pub use crate::capped_download::CappedDownload;
+
 const USER_AGENT: &str = "privatecrates (https://privatecrates.dev)";
 /// The largest repository archive read. A storage repository holds small text files; one past this is refused rather
 /// than held in memory.
@@ -1345,14 +1347,14 @@ impl GitHub {
     }
 
     /// A branch's files as one tar.gz, as GitHub archives it: under one top directory, and possibly of a newer commit
-    /// than a tree read just before. GitHub redirects to a signed download, fetched like [`Self::download`]; one
-    /// past [`MAX_ARCHIVE_BYTES`] is refused with [`GitHubError::TooLarge`].
+    /// than a tree read just before. GitHub redirects to a signed download, fetched like [`Self::download`] and read
+    /// on a blocking thread; one past [`MAX_ARCHIVE_BYTES`] is refused with [`GitHubError::TooLarge`].
     pub async fn archive(
         &self,
         token: &str,
         repo: &str,
         branch: &str,
-    ) -> Result<Bytes, GitHubError> {
+    ) -> Result<CappedDownload, GitHubError> {
         let response = with_headers(
             self.no_redirect
                 .get(self.url(&format!("/repos/{repo}/tarball/{branch}"))),
@@ -1362,23 +1364,11 @@ impl GitHub {
         .await?;
         let url = redirect_location(response).await?;
         let mut response = check(self.http.get(url).send_via(self).await?).await?;
-        let too_large = GitHubError::TooLarge {
-            max_bytes: MAX_ARCHIVE_BYTES,
-        };
-        if response
-            .content_length()
-            .is_some_and(|n| n > MAX_ARCHIVE_BYTES)
-        {
-            return Err(too_large);
-        }
-        let mut body = bytes::BytesMut::new();
-        while let Some(chunk) = response.chunk().await? {
-            if (body.len() + chunk.len()) as u64 > MAX_ARCHIVE_BYTES {
-                return Err(too_large);
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body.freeze())
+        // Its reader runs on a blocking thread, which waits here for each chunk from the runtime.
+        let runtime = tokio::runtime::Handle::current();
+        CappedDownload::new(response.content_length(), MAX_ARCHIVE_BYTES, move || {
+            Ok(runtime.block_on(response.chunk())?)
+        })
     }
 
     /// Fetches a signed URL from [`Self::asset_download_url`]. No credentials: the signature authorises it.

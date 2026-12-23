@@ -16,11 +16,11 @@ use crate::tenant::{SETTINGS_PATH, owner_name};
 /// so what an archive leaves in memory is bounded by the number of files wanted.
 const MAX_KEPT_FILE_BYTES: u64 = 1024 * 1024;
 
-/// The owners and settings files of `archive`, a GitHub tar.gz, whose content is the blob `files` (the tree: path →
-/// blob sha) names for their path, by blob sha. Every other file is left out. Fails only on an archive that is not a
-/// tar.gz; its error may name a path in it.
+/// The owners and settings files of `archive`, a GitHub tar.gz read as it comes, whose content is the blob `files`
+/// (the tree: path → blob sha) names for their path, by blob sha. Every other file is left out, so only the kept files
+/// stay in memory. Fails on an archive that is not a tar.gz, or whose reading failed; its error may name a path in it.
 pub(crate) fn verified_files(
-    archive: &[u8],
+    archive: impl Read,
     files: &HashMap<String, String>,
 ) -> std::io::Result<HashMap<String, Bytes>> {
     let mut found = HashMap::new();
@@ -125,7 +125,7 @@ mod tests {
             // Not under the top directory: it is `b.toml` there.
             ("owners/b.toml", Some("repository_id = 4\n")),
         ]);
-        let found = verified_files(&archive, &files).unwrap();
+        let found = verified_files(archive.as_slice(), &files).unwrap();
         let expected = HashMap::from([
             (git_blob_sha(owner.as_bytes()), Bytes::from(owner)),
             (git_blob_sha(settings.as_bytes()), Bytes::from(settings)),
@@ -135,6 +135,6 @@ mod tests {
 
     #[test]
     fn an_archive_that_is_not_a_tar_gz_is_an_error() {
-        assert!(verified_files(b"not an archive", &HashMap::new()).is_err());
+        assert!(verified_files(&b"not an archive"[..], &HashMap::new()).is_err());
     }
 }

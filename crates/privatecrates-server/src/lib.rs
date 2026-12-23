@@ -3,6 +3,7 @@
 pub mod account;
 pub mod auth;
 pub mod billing;
+mod capped_download;
 pub mod compliance;
 pub mod config;
 pub mod crate_file;

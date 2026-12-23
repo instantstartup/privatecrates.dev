@@ -440,15 +440,19 @@ impl Tenant {
         files: &HashMap<String, String>,
     ) -> Result<(), RefreshError> {
         let token = self.storage_token(gh).await?;
-        let archive = gh.archive(&token, &self.storage_repo, &self.branch).await?;
+        let mut archive = gh.archive(&token, &self.storage_repo, &self.branch).await?;
         let files = files.clone();
-        // Off the async workers: decompressing a repository takes a while.
-        let verified = tokio::task::spawn_blocking(move || {
-            crate::storage_archive::verified_files(&archive, &files)
+        // Off the async workers: decompressing a repository takes a while, and the download is read as it comes.
+        let (verified, archive) = tokio::task::spawn_blocking(move || {
+            let verified = crate::storage_archive::verified_files(&mut archive, &files);
+            (verified, archive)
         })
         .await
-        .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))
-        .map_err(|e| RefreshError::ArchiveUnreadable { kind: e.kind() })?;
+        .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
+        let verified = verified.map_err(|e| match archive.into_error() {
+            Some(download) => RefreshError::from(download),
+            None => RefreshError::ArchiveUnreadable { kind: e.kind() },
+        })?;
         for (sha, content) in verified {
             blobs.insert(self.blob_key(&sha), content).await;
         }
