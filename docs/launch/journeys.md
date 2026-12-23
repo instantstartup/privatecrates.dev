@@ -40,13 +40,14 @@ What the walk found, one line each, with the code or page that shows it; each is
 8. **Credential-provider and `cargo privatecrates` messages that do not say what to do** (listed under
    [The credential provider](#the-credential-provider-cargo-credential-privatecrates-privatecrates-auth) and
    [`cargo privatecrates`](#cargo-privatecrates-cratescargo-privatecratessrcerrorrs)).
-9. **Page claims the code does not back:** `/` and `/trust` say terms acceptances are the only thing stored, but
-   provenance fingerprints are too (`migrations/0003_provenance_verdicts.sql`; `/trust` says so further down);
+9. **Resolved: page claims the code did not back.** `/` and `/trust` say terms acceptances are the only thing stored,
+   but provenance fingerprints are too (`migrations/0003_provenance_verdicts.sql`; `/trust` says so further down);
    `/trust` in preview lists "requests to join the preview" as stored, a table migration 0004 dropped; `/trust`'s
    "In logs" and Grafana rows say organisation, registry and crate names are logged, where the server logs the
    organisation's id and no crate names; `/trust`'s log retention names Railway's 30 days and not Grafana Cloud's;
    `/docs/publishing` says the registry checks crates.io clashes daily, where the server checks when the compliance
-   tab is opened and the daily check is the customer's verifier workflow.
+   tab is opened and the daily check is the customer's verifier workflow. Each page now says what is stored and
+   logged, both log retentions, and when the registry checks crates.io names.
 10. **No per-OS guidance on the site:** where each OS keeps the token, the file fallback over SSH, in containers and
     WSL, `PRIVATECRATES_CREDENTIAL_STORE`, the config directories, and the targets with no prebuilt binary (Windows on
     ARM64, musl), which compile from source. Journey 3 has the table.
@@ -83,6 +84,9 @@ list is not available right now" with a retry button when it cannot.
 | `/trust` "Logged" | logs are kept 30 days, Railway's retention | logs also go to Grafana Cloud (listed as a subprocessor in `trust.ts`), whose retention the page does not give |
 | `/docs/publishing` "Names that exist on crates.io" | "the registry checks daily" for crates.io name clashes | the server checks a tenant's names only when someone opens its compliance tab (`compliance.rs`, the `name_clash` risk, report cached for `REPORT_TTL`); the daily check is the verifier's own scheduled run in the customer's repository (`verifyWorkflow` in `snippets.ts`, `privatecrates-verify` `lib.rs`) |
 | `/docs/errors` lede (fallback text) | "every one names what to do next" | several do not: see [journey 6](#6-errors) |
+
+The `/`, `/trust`, `trust.ts` and `/docs/publishing` rows are fixed: those pages, and the DPA, now say what the code
+above does.
 
 **Could go:** nothing in this journey is a step a visitor must take.
 
