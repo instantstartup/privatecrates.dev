@@ -30,7 +30,8 @@ with GitHub's device flow through a Cargo credential provider; CI needs no store
 
 ## Building and testing
 
-Requires Rust 1.98 or later and `git` (the verifier's tests build real repositories; some tests drive the real
+Requires Rust 1.91 or later for the root workspace and 1.99 or later for the server (`crates/privatecrates-server`, its
+own workspace, which the image builds), and `git` (the verifier's tests build real repositories; some tests drive the real
 `cargo` binary). On Linux, a C compiler too: the client tools build their own copy of libdbus (for the Secret Service
 keyring), so they need no `libdbus-1-dev` to build and no libdbus to run.
 
