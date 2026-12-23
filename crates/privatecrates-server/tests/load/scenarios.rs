@@ -11,18 +11,21 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use privatecrates_common::{audience, index};
 use privatecrates_testkit::{FakeGitHub, Org, ratelimit::Principal};
-use reqwest::{Client, RequestBuilder, header::RETRY_AFTER};
+use reqwest::{Client, RequestBuilder};
 use serde_json::Value;
 use tokio::task::JoinSet;
 
 use crate::{
     common::Harness,
-    world::{SMALL, Size, VERSION, crate_name, ms, p50_p99, seed, statuses},
+    world::{
+        Answer, Answers, SMALL, Size, VERSION, crate_name, ms, p50_p99, seed, send, send_for_body,
+        statuses,
+    },
 };
 
 /// One organisation of [`SMALL`]'s shape.
@@ -45,26 +48,6 @@ const CACHED_READS: usize = 20;
 /// How much later a slow GitHub answers in the suite: enough to show, short enough to keep the suite fast.
 const SLOW: Duration = Duration::from_millis(300);
 
-/// One request's answer.
-struct Answer {
-    status: u16,
-    took: Duration,
-    retry_after: bool,
-}
-
-async fn send(request: RequestBuilder) -> Answer {
-    let began = Instant::now();
-    let response = request.send().await.unwrap();
-    let status = response.status().as_u16();
-    let retry_after = response.headers().contains_key(RETRY_AFTER);
-    response.bytes().await.unwrap();
-    Answer {
-        status,
-        took: began.elapsed(),
-        retry_after,
-    }
-}
-
 /// Sends every request at once, one task each, and answers their answers in the order given.
 async fn at_once(requests: Vec<RequestBuilder>) -> Vec<Answer> {
     let count = requests.len();
@@ -81,40 +64,6 @@ async fn at_once(requests: Vec<RequestBuilder>) -> Vec<Answer> {
         .into_iter()
         .map(|a| a.expect("every request answered"))
         .collect()
-}
-
-/// Answers of one kind of request.
-#[derive(Default)]
-struct Answers {
-    times: Vec<Duration>,
-    statuses: BTreeMap<u16, usize>,
-    /// Answers of 400 or more, and those of them carrying `Retry-After`.
-    refused: usize,
-    retry_after: usize,
-}
-
-impl Answers {
-    fn add(&mut self, answer: &Answer) {
-        self.times.push(answer.took);
-        *self.statuses.entry(answer.status).or_default() += 1;
-        if answer.status >= 400 {
-            self.refused += 1;
-            self.retry_after += usize::from(answer.retry_after);
-        }
-    }
-
-    fn of<'a>(answers: impl IntoIterator<Item = &'a Answer>) -> Self {
-        let mut all = Self::default();
-        for answer in answers {
-            all.add(answer);
-        }
-        all
-    }
-
-    /// The p50 and p99, and how many answered each status.
-    fn cell(&self) -> String {
-        format!("{} ({})", p50_p99(&self.times), statuses(&self.statuses))
-    }
 }
 
 /// GitHub calls counted so far: in all, on an organisation's two installations, and on every user token.
@@ -192,19 +141,17 @@ struct Job {
 /// every crate's download, as `cargo fetch` would.
 async fn ci_job(client: Client, base: String, oidc: String, crates: usize) -> Job {
     let mut job = Job::default();
-    let began = Instant::now();
-    let response = exchange(&client, &base, &oidc).send().await.unwrap();
-    let status = response.status().as_u16();
-    let retry_after = response.headers().contains_key(RETRY_AFTER);
-    let body: Value = response.json().await.unwrap();
-    job.exchange.push(Answer {
-        status,
-        took: began.elapsed(),
-        retry_after,
-    });
-    let Some(token) = body["token"].as_str() else {
+    let (answer, body) = send_for_body(exchange(&client, &base, &oidc)).await;
+    let exchanged = answer.status == 200;
+    job.exchange.push(answer);
+    // A refused exchange is counted by its status; the burst's assertions name it.
+    if !exchanged {
         return job;
-    };
+    }
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let token = body["token"]
+        .as_str()
+        .expect("an exchange answered 200 carries a token");
     job.config
         .push(send(get(&client, &base, "/index/config.json", token)).await);
     for n in 0..crates {

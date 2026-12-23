@@ -6,12 +6,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bytes::Bytes;
 use privatecrates_common::{
     index::{IndexFile, IndexLine},
     sha256_hex,
     storage::{crate_asset_name, index_path, owner_path, release_tag},
 };
 use privatecrates_testkit::{FakeGitHub, Org};
+use reqwest::{RequestBuilder, header::RETRY_AFTER};
 
 /// Crates governed by each repository.
 const CRATES_PER_REPO: usize = 5;
@@ -36,11 +38,70 @@ pub const SMALL: Size = Size {
     publishes: 2,
 };
 
+/// One request's answer.
+pub struct Answer {
+    pub status: u16,
+    pub took: Duration,
+    pub retry_after: bool,
+}
+
+/// Sends `request` and reads its whole body, timing both. Answers the answer and the body.
+pub async fn send_for_body(request: RequestBuilder) -> (Answer, Bytes) {
+    let began = Instant::now();
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    let retry_after = response.headers().contains_key(RETRY_AFTER);
+    let body = response.bytes().await.unwrap();
+    let answer = Answer {
+        status,
+        took: began.elapsed(),
+        retry_after,
+    };
+    (answer, body)
+}
+
+pub async fn send(request: RequestBuilder) -> Answer {
+    send_for_body(request).await.0
+}
+
+/// Answers of one kind of request.
+#[derive(Default)]
+pub struct Answers {
+    pub times: Vec<Duration>,
+    pub statuses: BTreeMap<u16, usize>,
+    /// Answers of 400 or more, and those of them carrying `Retry-After`.
+    pub refused: usize,
+    pub retry_after: usize,
+}
+
+impl Answers {
+    pub fn add(&mut self, answer: &Answer) {
+        self.times.push(answer.took);
+        *self.statuses.entry(answer.status).or_default() += 1;
+        if answer.status >= 400 {
+            self.refused += 1;
+            self.retry_after += usize::from(answer.retry_after);
+        }
+    }
+
+    pub fn of<'a>(answers: impl IntoIterator<Item = &'a Answer>) -> Self {
+        let mut all = Self::default();
+        for answer in answers {
+            all.add(answer);
+        }
+        all
+    }
+
+    /// The p50 and p99, and how many answered each status.
+    pub fn cell(&self) -> String {
+        format!("{} ({})", p50_p99(&self.times), statuses(&self.statuses))
+    }
+}
+
 /// Requests sent one after another.
 #[derive(Default)]
 pub struct Timed {
-    pub times: Vec<Duration>,
-    pub statuses: BTreeMap<u16, usize>,
+    pub answers: Answers,
     /// The time the fake GitHub spent in its handlers meanwhile.
     pub fake: Duration,
 }
@@ -108,19 +169,11 @@ pub fn resident_kib() -> Option<u64> {
     None
 }
 
-pub async fn timed(
-    fake: &FakeGitHub,
-    requests: impl IntoIterator<Item = reqwest::RequestBuilder>,
-) -> Timed {
+pub async fn timed(fake: &FakeGitHub, requests: impl IntoIterator<Item = RequestBuilder>) -> Timed {
     let mut timed = Timed::default();
     let fake_before = fake.handler_time();
     for request in requests {
-        let began = Instant::now();
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        response.bytes().await.unwrap();
-        timed.times.push(began.elapsed());
-        *timed.statuses.entry(status).or_default() += 1;
+        timed.answers.add(&send(request).await);
     }
     timed.fake = fake.handler_time() - fake_before;
     timed
@@ -158,15 +211,16 @@ impl Timed {
     /// The p50 and p99, the fake's handler time summed over the requests' time, and how many requests answered each
     /// status.
     pub fn cell(&self) -> String {
-        if self.times.is_empty() {
+        let times = &self.answers.times;
+        if times.is_empty() {
             return "none".into();
         }
-        let total: Duration = self.times.iter().sum();
+        let total: Duration = times.iter().sum();
         let share = 100.0 * self.fake.as_secs_f64() / total.as_secs_f64();
         format!(
             "{} (fake {share:.0}%; {})",
-            p50_p99(&self.times),
-            statuses(&self.statuses)
+            p50_p99(times),
+            statuses(&self.answers.statuses)
         )
     }
 }

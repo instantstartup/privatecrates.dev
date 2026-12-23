@@ -220,10 +220,14 @@ async fn run(size: &Size) -> (Row, String) {
     assert_eq!(row.cached_calls, 0, "{table}");
     let all = |status: u16, n: usize| BTreeMap::from([(status, n)]);
     let crates = size.crates_per_org.min(SAMPLES);
-    assert_eq!(row.cached.statuses, all(200, SAMPLES), "{table}");
-    assert_eq!(row.cold.statuses, all(200, crates - 1), "{table}");
-    assert_eq!(row.download.statuses, all(302, crates), "{table}");
-    assert_eq!(row.publish.statuses, all(200, size.publishes), "{table}");
+    assert_eq!(row.cached.answers.statuses, all(200, SAMPLES), "{table}");
+    assert_eq!(row.cold.answers.statuses, all(200, crates - 1), "{table}");
+    assert_eq!(row.download.answers.statuses, all(302, crates), "{table}");
+    assert_eq!(
+        row.publish.answers.statuses,
+        all(200, size.publishes),
+        "{table}"
+    );
     (row, table)
 }
 
