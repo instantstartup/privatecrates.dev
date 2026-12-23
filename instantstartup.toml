@@ -29,7 +29,7 @@ builds = "nothing"
 [[keel.steps.gate]]
 run = ["cargo", "fmt", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--check"]
 builds = "nothing"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
 
 [[keel.steps.gate]]
 run = [
@@ -37,12 +37,12 @@ run = [
   "-D", "warnings",
 ]
 builds = "cargo"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
 
 [[keel.steps.gate]]
 run = ["cargo", "nextest", "run", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked"]
 builds = "nextest"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
 
 [[keel.steps.gate]]
 run = ["sh", "scripts/pnpm.sh", "website", "check", "lint", "build"]
@@ -78,7 +78,7 @@ builds = "nextest"
 run = ["cargo", "tree", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--workspace", "--depth", "0", "-q"]
 builds = "nothing"
 yields = ["crates/privatecrates-server/Cargo.lock"]
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
 
 [[keel.steps.check]]
 run = [
@@ -86,12 +86,12 @@ run = [
   "-D", "warnings",
 ]
 builds = "cargo"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
 
 [[keel.steps.check]]
 run = ["cargo", "nextest", "run", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked"]
 builds = "nextest"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
 
 [[keel.steps.check]]
 run = ["sh", "scripts/pnpm.sh", "website", "check", "lint", "build"]
