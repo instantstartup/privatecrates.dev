@@ -1,6 +1,6 @@
 # The server's load test
 
-`crates/privatecrates-server/tests/load.rs` measures how the server grows with the organisations it serves: how long
+`crates/privatecrates-server/tests/load/` measures how the server grows with the organisations it serves: how long
 its first discovery takes, how much memory and how many GitHub calls that costs, whether it answers while discovering,
 and the latency targets of SPEC §8 (cached requests under 20 ms, cold ones under 500 ms, a 5 MB publish under 5 s)
 with no other load.
