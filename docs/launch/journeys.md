@@ -478,6 +478,9 @@ the four `/legal` pages. File names are relative to the captures' directory:
 | `/legal/dpa` | `390_legal_dpa.png` | `1280_legal_dpa.png` |
 | `/legal/refunds` | `390_legal_refunds.png` | `1280_legal_refunds.png` |
 
+- The pages were captured from the website's dev server with its built-in mock API (`pnpm dev:mock`, which sets
+  `VITE_MOCK_API=1`; `website/src/lib/mock/api.ts`), not against a server built from `dev`. So `/account` and
+  `/docs/errors` show the mock's data, not `dev`'s server's.
 - Every page answered 200, none was wider than its screen at either width, and none raised a script error.
 - `/account` was taken with no organisation chosen, so an organisation's detail panel (the checklist, the registry
   panel, the billing states) is not covered, at phone width in particular.
