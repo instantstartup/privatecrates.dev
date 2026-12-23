@@ -194,6 +194,7 @@ mod tests {
     use std::{fs, path::PathBuf};
 
     use super::{Store, Stored};
+    use crate::Error;
 
     /// A fresh directory of this test's own, so tests run side by side without sharing a file.
     fn dir(test: &str) -> PathBuf {
@@ -222,11 +223,20 @@ mod tests {
         let path = dir.join("credentials.json");
         fs::write(&path, "{not json").unwrap();
         let store = Store::File(path.clone());
-        assert!(store.save("https://a", &stored()).is_err());
+        let saved = store.save("https://a", &stored());
+        assert!(matches!(saved, Err(Error::ParseStore { .. })), "{saved:?}");
         assert_eq!(fs::read(&path).unwrap(), b"{not json");
-        assert!(store.delete("https://a").is_err());
+        let deleted = store.delete("https://a");
+        assert!(
+            matches!(deleted, Err(Error::ParseStore { .. })),
+            "{deleted:?}"
+        );
         assert_eq!(fs::read(&path).unwrap(), b"{not json");
-        assert!(store.load("https://a").is_err());
+        let loaded = store.load("https://a");
+        assert!(
+            matches!(loaded, Err(Error::ParseStore { .. })),
+            "{loaded:?}"
+        );
         assert_eq!(fs::read(&path).unwrap(), b"{not json");
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -236,10 +246,9 @@ mod tests {
         let dir = dir("corrupt-message");
         let path = dir.join("credentials.json");
         fs::write(&path, "{not json").unwrap();
-        let message = Store::File(path.clone())
-            .load("https://a")
-            .unwrap_err()
-            .to_string();
+        let error = Store::File(path.clone()).load("https://a").unwrap_err();
+        assert!(matches!(error, Error::ParseStore { .. }), "{error:?}");
+        let message = error.to_string();
         assert!(message.contains(&path.display().to_string()), "{message}");
         assert!(message.contains("sign in again"), "{message}");
         fs::remove_dir_all(&dir).unwrap();
