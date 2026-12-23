@@ -153,22 +153,21 @@ impl Search {
         version: &str,
     ) -> Result<Arc<Metadata>, ApiError> {
         let key = (tenant.storage_repo_id, name.to_owned(), version.to_owned());
-        if let Some(metadata) = self.metadata.get(&key).await {
-            return Ok(metadata);
-        }
-        let token = tenant.storage_token(&state.gh).await?;
-        let asset_id = routes::crate_asset_id(state, tenant, &token, name, version).await?;
-        let url = state
-            .gh
-            .asset_download_url(&token, &tenant.storage_repo, asset_id)
-            .await?;
-        let bytes = state.gh.download(&url).await?;
-        let metadata = Arc::new(
-            crate_file::metadata(&bytes, name, version)
-                .map_err(|_| ApiError::internal("reading a .crate file's metadata failed"))?,
-        );
-        self.metadata.insert(key, metadata.clone()).await;
-        Ok(metadata)
+        self.metadata
+            .try_get_with(key, async {
+                let token = tenant.storage_token(&state.gh).await?;
+                let asset_id = routes::crate_asset_id(state, tenant, &token, name, version).await?;
+                let url = state
+                    .gh
+                    .asset_download_url(&token, &tenant.storage_repo, asset_id)
+                    .await?;
+                let bytes = state.gh.download(&url).await?;
+                let metadata = crate_file::metadata(&bytes, name, version)
+                    .map_err(|_| ApiError::internal("reading a .crate file's metadata failed"))?;
+                Ok::<_, ApiError>(Arc::new(metadata))
+            })
+            .await
+            .map_err(Arc::unwrap_or_clone)
     }
 }
 
