@@ -58,11 +58,14 @@ Latencies are measured on the first organisation, one request after another, by 
 - **/healthz at start-up** and **index read at start-up**: the status of each, sent as discovery starts, and whether
   discovery was still running (`during`) or done (`after`) when it answered.
 - **cached read p50 / p99**: one index file read again and again, after its first read.
-- **cold read p50 / p99**: each crate's index file read once, up to 200 crates.
+- **cold read p50 / p99**: each crate's index file read once, up to 199 crates: all but the one the start-up probe
+  read, which that probe may have cached.
 - **download p50 / p99**: each crate's download, answered with a redirect to the asset.
 - **5 MB publish p50 / p99**: a 5 MB `.crate` published from CI with a bound OIDC token.
 - **calls by cached reads**: GitHub calls made by the 200 cached reads; SPEC §8 expects none.
 
-Each latency cell also gives the fake's share, the time it spent in its own handlers over the time the requests took,
-and how many requests answered each status. The fake runs in the test's process behind one lock, so that share is
-time GitHub would have spent; the rest is the server's own, the loopback connection's and the client's.
+Each latency cell also gives the fake's share, the time it spent in its own handlers summed over every GitHub call
+the requests made, over the time the requests took; and how many requests answered each status. The fake runs in the
+test's process behind one lock, so its share is time GitHub would have spent. When one request makes GitHub calls at
+once, their handler times overlap and are each counted, so the share can overstate the fake's part of the wall time,
+and can pass 100%.

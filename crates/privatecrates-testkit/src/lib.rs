@@ -720,8 +720,8 @@ impl FakeGitHub {
         ratelimit::lock(&self.limits).calls_by(principal)
     }
 
-    /// The time the fake has spent in its handlers so far, a delay set with [`Self::slow_down`] left out: the share
-    /// of a measured request that GitHub's stand-in took, since it runs in the test's own process.
+    /// The time the fake has spent in its handlers so far, summed over requests, a delay set with
+    /// [`Self::slow_down`] left out. Requests answered at once overlap, so it can exceed the wall time they took.
     pub fn handler_time(&self) -> Duration {
         *self.answering.lock().expect("fake GitHub handler time")
     }
