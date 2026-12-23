@@ -29,10 +29,12 @@ use crate::{
     billing::{self, OrgPlan, Plan, Subscription, trial_length},
     compliance,
     error::ApiError,
-    github::{Account, AppKind, FileWrite, GitHubError, Membership, Organization, Repo, User},
+    github::{
+        Account, AppKind, FileWrite, GitHubError, Membership, Organization, Repo, TreeEntry, User,
+    },
     records::{self, Acceptance, Via},
     session::{self, Session, clear_session_cookie},
-    tenant::{SETTINGS_PATH, Tenant, is_reserved, slug_is_valid},
+    tenant::{SETTINGS_PATH, Tenant, is_reserved, parse_settings, slug_is_valid},
 };
 
 mod storage_step;
@@ -322,13 +324,13 @@ async fn storage_seen(state: &AppState, storage: Storage) -> Result<StorageSeen,
         let found = try_join_all(
             checks
                 .iter()
-                .map(|repo| has_settings(state, &storage.token, repo)),
+                .map(|repo| settings_entry(state, &storage.token, repo)),
         )
         .await?;
         let with_settings: Vec<u64> = checks
             .iter()
             .zip(found)
-            .filter_map(|(repo, found)| found.then_some(repo.id))
+            .filter_map(|(repo, found)| found.map(|_| repo.id))
             .collect();
         lookalike(&storage.repos, |repo| with_settings.contains(&repo.id)).cloned()
     };
@@ -395,21 +397,58 @@ impl Step {
     }
 }
 
-/// Whether a repository holds a settings file at its root. It reads the root alone: the repository may be any of the
-/// organisation's, however large.
-async fn has_settings(state: &AppState, token: &str, repo: &Repo) -> Result<bool, ApiError> {
+/// A repository's settings file, when it holds one at its root. It reads the root alone: the repository may be any of
+/// the organisation's, however large.
+async fn settings_entry(
+    state: &AppState,
+    token: &str,
+    repo: &Repo,
+) -> Result<Option<TreeEntry>, ApiError> {
     let root = match state
         .gh
         .root_entries(token, &repo.full_name, &repo.default_branch)
         .await
     {
         Ok(root) => root,
-        Err(GitHubError::NotFound) => return Ok(false),
+        Err(GitHubError::NotFound) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
     Ok(root
-        .iter()
-        .any(|e| e.path == SETTINGS_PATH && e.kind == "blob"))
+        .into_iter()
+        .find(|e| e.path == SETTINGS_PATH && e.kind == "blob"))
+}
+
+/// The content of a repository's settings file, when it holds one at its root.
+async fn settings_file(
+    state: &AppState,
+    token: &str,
+    repo: &Repo,
+) -> Result<Option<Bytes>, ApiError> {
+    let Some(entry) = settings_entry(state, token, repo).await? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        state.gh.blob(token, &repo.full_name, &entry.sha).await?,
+    ))
+}
+
+/// Why an existing settings file made no registry, for the administrator who must change it: it doesn't parse, or
+/// its registry name is held by another organisation's registry. `None` when neither holds.
+fn settings_problem(
+    state: &AppState,
+    repo: &str,
+    content: &[u8],
+) -> Result<Option<String>, ApiError> {
+    Ok(match parse_settings(content) {
+        Err(e) => Some(format!("{e}. Fix it with a pull request to {repo}.")),
+        Ok(settings) => state.tenants.get(&settings.slug)?.map(|_| {
+            format!(
+                "The registry name {} in privatecrates.toml is already taken. Choose another with a pull \
+                 request to {repo}.",
+                settings.slug
+            )
+        }),
+    })
 }
 
 /// Where an organisation installs one of our Apps.
@@ -424,19 +463,25 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let config = &state.config;
     let github = config.github_web.as_str().trim_end_matches('/');
     let mut tenant = state.tenants.by_org(org.id)?;
-    let (reader, storage_app, settings_file, suggested_repo) = match &tenant {
-        Some(_) => (true, StorageApp::Registered, true, None),
+    // The settings file's problem is decided before the discovery below: a discovery serves neither of two
+    // organisations claiming one name, so afterwards the name no longer shows as taken.
+    let (reader, storage_app, settings_file_problem, suggested_repo) = match &tenant {
+        Some(_) => (true, StorageApp::Registered, None, None),
         None => {
             let reader = state
                 .gh
                 .account_installation(AppKind::Reader, &org.login, membership.personal)
                 .await?;
             let storage = storage(state, &org.login, membership.personal).await?;
-            let settings_file = match &storage {
+            let settings = match &storage {
                 Some(storage) if storage.repos.len() == 1 => {
-                    has_settings(state, &storage.token, &storage.repos[0]).await?
+                    let repo = &storage.repos[0];
+                    match settings_file(state, &storage.token, repo).await? {
+                        Some(content) => Some(settings_problem(state, &repo.full_name, &content)?),
+                        None => None,
+                    }
                 }
-                _ => false,
+                _ => None,
             };
             // Until the storage App is installed, look for the repository the pre-filled link creates: the reader
             // App can see it, so the checklist moves on by itself and the install link can pre-select it.
@@ -457,11 +502,11 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
                 Some(storage) => StorageApp::Installed(storage_seen(state, storage).await?),
                 None => StorageApp::NotInstalled,
             };
-            (reader.is_some(), storage_app, settings_file, suggested_repo)
+            (reader.is_some(), storage_app, settings, suggested_repo)
         }
     };
     // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook).
-    if tenant.is_none() && reader && settings_file {
+    if tenant.is_none() && reader && settings_file_problem.is_some() {
         state.discover().await?;
         tenant = state.tenants.by_org(org.id)?;
     }
@@ -471,13 +516,21 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         None if !(reader && storage_ready) => {
             Step::new("settings", false, "").blocked("Install both Apps first.".into())
         }
-        None if settings_file => Step::new(
-            "settings",
-            false,
-            "privatecrates.toml in the storage repository is invalid, or its registry name is taken. Fix it with \
-             a pull request.",
-        ),
-        None => Step::new("settings", false, "Choose your registry name."),
+        None => match settings_file_problem {
+            Some(Some(problem)) => Step::new(
+                "settings",
+                false,
+                "Fix privatecrates.toml with a pull request.",
+            )
+            .warning(problem),
+            Some(None) => Step::new(
+                "settings",
+                false,
+                "privatecrates.toml is in the storage repository, but its registry is not served yet. Reload \
+                 this page in a minute.",
+            ),
+            None => Step::new("settings", false, "Choose your registry name."),
+        },
     };
     let plan = state.plan(org.id, &org.login, membership.personal).await;
     let terms_accepted = state.terms.accepted(org.id).await;
