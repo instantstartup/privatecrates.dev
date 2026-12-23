@@ -31,7 +31,7 @@ use crate::capped_download::{CappedDownload, TooLarge};
 const USER_AGENT: &str = "privatecrates (https://privatecrates.dev)";
 /// The largest repository archive read. A storage repository holds small text files; one past this is refused rather
 /// than held in memory.
-pub const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 const PER_PAGE: usize = 100;
 /// How many pages of one listing are fetched at once.
 const PAGE_CONCURRENCY: usize = 4;
