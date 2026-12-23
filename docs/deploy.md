@@ -264,10 +264,10 @@ top):
 
 The build and deploy settings come from [`railway.json`](../railway.json) in the repository and override the
 dashboard [R2]: Dockerfile builder, health check `GET /healthz` (up to 120 s; it answers 200 `ok` once the first tenant
-discovery has succeeded, and 503 before that; 120 s covers the start-up of about 1,050 organisations with 2x margin,
-projected in [load-test.md](load-test.md#start-up-with-githubs-latency)), restart on failure (up to 10 times), 30 s
-draining, and watch patterns so that changes to docs alone do not redeploy. Railway sets `PORT` and routes the domains
-to it; the image defaults to 8080.
+discovery has succeeded, and 503 before that; 120 s covers the start-up of about 1,500 organisations with 2x margin
+at 150 ms a GitHub call, computed in [scaling.md §3](scaling.md#3-what-is-met-first)), restart on failure (up to 10
+times), 30 s draining, and watch patterns so that changes to docs alone do not redeploy. Railway sets `PORT` and routes
+the domains to it; the image defaults to 8080.
 
 Duplicating production gives dev its own Postgres, with its own data. In a project whose environments already exist,
 run `railway add --database postgres` in each (`railway link` to the environment first). Put the Postgres service in

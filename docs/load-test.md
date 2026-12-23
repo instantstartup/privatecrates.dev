@@ -170,15 +170,17 @@ Measured at 64 organisations while choosing the two bounds (`APP_CALL_CONCURRENC
 | 16 | 32 | 3,630 ms | 56.7 ms |
 | 16 | 64 | 2,112 ms | 33.0 ms |
 
-Past 8 App calls at once, start-up is set by how many organisations load at once: one organisation's calls in a row
-take about 1.8 s, so start-up is about (organisations / 32) x 1.8 s. The server runs 8 and 32. Projected from that,
-not measured:
+At 64 organisations, more than 8 App calls at once bought nothing, and start-up followed how many organisations
+loaded at once. The server runs 8 and 32.
 
-| organisations | start-up (projected) |
-|---|---|
-| 100 | about 6 s |
-| 1,000 | about 57 s |
-| 5,000 | about 285 s |
+Measured at 1,000 organisations with those bounds, one run of `startup_1000_with_latency` (the machine and the run
+are in [scaling.md §1](scaling.md#1-what-was-measured-and-how)):
 
-Railway's health check waits up to 120 s (`railway.json`), which covers about 1,050 organisations with twice their
-projected start-up as margin. Run `startup_1000_with_latency` on a host to measure the 1,000 row.
+| organisations | organisations at once | start-up | per organisation | GitHub calls | App calls |
+|---|---|---|---|---|---|
+| 1,000 | 8 | 38.9 s | 38.9 ms | 24,022 | 1,022 |
+
+At this size start-up is bound by the App call gate: each organisation's load begins with a token mint signed with
+the App's JWT, and 8 of those run at once, so 8 organisations load at once and not 32. How many organisations that
+starts within the 120 s Railway's health check waits (`railway.json`) is computed in
+[scaling.md §3](scaling.md#3-what-is-met-first).
