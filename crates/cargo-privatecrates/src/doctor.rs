@@ -102,8 +102,7 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
 
     // Read where Cargo runs, so a configuration in a member's directory counts as it does for Cargo there.
     let (config, configured) = configuration(
-        dir,
-        options.cargo_home.as_deref(),
+        &config_files(dir, options.cargo_home.as_deref()),
         options.registries,
         &init,
     );
@@ -115,8 +114,7 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
     let remote = project::github_remote(root);
     let git_root = project::git_root(root).unwrap_or_else(|| root.to_owned());
     let packages: Vec<&Package> = publishable(project.as_ref()).collect();
-    // The first registry the project publishes to.
-    let mut published_to: Option<&str> = None;
+    let mut published_to: Vec<&str> = Vec::new();
     for registry in &registries {
         let name = registry.name.as_str();
         // Its configuration's failure is reported already.
@@ -154,7 +152,7 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
             checks.push(not_published_here(name, &init(name)));
             continue;
         };
-        published_to.get_or_insert(name);
+        published_to.push(name);
         checks.extend(found);
         if let (true, Some(token)) = (reachable, &token) {
             for package in &packages {
@@ -162,31 +160,49 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
             }
         }
     }
-    // The checks of the project's packages apply only when it publishes somewhere.
-    if let (Some(registry), Some(project)) = (published_to, project.as_ref()) {
-        for package in &packages {
-            checks.push(repository(package, remote.as_deref(), &init(registry)));
-        }
-        checks.extend(lockfile(&project.root, &project.packages));
-        for package in &packages {
-            checks.push(packaging(&project.root, package));
-        }
-    }
+    checks.extend(project_checks(
+        project.as_ref(),
+        &packages,
+        remote.as_deref(),
+        &published_to,
+        &init,
+    ));
     let ok = checks.iter().all(|c| c.status != Status::Fail);
     Report { checks, ok }
 }
 
+/// The checks of the project's own packages (`package.repository`, the lockfile, packaging). They apply only when
+/// the project publishes somewhere: `published_to` lists the registries it publishes to, and the first names the
+/// `init` a fix suggests.
+fn project_checks(
+    project: Option<&Project>,
+    packages: &[&Package],
+    remote: Option<&str>,
+    published_to: &[&str],
+    init: &dyn Fn(&str) -> String,
+) -> Vec<Check> {
+    let (Some(registry), Some(project)) = (published_to.first(), project) else {
+        return Vec::new();
+    };
+    let mut checks: Vec<Check> = packages
+        .iter()
+        .map(|p| repository(p, remote, &init(registry)))
+        .collect();
+    checks.extend(lockfile(&project.root, &project.packages));
+    checks.extend(packages.iter().map(|p| packaging(&project.root, p)));
+    checks
+}
+
 /// The registries to check (those named in `names`, or every one using the credential provider when none is), from
-/// Cargo's configuration files as Cargo reads them in `dir`, and the checks of that configuration.
+/// Cargo's configuration `files` in precedence order (as `config_files` lists them), and the checks of that
+/// configuration.
 fn configuration(
-    dir: &Path,
-    cargo_home: Option<&Path>,
+    files: &[PathBuf],
     names: &[String],
     init: &dyn Fn(&str) -> String,
 ) -> (Vec<Check>, Vec<Registry>) {
     let mut checks = Vec::new();
-    let files = config_files(dir, cargo_home);
-    let configured = match read_configs(&files) {
+    let configured = match read_configs(files) {
         Ok(registries) => registries,
         Err(detail) => {
             checks.push(Check::new("config", None, Status::Fail, detail));
@@ -944,7 +960,14 @@ mod tests {
         )
         .unwrap();
         let init = |name: &str| format!("init {name}");
-        let (checks, registries) = configuration(&project, Some(&home), &[], &init);
+        // The files config_files lists for the project, without the real directories above the temporary one.
+        let files = config_files(&project, Some(&home));
+        let files: Vec<PathBuf> = files
+            .into_iter()
+            .filter(|f| f.starts_with(dir.path()))
+            .collect();
+        assert_eq!(files, [home.join("config.toml")]);
+        let (checks, registries) = configuration(&files, &[], &init);
         assert!(checks.iter().all(|c| c.status != Status::Fail));
         let pass = checks.iter().find(|c| c.check == "config").unwrap();
         assert_eq!(pass.status, Status::Pass);
@@ -953,11 +976,21 @@ mod tests {
         assert_eq!(registries.len(), 1);
 
         // Named but configured nowhere: the message lists the files read.
-        let (checks, registries) = configuration(&project, Some(&home), &["globex".into()], &init);
+        let (checks, registries) = configuration(&files, &["globex".into()], &init);
         assert!(registries.is_empty());
         let fail = &checks[0];
         assert_eq!(fail.status, Status::Fail);
         assert!(fail.detail.contains(&file), "{}", fail.detail);
+
+        // No file at all.
+        let (checks, _) = configuration(&[], &[], &init);
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].status, Status::Fail);
+        assert!(
+            checks[0].detail.contains("no Cargo config file found"),
+            "{}",
+            checks[0].detail
+        );
     }
 
     #[test]
@@ -1094,6 +1127,25 @@ mod tests {
         assert_eq!(skipped.check, "publishing");
         assert_eq!(skipped.status, Status::Pass);
         assert!(skipped.detail.ends_with(INIT), "{}", skipped.detail);
+    }
+
+    #[test]
+    fn the_package_checks_run_only_for_a_project_that_publishes() {
+        let root = tempfile::tempdir().unwrap();
+        let project = Project {
+            root: root.path().to_owned(),
+            workspace: false,
+            packages: vec![package(None, None)],
+        };
+        let packages: Vec<&Package> = project.packages.iter().collect();
+        let init = |name: &str| format!("init {name}");
+        let remote = Some("https://github.com/acme/story-engine");
+        // A consumer: no package's `repository`, lockfile or packaging is checked.
+        assert!(project_checks(Some(&project), &packages, remote, &[], &init).is_empty());
+        let checks = project_checks(Some(&project), &packages, remote, &["acme"], &init);
+        let repository = checks.iter().find(|c| c.check == "repository").unwrap();
+        assert_eq!(repository.fix.as_deref(), Some("init acme"));
+        assert!(checks.iter().any(|c| c.check == "packaging"));
     }
 
     #[test]
