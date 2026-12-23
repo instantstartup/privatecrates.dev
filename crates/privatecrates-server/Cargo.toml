@@ -5,15 +5,15 @@ description = "The PrivateCrates hosted private Cargo registry server (source-av
 license = "BUSL-1.1"
 publish = false
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.99"
 repository = "https://github.com/instantstartup/privatecrates.dev"
 homepage = "https://privatecrates.dev"
 
 [dependencies]
 aes-gcm = "0.11.1"
-apollo-configuration = "0.7.1"
-apollo-errors = "0.8.0"
-apollo-opentelemetry = { version = "0.11.1", default-features = false, features = ["grafana-cloud", "tower"] }
+apollo-configuration = "0.11.0"
+apollo-errors = "0.8.1"
+apollo-opentelemetry = { version = "0.14.1", default-features = false, features = ["grafana-cloud", "tower"] }
 async-trait = "0.1.92"
 axum = "0.8.9"
 base64 = "0.23.1"
@@ -27,7 +27,7 @@ jsonwebtoken = { version = "11.1.0", features = ["aws_lc_rs"] }
 log = { version = "0.4.34", features = ["kv"] }
 miette = "7"
 moka = { version = "0.12.16", features = ["future"] }
-opentelemetry = "0.32.0"
+opentelemetry = "0.33.0"
 privatecrates-common = { version = "0.2.10", path = "../privatecrates-common" }
 privatecrates-verify = { version = "0.2.10", path = "../privatecrates-verify" }
 reqwest = { version = "0.13.5", features = ["form", "json", "query"] }
@@ -39,11 +39,11 @@ sqlx = { version = "0.9.0", default-features = false, features = ["macros", "mig
 subtle = "2.6.1"
 tar = "0.4.46"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
-tokio = { version = "1.53.1", features = ["full"] }
+tokio = { version = "1.53.3", features = ["full"] }
 toml = "1.1.6"
 tower = { version = "0.5.3", features = ["limit", "load-shed", "timeout", "util"] }
 tower-http = { version = "0.7.1", features = ["compression-gzip", "fs", "limit"] }
-url = "2.5.8"
+url = "2.5.9"
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -54,6 +54,6 @@ all = { level = "deny", priority = -1 }
 [dev-dependencies]
 privatecrates-testkit = { path = "../privatecrates-testkit" }
 tempfile = "3.27.0"
-tokio = { version = "1.53.1", features = ["test-util"] }
+tokio = { version = "1.53.3", features = ["test-util"] }
 
 [workspace]

@@ -66,6 +66,15 @@ run = ["cargo", "deny", "--locked", "check"]
 builds = "nothing"
 when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml"]
 
+# The server's half of CI's dependency job.
+[[keel.steps.check]]
+run = [
+  "cargo", "deny", "--locked", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--config", "deny.toml",
+  "check",
+]
+builds = "nothing"
+when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml"]
+
 [[keel.steps.check]]
 run = ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
 builds = "cargo"
