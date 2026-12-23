@@ -4,6 +4,9 @@ Ticket PC-32. These are the steps only the founder can take, outside the code, i
 do it on. Where this audit couldn't establish a fact, the step says so as an **open question** rather than
 guessing. Check the official pages linked here for current figures before acting: thresholds and fees change.
 
+Ticket numbers PC-10 to PC-51 in this document are from an earlier tracker. The current tracker starts again at PC-1,
+so these numbers name different tickets there: don't look them up in it.
+
 The code blockers (PC-29 legal pages, PC-30 `PREVIEW` off, and PC-31 tax if needed) must be merged before §6, the
 switch-over. The notice to existing organisations (§4) must have run out and the legal review (§5) be done before it
 too: billing never starts before the notice period ends.
