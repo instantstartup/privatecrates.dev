@@ -12,21 +12,41 @@ use serde_json::{Value, json};
 static CLI: std::sync::LazyLock<std::path::PathBuf> =
     std::sync::LazyLock::new(|| common::client_binary("cargo-privatecrates"));
 
-/// Runs `cargo privatecrates …` with its tokens in `config`, and a stand-in for `gh` that reports immutable releases
-/// as on.
+/// A stand-in for `gh`, the admin's own login, whose GitHub is files beside it: the storage repository exists once
+/// `gh-repo` does, and `gh-immutable` says whether its immutable releases are on. Each call that changes something is
+/// recorded in `gh-calls`, every argument in brackets, and fails with the text of `gh-fail-{its first argument}` when
+/// that file exists.
+const GH: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+case "$1 $2" in
+  "api --include")
+    if [ -e "$dir/gh-repo" ]; then echo 'HTTP/2.0 200 OK'; exit 0; fi
+    echo 'HTTP/2.0 404 Not Found'; exit 1 ;;
+  "api repos/"*) cat "$dir/gh-immutable" 2>/dev/null || echo false; exit 0 ;;
+esac
+for a in "$@"; do printf '[%s]' "$a" >> "$dir/gh-calls"; done; echo >> "$dir/gh-calls"
+if [ -e "$dir/gh-fail-$1" ]; then cat "$dir/gh-fail-$1" >&2; exit 1; fi
+case "$1" in
+  repo) touch "$dir/gh-repo" ;;
+  api) echo true > "$dir/gh-immutable" ;;
+esac
+"#;
+
+/// Sets what the admin's `gh` sees: whether the storage repository exists, and whether its immutable releases are on.
+fn gh_sees(config: &Path, repo: bool, immutable: bool) {
+    let marker = config.join("gh-repo");
+    if repo {
+        std::fs::write(&marker, "").unwrap();
+    } else if marker.exists() {
+        std::fs::remove_file(&marker).unwrap();
+    }
+    std::fs::write(config.join("gh-immutable"), immutable.to_string()).unwrap();
+}
+
+/// Runs `cargo privatecrates …` with its tokens in `config`, and [`GH`] for `gh`.
 async fn cli(config: &Path, args: &[&str]) -> Output {
-    cli_with_immutable_releases(config, args, "true").await
-}
-
-/// The same, with `gh api …/immutable-releases --jq .enabled` answering `enabled`.
-async fn cli_with_immutable_releases(config: &Path, args: &[&str], enabled: &str) -> Output {
-    cli_with_gh(config, args, &format!("echo {enabled}")).await
-}
-
-/// The same, with `gh` the shell script `script`.
-async fn cli_with_gh(config: &Path, args: &[&str], script: &str) -> Output {
     let gh = config.join("gh");
-    std::fs::write(&gh, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::write(&gh, GH).unwrap();
     std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     tokio::process::Command::new(&*CLI)
         .arg("privatecrates")
@@ -130,6 +150,7 @@ async fn an_admin_sets_up_a_registry() {
     // Bearer requests need no CSRF headers, and the JSON has the onboarding document's shape.
     h.fake.install_app(&globex, READER_APP_ID);
     h.fake.install_app(&globex, STORAGE_APP_ID);
+    gh_sees(config.path(), true, true);
     let output = cli(config.path(), &with_domain(&["setup", "globex", "--json"])).await;
     let setup = json(&output);
     assert_eq!(setup["org"]["login"], "globex");
@@ -308,12 +329,8 @@ async fn an_admin_sets_up_a_registry() {
     );
 
     // Immutable releases, checked with the admin's gh login: off is a step to do, with the command.
-    let output = cli_with_immutable_releases(
-        config.path(),
-        &with_domain(&["setup", "globex", "--json"]),
-        "false",
-    )
-    .await;
+    gh_sees(config.path(), true, false);
+    let output = cli(config.path(), &with_domain(&["setup", "globex", "--json"])).await;
     let setup = json(&output);
     let immutable = step(&setup, "immutable_releases");
     assert_eq!(immutable["status"], "todo");
@@ -321,6 +338,7 @@ async fn an_admin_sets_up_a_registry() {
         immutable["commands"][0],
         "gh api -X PUT repos/globex/crates-store/immutable-releases"
     );
+    gh_sees(config.path(), true, true);
     let output = cli(config.path(), &with_domain(&["setup", "globex", "--json"])).await;
     assert_eq!(step(&json(&output), "immutable_releases")["status"], "done");
 
@@ -336,7 +354,7 @@ async fn an_admin_sets_up_a_registry() {
     assert!(!output.status.success());
 }
 
-/// An admin of `globex` signed in, with neither App installed, so the storage repository is still to create.
+/// An admin of `globex` signed in, with neither App installed and, as their own `gh` sees it, no storage repository.
 async fn admin_without_storage() -> (Harness, tempfile::TempDir, String) {
     let h = Harness::start().await;
     let globex = h.fake.add_org_without_apps("globex");
@@ -362,16 +380,12 @@ async fn setup_create_storage_runs_the_needed_gh_commands() {
         .as_str()
         .unwrap()
         .to_owned();
-    // The stand-in for gh records each call, every argument in brackets.
-    let calls = config.path().join("calls");
-    let record = format!(
-        "for a in \"$@\"; do printf '[%s]' \"$a\" >> '{0}'; done; echo >> '{0}'",
-        calls.display()
-    );
+    let calls = config.path().join("gh-calls");
+    let protected = "[done] Turn on immutable releases in the storage repository";
 
     // Without a terminal or --yes: the commands, and nothing run.
     let args = ["setup", "globex", "--create-storage", "--domain", &domain];
-    let output = cli_with_gh(config.path(), &args, &record).await;
+    let output = cli(config.path(), &args).await;
     assert!(!output.status.success());
     let text = stdout(&output);
     assert!(
@@ -379,6 +393,7 @@ async fn setup_create_storage_runs_the_needed_gh_commands() {
         "{text}"
     );
     assert!(text.contains("Nothing was run"), "{text}");
+    assert!(!text.contains(protected), "{text}");
     assert!(!calls.exists());
 
     let args = [
@@ -389,7 +404,7 @@ async fn setup_create_storage_runs_the_needed_gh_commands() {
         "--domain",
         &domain,
     ];
-    let output = cli_with_gh(config.path(), &args, &record).await;
+    let output = cli(config.path(), &args).await;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         std::fs::read_to_string(&calls).unwrap(),
@@ -397,36 +412,70 @@ async fn setup_create_storage_runs_the_needed_gh_commands() {
          [PrivateCrates registry storage: the index and crate releases]\n\
          [api][-X][PUT][repos/globex/crates-store/immutable-releases]\n"
     );
-    // Next, the person installs the storage App.
+    // The checklist is read again after the run: immutable releases are on now. Next, the person installs the
+    // storage App.
     let text = stdout(&output);
+    assert!(text.contains(protected), "{text}");
     assert!(text.contains(&install), "{install} in:\n{text}");
 }
 
 #[tokio::test]
 async fn setup_create_storage_reports_a_failed_gh_call() {
     let (_h, config, domain) = admin_without_storage().await;
-    let output = cli_with_gh(
-        config.path(),
-        &[
-            "setup",
-            "globex",
-            "--create-storage",
-            "--yes",
-            "--domain",
-            &domain,
-        ],
-        "echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1",
-    )
-    .await;
+    let args = [
+        "setup",
+        "globex",
+        "--create-storage",
+        "--yes",
+        "--domain",
+        &domain,
+    ];
+    let denied = "HTTP 403: Must have admin rights to Repository.";
+    let fail = config.path().join("gh-fail-repo");
+    std::fs::write(&fail, denied).unwrap();
+    let output = cli(config.path(), &args).await;
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("`gh repo create globex/crates-store --private"),
         "{stderr}"
     );
+    assert!(stderr.contains(denied), "{stderr}");
+    std::fs::remove_file(&fail).unwrap();
+}
+
+#[tokio::test]
+async fn setup_create_storage_runs_only_what_a_failed_run_left() {
+    // The repository is created, then turning on immutable releases fails. Our Apps are not installed, so they cannot
+    // see the repository: the admin's own gh says it exists.
+    let (_h, config, domain) = admin_without_storage().await;
+    let args = [
+        "setup",
+        "globex",
+        "--create-storage",
+        "--yes",
+        "--domain",
+        &domain,
+    ];
+    let fail = config.path().join("gh-fail-api");
+    std::fs::write(&fail, "HTTP 502: Bad Gateway").unwrap();
+    let output = cli(config.path(), &args).await;
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("HTTP 502: Bad Gateway"), "{stderr}");
     assert!(
-        stderr.contains("HTTP 403: Must have admin rights to Repository."),
+        stderr.contains("run the same command again, and it runs only what is left"),
         "{stderr}"
+    );
+
+    std::fs::remove_file(&fail).unwrap();
+    let calls = config.path().join("gh-calls");
+    std::fs::remove_file(&calls).unwrap();
+    let output = cli(config.path(), &args).await;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap(),
+        "[api][-X][PUT][repos/globex/crates-store/immutable-releases]\n"
     );
 }
 

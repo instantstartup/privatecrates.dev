@@ -264,6 +264,7 @@ fn run(cli: &Cli) -> Result<Outcome, Error> {
             if !create_storage || lines.is_empty() {
                 return Ok(Outcome::new(&setup, true));
             }
+            account::storage_runnable(&setup)?;
             let plan = format!(
                 "With your own gh login, this runs:\n  {}",
                 lines.join("\n  ")

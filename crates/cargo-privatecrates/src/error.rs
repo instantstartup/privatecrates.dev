@@ -61,6 +61,17 @@ pub enum Error {
     )]
     GhMissing { on_github: Option<String> },
 
+    #[error(
+        "gh could not tell whether {repository} exists, so nothing was run: {stderr}. Check that `gh auth status` shows \
+         you signed in{}",
+        on_github.as_ref().map(|url| format!(", or do it on GitHub: {url}")).unwrap_or_default()
+    )]
+    GhUnchecked {
+        repository: String,
+        stderr: String,
+        on_github: Option<String>,
+    },
+
     /// A `gh` call run with the person's own login failed; `done` are those before it, which stay done.
     #[error("`{command}` failed ({status}): {stderr}{}", already_done(done))]
     GhFailed {
