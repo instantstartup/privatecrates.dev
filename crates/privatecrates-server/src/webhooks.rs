@@ -19,7 +19,7 @@ use sha2::Sha256;
 use crate::{
     AppState,
     error::ApiError,
-    tenant::{SETTINGS_PATH, Tenant},
+    tenant::{NotDiscovered, SETTINGS_PATH, Tenant},
 };
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -119,11 +119,13 @@ impl Payload {
     }
 
     /// The tenant of the App installation that sent the event.
-    fn tenant(&self, state: &AppState) -> Option<Arc<Tenant>> {
-        let installation = self.installation.as_ref()?.id;
-        state.tenants.all().into_iter().find(|t| {
+    fn tenant(&self, state: &AppState) -> Result<Option<Arc<Tenant>>, NotDiscovered> {
+        let Some(installation) = self.installation.as_ref().map(|i| i.id) else {
+            return Ok(None);
+        };
+        Ok(state.tenants.all()?.into_iter().find(|t| {
             t.reader_installation == installation || t.storage_installation == installation
-        })
+        }))
     }
 }
 
@@ -137,7 +139,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
         // An App was installed, removed, suspended or given other repositories: the tenant may have appeared,
         // gone or changed, and so may what its users can see.
         "installation" | "installation_repositories" => {
-            if let Some(tenant) = payload()?.tenant(state) {
+            if let Some(tenant) = payload()?.tenant(state)? {
                 state
                     .permissions
                     .forget_installation(tenant.reader_installation)
@@ -148,18 +150,18 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
         "organization" | "membership" | "member" | "github_app_authorization" => {
             let payload = payload()?;
             if let Some(user) = payload.user(event) {
-                let installation = payload.tenant(state).map(|t| t.reader_installation);
+                let installation = payload.tenant(state)?.map(|t| t.reader_installation);
                 state.permissions.forget_user(user, installation).await;
             }
             if event == "organization" {
-                member_count_changed(state, &payload).await;
+                member_count_changed(state, &payload).await?;
             }
         }
         // Team access, repository renames, transfers, deletions and visibility changes can change what anyone in
         // the tenant can read. Owners files are not rewritten: their `repository_id` is authoritative, and a
         // deleted owning repository is handled when reading (SPEC §6.2).
         "team" | "repository" => {
-            if let Some(tenant) = payload()?.tenant(state) {
+            if let Some(tenant) = payload()?.tenant(state)? {
                 state
                     .permissions
                     .forget_installation(tenant.reader_installation)
@@ -171,7 +173,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
             let pushed = payload.repository.as_ref().map(|r| r.id);
             let Some(tenant) = state
                 .tenants
-                .all()
+                .all()?
                 .into_iter()
                 .find(|t| pushed == Some(t.storage_repo_id))
             else {
@@ -195,19 +197,20 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
 
 /// Keeps an organisation's member count current as members join and leave (invitations do not count until
 /// accepted), and starts the trial of a tenant that has just grown past the free limit.
-async fn member_count_changed(state: &AppState, payload: &Payload) {
+async fn member_count_changed(state: &AppState, payload: &Payload) -> Result<(), ApiError> {
     let change = match payload.action.as_deref() {
         Some("member_added") => 1,
         Some("member_removed") => -1,
-        _ => return,
+        _ => return Ok(()),
     };
     let Some(org) = &payload.organization else {
-        return;
+        return Ok(());
     };
     state.members.adjust(org.id, change).await;
-    if let Some(tenant) = state.tenants.by_org(org.id) {
+    if let Some(tenant) = state.tenants.by_org(org.id)? {
         state.keep_billing_in_step(&tenant).await;
     }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -194,6 +194,8 @@ struct World {
     allowance: Option<(u64, u64)>,
     /// Requests whose path contains the pattern take this long to answer, as large uploads do.
     delays: Vec<(String, std::time::Duration)>,
+    /// Apps whose JWTs are refused, as GitHub refuses a JWT signed with the wrong key or for the wrong App ID.
+    refused_apps: HashSet<u64>,
 }
 
 struct Fault {
@@ -619,6 +621,16 @@ impl FakeGitHub {
     /// headers do.
     pub fn set_allowance(&self, remaining: u64, limit: u64) {
         self.world().allowance = Some((remaining, limit));
+    }
+
+    /// Refuses every JWT of the App with this ID from now on, or accepts them again.
+    pub fn set_app_refused(&self, app_id: u64, refused: bool) {
+        let mut w = self.world();
+        if refused {
+            w.refused_apps.insert(app_id);
+        } else {
+            w.refused_apps.remove(&app_id);
+        }
     }
 
     pub fn fail_actions_tokens(&self, count: u32) {
@@ -1161,7 +1173,13 @@ fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        if let Some(app) = claims["iss"].as_str().and_then(|s| s.parse().ok()) {
+        if let Some(app) = claims["iss"].as_str().and_then(|s| s.parse::<u64>().ok()) {
+            if w.refused_apps.contains(&app) {
+                return Err(error(
+                    StatusCode::UNAUTHORIZED,
+                    "A JSON web token could not be decoded",
+                ));
+            }
             return Ok(Principal::App(app));
         }
     }

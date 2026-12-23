@@ -74,9 +74,9 @@ pub(crate) fn rfc3339(secs: Option<u64>) -> Option<String> {
 }
 
 /// The organisation's registry and its raw subscription status, or `null` when it is not set up.
-async fn tenant_json(state: &AppState, org_id: u64, plan: &OrgPlan) -> Value {
-    let Some(tenant) = state.tenants.by_org(org_id) else {
-        return Value::Null;
+async fn tenant_json(state: &AppState, org_id: u64, plan: &OrgPlan) -> Result<Value, ApiError> {
+    let Some(tenant) = state.tenants.by_org(org_id)? else {
+        return Ok(Value::Null);
     };
     let subscription = plan.subscription.as_ref();
     let allowance = state.github_allowance(&tenant).await.map(|a| {
@@ -87,7 +87,7 @@ async fn tenant_json(state: &AppState, org_id: u64, plan: &OrgPlan) -> Value {
             "running_low": a.running_low(),
         })
     });
-    json!({
+    Ok(json!({
         "slug": tenant.slug,
         "registry_url": state.config.tenant_base_url(&tenant.slug),
         "status": subscription.map(|s| &s.status),
@@ -96,7 +96,7 @@ async fn tenant_json(state: &AppState, org_id: u64, plan: &OrgPlan) -> Value {
         // The tighter of its two GitHub App installations' hourly API allowances, as of our latest call; `null`
         // before one.
         "github_allowance": allowance,
-    })
+    }))
 }
 
 /// An organisation in `GET /api/session`: who it is, the user's role, its plan and its registry.
@@ -106,9 +106,9 @@ async fn org_json(
     membership: &Membership,
     plan: &OrgPlan,
     terms_accepted: bool,
-) -> Value {
+) -> Result<Value, ApiError> {
     let subscription = plan.subscription.as_ref();
-    json!({
+    Ok(json!({
         "id": org.id,
         "login": org.login,
         "avatar_url": org.avatar_url,
@@ -125,10 +125,10 @@ async fn org_json(
         "billing_email_missing": subscription.is_some_and(Subscription::billing_email_missing),
         "current_period_end": rfc3339(subscription.and_then(Subscription::current_period_end)),
         "trial_available": plan.trial_available,
-        "tenant": tenant_json(state, org.id, plan).await,
+        "tenant": tenant_json(state, org.id, plan).await?,
         "terms_accepted": terms_accepted,
         "personal": membership.personal,
-    })
+    }))
 }
 
 /// The terms an organisation admin accepts now, and where to read them.
@@ -179,13 +179,13 @@ async fn session_info(
             let membership = match state.gh.org_membership(&token, &org.login).await {
                 Ok(Some(membership)) if membership.state == "active" => membership,
                 Ok(_) => return Ok(None),
-                Err(e) => return Err(e),
+                Err(e) => return Err(ApiError::from(e)),
             };
             let plan = state.plan(org.id, &org.login, membership.personal).await;
             let terms_accepted = state.terms.accepted(org.id).await;
             Ok(Some((
                 org.login.clone(),
-                org_json(&state, &org, &membership, &plan, terms_accepted).await,
+                org_json(&state, &org, &membership, &plan, terms_accepted).await?,
             )))
         });
     }
@@ -195,7 +195,7 @@ async fn session_info(
     }
     orgs.sort_by_key(|(login, _)| login.to_ascii_lowercase());
     // Their own account comes first, once it has installed the reader App or has a registry.
-    let installed = state.tenants.by_org(user.id).is_some()
+    let installed = state.tenants.by_org(user.id)?.is_some()
         || state
             .gh
             .user_installation(AppKind::Reader, &user.login)
@@ -212,7 +212,7 @@ async fn session_info(
             &plan,
             terms_accepted,
         )
-        .await;
+        .await?;
         orgs.insert(0, (user.login.clone(), account));
     }
     Ok(Json(json!({
@@ -375,7 +375,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let config = &state.config;
     let github = config.github_web.as_str().trim_end_matches('/');
     let install = |app: &str| install_url(config, app);
-    let mut tenant = state.tenants.by_org(org.id);
+    let mut tenant = state.tenants.by_org(org.id)?;
     let (reader, storage_repos, settings_file, suggested_repo) = match &tenant {
         Some(_) => (true, Some(1), true, None),
         None => {
@@ -416,7 +416,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook).
     if tenant.is_none() && reader && settings_file {
         state.discover().await?;
-        tenant = state.tenants.by_org(org.id);
+        tenant = state.tenants.by_org(org.id)?;
     }
     let storage_ready = storage_repos == Some(1);
     let storage_detail = match storage_repos {
@@ -475,7 +475,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         "org": { "id": org.id, "login": org.login },
         "personal": membership.personal,
         "steps": steps,
-        "suggested_slug": suggested_slug(state, org, tenant.as_deref()),
+        "suggested_slug": suggested_slug(state, org, tenant.as_deref())?,
         "terms": terms,
         "verifier": verifier,
     }))
@@ -626,15 +626,19 @@ fn storage_repo_step(
 
 /// The organisation's own name, lowercased (a GitHub login is always a valid slug), unless it is reserved or
 /// taken.
-fn suggested_slug(state: &AppState, org: &Organization, tenant: Option<&Tenant>) -> String {
+fn suggested_slug(
+    state: &AppState,
+    org: &Organization,
+    tenant: Option<&Tenant>,
+) -> Result<String, ApiError> {
     if let Some(tenant) = tenant {
-        return tenant.slug.clone();
+        return Ok(tenant.slug.clone());
     }
     let slug = org.login.to_ascii_lowercase();
-    if is_reserved(&slug) || state.tenants.get(&slug).is_some() {
-        format!("{slug}-crates")
+    if is_reserved(&slug) || state.tenants.get(&slug)?.is_some() {
+        Ok(format!("{slug}-crates"))
     } else {
-        slug
+        Ok(slug)
     }
 }
 
@@ -718,12 +722,12 @@ async fn settings(
         return Err(ApiError::SlugReserved { slug });
     }
     check_terms(&state, request.accept_terms.as_ref())?;
-    if let Some(tenant) = state.tenants.by_org(org.id) {
+    if let Some(tenant) = state.tenants.by_org(org.id)? {
         return Err(ApiError::SettingsExist {
             repository: tenant.storage_repo.clone(),
         });
     }
-    if state.tenants.get(&slug).is_some() {
+    if state.tenants.get(&slug)?.is_some() {
         return Err(ApiError::SlugTaken { slug });
     }
     let storage_not_ready = || ApiError::StorageNotReady {
@@ -795,7 +799,7 @@ async fn terms(
     check_terms(&state, accept_terms.as_ref())?;
     let email = optional_billing_email(&body)?;
     let org = &membership.organization;
-    let Some(tenant) = state.tenants.by_org(org.id) else {
+    let Some(tenant) = state.tenants.by_org(org.id)? else {
         return Err(ApiError::NotSetUp {
             org: org.login.clone(),
         });

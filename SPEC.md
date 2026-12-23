@@ -773,7 +773,8 @@ The pitch this supports: "don't trust us, verify us."
   attested binaries.
 - **Configuration**, from the environment only; `docs/deploy.md` lists every variable per environment. Until
   milestone 4 moves them into a KMS, the App private keys and signing secrets are environment variables.
-- **Deployment:** one container on Railway, with health check `GET /healthz` (no GitHub calls). Logs are structured,
+- **Deployment:** one container on Railway, with health check `GET /healthz` (no GitHub calls: it reports
+  whether the first tenant discovery has succeeded, 503 with the reason until then). Logs are structured,
   without tokens.
 - **Conventions:** the same as worldbuilding.dev: clippy with warnings as errors, `cargo fmt`, tests as part of done,
   no dead code.
