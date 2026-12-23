@@ -660,7 +660,9 @@ impl std::fmt::Display for Setup {
             "Setting up PrivateCrates for {} ({}):",
             self.org.login, self.apex
         )?;
-        for step in &self.steps {
+        // A done plan step asks nothing of the admin, so it is not listed; `--json` keeps it, for agents. A failed
+        // payment is shown on the account page, which holds the billing portal.
+        for step in self.steps.iter().filter(|s| !(s.id == "plan" && s.done())) {
             let status = match step.status.as_str() {
                 "todo" => "to do",
                 other => other,
@@ -917,6 +919,32 @@ mod tests {
             .expect(&out);
         let detail = out.find("Choose Only select repositories.").expect(&out);
         assert!(warning < detail, "{out}");
+    }
+
+    #[test]
+    fn setup_lists_no_done_plan_step() {
+        let plan = |status: &str| Step {
+            id: "plan".into(),
+            status: status.into(),
+            warning: None,
+            detail: Some("Free: 3 of 5 members".into()),
+            action_url: None,
+            needs_person: false,
+            commands: vec!["cargo privatecrates setup acme --start-trial".into()],
+        };
+        let setup = setup_with(vec![storage_app("done", None), plan("done")]);
+        let out = setup.to_string();
+        assert!(!out.contains("Plan"), "{out}");
+        assert!(!out.contains("Free: 3 of 5 members"), "{out}");
+        let json = serde_json::to_value(&setup).unwrap();
+        assert_eq!(json["steps"][1]["id"], "plan", "{json}");
+
+        let out = setup_with(vec![plan("todo")]).to_string();
+        assert!(out.contains("[to do] Plan\n"), "{out}");
+        assert!(
+            out.contains("      cargo privatecrates setup acme --start-trial\n"),
+            "{out}"
+        );
     }
 
     #[test]
