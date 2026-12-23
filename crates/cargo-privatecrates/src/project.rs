@@ -58,9 +58,7 @@ impl Project {
         }
         let output = run(&mut command).map_err(|detail| Error::CargoMetadata { detail })?;
         let metadata: Metadata =
-            serde_json::from_str(&output).map_err(|e| Error::CargoMetadata {
-                detail: e.to_string(),
-            })?;
+            serde_json::from_str(&output).map_err(|error| Error::CargoMetadataOutput { error })?;
         let manifest = metadata.workspace_root.join("Cargo.toml");
         let text = std::fs::read_to_string(&manifest).map_err(Error::io("read", &manifest))?;
         let workspace = text

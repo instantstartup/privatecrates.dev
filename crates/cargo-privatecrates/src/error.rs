@@ -56,6 +56,13 @@ pub enum Error {
     #[error("`cargo metadata` failed: {detail}; fix what it reports, then run the command again")]
     CargoMetadata { detail: String },
 
+    /// `cargo metadata` succeeded, but its output is not the JSON this CLI reads.
+    #[error(
+        "cannot read the output of `cargo metadata`: {error}; this is a PrivateCrates bug: please report it to \
+         contact@privatecrates.dev with the command you ran and the output of `cargo --version`"
+    )]
+    CargoMetadataOutput { error: serde_json::Error },
+
     /// A `gh` call that could not run, or failed without an exit status of its own to report.
     #[error(
         "`{command}` failed: {detail}; fix that and run the command again{}",
@@ -169,6 +176,7 @@ mod tests {
         Io,
         Toml,
         CargoMetadata,
+        CargoMetadataOutput,
         Gh,
         GhMissing,
         GhUnchecked,
@@ -241,6 +249,9 @@ mod tests {
             },
             Error::CargoMetadata {
                 detail: "error: failed to parse manifest".into(),
+            },
+            Error::CargoMetadataOutput {
+                error: serde_json::from_str::<u8>("{").unwrap_err(),
             },
             Error::Gh {
                 command: "gh api -X PUT repos/acme/crates-store/contents/x".into(),
