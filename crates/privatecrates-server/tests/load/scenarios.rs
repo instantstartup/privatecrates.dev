@@ -795,7 +795,9 @@ async fn github_degraded() {
         degraded_phases(&[Degraded::Down, Degraded::RateLimited, Degraded::Slow(SLOW)]).await;
     for phase in &phases {
         match phase.degraded {
-            // While GitHub is down, what the requests that need it answer is printed in the table, not asserted.
+            // While GitHub is down, the requests that need it are printed in the table, not asserted: today the
+            // unwarmed index reads and downloads and a new user's first read answer 502 with no `Retry-After`,
+            // and a CI job's exchange 503 with no `Retry-After`, where SPEC §8 asks for 503 with `Retry-After`.
             Degraded::Down => phase.assert_cached(&table),
             Degraded::RateLimited => {
                 phase.assert_cached(&table);

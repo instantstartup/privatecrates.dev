@@ -90,7 +90,7 @@ cargo nextest run --test load --run-ignored only ci_burst_large --no-capture
 | `ci_burst` | 1 organisation of `load_small`'s shape, 20 CI jobs at once | yes |
 | `ci_burst_large` | 1 organisation with 200 crates, 200 CI jobs at once | no |
 | `one_org_storm` | 10 organisations, one storming with 100 clients | yes |
-| `one_org_storm_large` | 10 organisations, one storming with 1,000 clients, past the server's limit on requests in flight | no |
+| `one_org_storm_large` | 10 organisations, one storming with 1,000 clients | no |
 | `github_degraded` | 1 organisation, GitHub down, then rate limited, then 300 ms slow | yes |
 | `github_slow_large` | 1 organisation, GitHub 5 s slow | no |
 
@@ -138,7 +138,8 @@ and how many refusals carried `Retry-After`.
 `github_degraded` asserts that in the down and rate limited phases the warmed index reads answer 200 and the warmed
 downloads 302 with no GitHub call. In the rate limited phase, the reads that need GitHub answer 503 with
 `Retry-After` (SPEC §8), and the CI job's exchange answers 200: it checks the job's token against GitHub's published
-signing keys, which no allowance counts. In the slow phase every request answers as when GitHub is well.
+signing keys, which no allowance counts. In the down phase, what the requests that need GitHub answer is printed,
+not asserted. In the slow phase every request answers as when GitHub is well.
 
 How long the warmed answers keep coming without GitHub is not measured: it follows the caches' lifetimes, not
 anything this test waits for. A reader's permissions last `PERMISSION_TTL_SECS` (SPEC §8), an index file until the
