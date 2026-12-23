@@ -179,6 +179,19 @@ describe('/healthz 503 with a known reason: the server is up but does not know i
 		expect(website.state).toBe('degraded');
 		expect(website.reasons.map((r) => r.text)).toEqual([WEBSITE, 'Our server is answering with errors']);
 	});
+
+	it('a failing /api/status stays ours when GitHub explains the discovery failure', () => {
+		const obs = { ...notReady('discovery-failed'), apiStatus: { ok: false, status: 500, ms: 20, error: 'HTTP 500' } };
+		const c = byId(evaluate(obs, upstreams(snapshot('github', { 'API Requests': 'degraded_performance' }))));
+		expect(c.website).toMatchObject({ state: 'degraded', cause: 'ours' });
+		expect(c.website.reasons.map((r) => r.text)).toEqual([
+			WEBSITE,
+			'Our server is answering with errors',
+			'GitHub API Requests reports degraded performance',
+		]);
+		// The components without a failing probe of their own are still GitHub's.
+		expect(c.signin).toMatchObject({ cause: 'upstream' });
+	});
 });
 
 describe('GitHub degraded but we are fine', () => {

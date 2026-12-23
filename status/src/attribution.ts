@@ -135,6 +135,9 @@ const NOT_READY: Record<HealthzReason, string> = {
 
 interface OurFindings {
 	state: State;
+	/** Why `/healthz` says the server does not know its tenants yet: the one reason GitHub can explain. */
+	notReady?: Reason;
+	/** Our other reasons, ours whatever GitHub says. */
 	reasons: Reason[];
 	/** The server could not discover its tenants: trouble at a dependency we call explains it ({@link providerEffect}). */
 	discoveryFailed: boolean;
@@ -145,13 +148,14 @@ function ourReasons(def: ComponentDefinition, obs: Observation): OurFindings {
 	let state: State = 'operational';
 	const notReady = def.server && !obs.healthz.ok && obs.healthz.status === 503 ? obs.healthzReason : undefined;
 	const discoveryFailed = notReady === 'discovery-failed';
+	let notReadyReason: Reason | undefined;
 	if (notReady) {
 		const detail = `Health check: ${describeProbe(obs.healthz)}: ${HEALTHZ_BODIES[notReady]}`;
 		if (!def.statusEndpoint) {
-			return { state: 'outage', reasons: [{ kind: 'ours', text: NOT_READY[notReady], detail }], discoveryFailed };
+			return { state: 'outage', notReady: { kind: 'ours', text: NOT_READY[notReady], detail }, reasons: [], discoveryFailed };
 		}
 		state = 'degraded';
-		reasons.push({ kind: 'ours', text: 'Account pages are unavailable until our server loads its registries', detail });
+		notReadyReason = { kind: 'ours', text: 'Account pages are unavailable until our server loads its registries', detail };
 	} else if (def.server && !obs.healthz.ok) {
 		return {
 			state: 'outage',
@@ -181,7 +185,7 @@ function ourReasons(def: ComponentDefinition, obs: Observation): OurFindings {
 			detail: `Status endpoint: ${describeProbe(obs.apiStatus)}`,
 		});
 	}
-	return { state, reasons, discoveryFailed };
+	return { state, notReady: notReadyReason, reasons, discoveryFailed };
 }
 
 /**
@@ -294,12 +298,13 @@ export function evaluateComponent(
 	let state = worst(ours.state, up.state);
 	let cause: Cause;
 	let reasons: Reason[];
-	if (ours.reasons.length > 0 && up.explainsDiscovery) {
+	const allOurs = ours.notReady ? [ours.notReady, ...ours.reasons] : ours.reasons;
+	if (ours.notReady && ours.reasons.length === 0 && up.explainsDiscovery) {
 		cause = 'upstream';
-		reasons = [...up.reasons, ...ours.reasons];
-	} else if (ours.reasons.length > 0) {
+		reasons = [...up.reasons, ours.notReady];
+	} else if (allOurs.length > 0) {
 		cause = 'ours';
-		reasons = [...ours.reasons, ...up.reasons];
+		reasons = [...allOurs, ...up.reasons];
 	} else {
 		cause = up.cause;
 		reasons = up.reasons;
