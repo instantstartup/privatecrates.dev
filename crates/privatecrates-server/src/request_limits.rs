@@ -20,7 +20,8 @@ use axum::{
 };
 use futures_util::{Stream, StreamExt};
 use tower::{
-    Layer, Service, ServiceBuilder, load_shed::error::Overloaded, timeout::error::Elapsed,
+    Layer, Service, ServiceBuilder, limit::GlobalConcurrencyLimitLayer,
+    load_shed::error::Overloaded, timeout::error::Elapsed,
 };
 use tower_http::compression::{CompressionLayer, Predicate, predicate::DefaultPredicate};
 
@@ -56,7 +57,9 @@ pub(crate) fn layer(
         .timeout(REQUEST_TIMEOUT)
         .layer(HandleErrorLayer::new(refused))
         .load_shed()
-        .concurrency_limit(MAX_CONCURRENT_REQUESTS)
+        // axum applies the layer to each route (and, without state, on each request); the global layer's one
+        // semaphore makes the limit the server's, where `concurrency_limit` would make one per application.
+        .layer(GlobalConcurrencyLimitLayer::new(MAX_CONCURRENT_REQUESTS))
         .layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(may_compress)))
 }
 
@@ -217,22 +220,26 @@ mod tests {
     async fn the_513th_request_in_flight_is_refused_at_once_with_retry_after() {
         let release = Arc::new(Notify::new());
         let (entered, mut entries) = mpsc::unbounded_channel();
+        let hold = post(move || {
+            let (release, entered) = (release.clone(), entered.clone());
+            async move {
+                let released = release.notified();
+                entered.send(()).unwrap();
+                released.await;
+            }
+        });
+        // Two routes: the limit is the whole server's, not each route's.
         let app = Router::new()
-            .route(
-                "/",
-                post(move || {
-                    let (release, entered) = (release.clone(), entered.clone());
-                    async move {
-                        let released = release.notified();
-                        entered.send(()).unwrap();
-                        released.await;
-                    }
-                }),
-            )
+            .route("/", hold.clone())
+            .route("/other", hold)
             .layer(layer(MAX_BODY));
         let start = Instant::now();
         let held: Vec<_> = (0..MAX_CONCURRENT_REQUESTS)
-            .map(|_| tokio::spawn(app.clone().oneshot(post_body(Body::empty()))))
+            .map(|i| {
+                let path = if i % 2 == 0 { "/" } else { "/other" };
+                let request = Request::post(path).body(Body::empty()).unwrap();
+                tokio::spawn(app.clone().oneshot(request))
+            })
             .collect();
         for _ in 0..MAX_CONCURRENT_REQUESTS {
             entries.recv().await.unwrap();
