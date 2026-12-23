@@ -35,7 +35,7 @@ use crate::{
     AppState,
     config::{Config, StripeConfig},
     error::ApiError,
-    github::now_secs,
+    github::{RequestId, now_secs},
     metrics::{Metrics, SendRecorded},
 };
 
@@ -63,18 +63,40 @@ pub const GRACE_DAYS: u32 = 14;
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum BillingError {
+    /// Holds no URL, which can name a customer: built only through `From<reqwest::Error>`.
     #[error("request to Stripe failed: {source}")]
     #[diagnostic(code(billing::http))]
     Http {
-        #[from]
+        #[source]
         source: reqwest::Error,
     },
-    #[error("Stripe answered {status}: {body}")]
+    /// Holds Stripe's request id, never the response body: a body can quote the customer.
+    #[error("Stripe answered {status} ({request_id})")]
     #[diagnostic(code(billing::status))]
     Status {
         status: reqwest::StatusCode,
-        body: String,
+        request_id: RequestId,
     },
+}
+
+impl From<reqwest::Error> for BillingError {
+    fn from(source: reqwest::Error) -> Self {
+        Self::Http {
+            source: source.without_url(),
+        }
+    }
+}
+
+/// Stripe's error responses as [`BillingError::Status`].
+fn checked(response: reqwest::Response) -> Result<reqwest::Response, BillingError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    Err(BillingError::Status {
+        status,
+        request_id: RequestId::from_header(response.headers(), "request-id"),
+    })
 }
 
 /// A Stripe subscription: only the fields we use.
@@ -364,15 +386,7 @@ impl Stripe {
         } else {
             request.form(form)
         };
-        let response = request.send_recorded(&self.metrics).await?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            return Err(BillingError::Status {
-                status,
-                body: body.chars().take(500).collect(),
-            });
-        }
+        let response = checked(request.send_recorded(&self.metrics).await?)?;
         Ok(response.json().await?)
     }
 
@@ -1025,6 +1039,37 @@ async fn webhook(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn http_errors_hold_no_url() {
+        let e = BillingError::from(crate::github::tests::refused_request().await);
+        assert!(!e.to_string().contains("sentinel"), "{e}");
+        assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+    }
+
+    #[test]
+    fn status_errors_show_the_request_id() {
+        for (id, shown) in [
+            (
+                Some("req_ABC"),
+                "Stripe answered 402 Payment Required (request req_ABC)",
+            ),
+            (None, "Stripe answered 402 Payment Required (no request id)"),
+        ] {
+            let mut response = axum::http::Response::builder().status(402);
+            if let Some(id) = id {
+                response = response.header("request-id", id);
+            }
+            let response = reqwest::Response::from(
+                response
+                    .body(r#"{"error": {"message": "no such customer: sentinel-org"}}"#)
+                    .unwrap(),
+            );
+            let e = checked(response).unwrap_err();
+            assert_eq!(e.to_string(), shown);
+            assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+        }
+    }
 
     fn subscription(id: &str, status: &str, created: u64) -> Subscription {
         serde_json::from_value(serde_json::json!({

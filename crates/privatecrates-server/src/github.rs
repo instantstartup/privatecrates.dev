@@ -52,13 +52,18 @@ pub enum GitHubError {
     #[error("rate limited for {retry_after} s")]
     #[diagnostic(code(github::rate_limited))]
     RateLimited { retry_after: u64 },
-    #[error("GitHub answered {status}: {body}")]
+    /// Holds GitHub's request id, never the response body: a body can quote the organisation or repository.
+    #[error("GitHub answered {status} ({request_id})")]
     #[diagnostic(code(github::status))]
-    Status { status: StatusCode, body: String },
+    Status {
+        status: StatusCode,
+        request_id: RequestId,
+    },
+    /// Holds no URL, which names the organisation or repository: built only through `From<reqwest::Error>`.
     #[error("request failed: {source}")]
     #[diagnostic(code(github::http))]
     Http {
-        #[from]
+        #[source]
         source: reqwest::Error,
     },
     #[error("unexpected response: {reason}")]
@@ -70,6 +75,39 @@ pub enum GitHubError {
         #[from]
         source: jsonwebtoken::errors::Error,
     },
+}
+
+impl From<reqwest::Error> for GitHubError {
+    fn from(source: reqwest::Error) -> Self {
+        Self::Http {
+            source: source.without_url(),
+        }
+    }
+}
+
+/// The id GitHub or Stripe gives a response in a header. It traces a call with them without logging what the call
+/// was about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestId(Option<String>);
+
+impl RequestId {
+    pub fn from_header(headers: &header::HeaderMap, name: &str) -> Self {
+        Self(
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned),
+        )
+    }
+}
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Some(id) => write!(f, "request {id}"),
+            None => f.write_str("no request id"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1427,13 +1465,10 @@ async fn check(response: Response) -> Result<Response, GitHubError> {
         StatusCode::FORBIDDEN if rate_limited => Err(GitHubError::RateLimited {
             retry_after: SECONDARY_LIMIT_WAIT_SECS,
         }),
-        _ => {
-            let body = response.text().await.unwrap_or_default();
-            Err(GitHubError::Status {
-                status,
-                body: body.chars().take(500).collect(),
-            })
-        }
+        _ => Err(GitHubError::Status {
+            status,
+            request_id: RequestId::from_header(headers, "x-github-request-id"),
+        }),
     }
 }
 
@@ -1472,8 +1507,51 @@ pub fn now_secs() -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A request to a URL naming an organisation and a repository, refused at once: nothing listens on port 1.
+    pub(crate) async fn refused_request() -> reqwest::Error {
+        reqwest::Client::new()
+            .get("http://127.0.0.1:1/repos/sentinel-org/sentinel-repo")
+            .send()
+            .await
+            .expect_err("nothing listens on port 1")
+    }
+
+    #[tokio::test]
+    async fn http_errors_hold_no_url() {
+        let e = GitHubError::from(refused_request().await);
+        assert!(!e.to_string().contains("sentinel"), "{e}");
+        assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn status_errors_show_the_request_id() {
+        for (id, shown) in [
+            (
+                Some("ABC"),
+                "GitHub answered 500 Internal Server Error (request ABC)",
+            ),
+            (
+                None,
+                "GitHub answered 500 Internal Server Error (no request id)",
+            ),
+        ] {
+            let mut response = axum::http::Response::builder().status(500);
+            if let Some(id) = id {
+                response = response.header("x-github-request-id", id);
+            }
+            let response = Response::from(
+                response
+                    .body(r#"{"message": "sentinel-org/sentinel-repo is broken"}"#)
+                    .unwrap(),
+            );
+            let e = check(response).await.unwrap_err();
+            assert_eq!(e.to_string(), shown);
+            assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+        }
+    }
 
     #[test]
     fn a_401_to_an_apps_jwt_is_that_app_refused() {
