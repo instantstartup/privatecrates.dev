@@ -645,7 +645,7 @@ fn immutable_answer(
     }
     match seen {
         Seen::Exists => probe(),
-        _ => None,
+        Seen::Missing | Seen::NoGh | Seen::Unknown(_) => None,
     }
 }
 
@@ -1253,7 +1253,7 @@ mod tests {
     }
 
     #[test]
-    fn immutable_step_done_on_server_skips_gh() {
+    fn immutable_step_done_has_no_commands() {
         let setup = described("done", "done", Seen::Exists, Some(true));
         let step = immutable_step(&setup);
         assert_eq!(step.status, "done");
