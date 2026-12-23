@@ -35,10 +35,9 @@ impl Store {
         match std::env::var("PRIVATECRATES_CREDENTIAL_STORE").as_deref() {
             Ok("file") => file(),
             Ok("keyring") => Ok(Self::Keyring),
-            Ok(other) => Err(format!(
-                "PRIVATECRATES_CREDENTIAL_STORE must be `keyring` or `file`, not `{other}`"
-            )
-            .into()),
+            Ok(other) => Err(Error::CredentialStoreSetting {
+                value: other.to_owned(),
+            }),
             Err(_) if KEYRING.is_ok() => Ok(Self::Keyring),
             Err(_) => {
                 eprintln!(
@@ -55,7 +54,7 @@ impl Store {
             Self::Keyring => match entry(base)?.get_password() {
                 Ok(text) => text,
                 Err(keyring_core::Error::NoEntry) => return Ok(None),
-                Err(e) => return Err(keyring_error(e)),
+                Err(source) => return Err(Error::Keyring { source }),
             },
             Self::File(path) => match read_file(path)?.remove(base) {
                 Some(stored) => return Ok(Some(stored)),
@@ -69,8 +68,10 @@ impl Store {
     pub fn save(&self, base: &str, stored: &Stored) -> Result<(), Error> {
         match self {
             Self::Keyring => entry(base)?
-                .set_password(&serde_json::to_string(stored).map_err(json_error)?)
-                .map_err(keyring_error),
+                .set_password(
+                    &serde_json::to_string(stored).map_err(|source| Error::Serialise { source })?,
+                )
+                .map_err(|source| Error::Keyring { source }),
             Self::File(path) => {
                 let mut all = read_file(path)?;
                 all.insert(base.to_owned(), stored.clone());
@@ -83,7 +84,7 @@ impl Store {
         match self {
             Self::Keyring => match entry(base)?.delete_credential() {
                 Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-                Err(e) => Err(keyring_error(e)),
+                Err(source) => Err(Error::Keyring { source }),
             },
             Self::File(path) => {
                 let mut all = read_file(path)?;
@@ -127,24 +128,11 @@ fn native_store() -> keyring_core::Result<Arc<CredentialStore>> {
 
 fn entry(base: &str) -> Result<keyring_core::Entry, Error> {
     if let Err(e) = &*KEYRING {
-        return Err(format!(
-            "the system keyring is not available: {e}. Set PRIVATECRATES_CREDENTIAL_STORE=file to store the token in \
-             a file instead"
-        )
-        .into());
+        return Err(Error::KeyringUnavailable {
+            reason: e.to_string(),
+        });
     }
-    keyring_core::Entry::new(SERVICE, base).map_err(keyring_error)
-}
-
-fn keyring_error(e: keyring_core::Error) -> Error {
-    format!(
-        "the system keyring failed: {e}. Set PRIVATECRATES_CREDENTIAL_STORE=file to store the token in a file instead"
-    )
-    .into()
-}
-
-fn json_error(e: serde_json::Error) -> Error {
-    format!("cannot serialise the PrivateCrates token: {e}").into()
+    keyring_core::Entry::new(SERVICE, base).map_err(|source| Error::Keyring { source })
 }
 
 /// Where PrivateCrates keeps its files: `PRIVATECRATES_CONFIG_DIR`, or the platform's configuration directory.
@@ -160,23 +148,29 @@ pub fn config_dir() -> Result<PathBuf, Error> {
     }
     std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join(".config/privatecrates"))
-        .ok_or_else(|| "cannot find a configuration directory; set PRIVATECRATES_CONFIG_DIR".into())
+        .ok_or(Error::NoConfigDir)
 }
 
 fn read_file(path: &Path) -> Result<BTreeMap<String, Stored>, Error> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(e) => Err(format!("cannot read {}: {e}", path.display()).into()),
+        Err(source) => Err(Error::ReadStore {
+            path: path.to_owned(),
+            source,
+        }),
     }
 }
 
 fn write_file(path: &Path, all: &BTreeMap<String, Stored>) -> Result<(), Error> {
-    let fail = |e: std::io::Error| Error::from(format!("cannot write {}: {e}", path.display()));
+    let fail = |source: std::io::Error| Error::WriteStore {
+        path: path.to_owned(),
+        source,
+    };
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(fail)?;
     }
-    let text = serde_json::to_string_pretty(all).map_err(json_error)?;
+    let text = serde_json::to_string_pretty(all).map_err(|source| Error::Serialise { source })?;
     // Write to a new file readable only by the user, then rename over the old one.
     let tmp = path.with_extension("json.tmp");
     let mut options = fs::OpenOptions::new();

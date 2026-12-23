@@ -1468,6 +1468,7 @@ dependencies = [
  "apple-native-keyring-store",
  "dbus-secret-service-keyring-store",
  "keyring-core",
+ "privatecrates-testkit",
  "reqwest",
  "serde",
  "serde_json",

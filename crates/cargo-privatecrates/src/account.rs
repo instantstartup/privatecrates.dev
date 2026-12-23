@@ -39,9 +39,7 @@ pub struct StartedLogin {
 
 /// Where a started sign-in waits for `login --finish`, by domain. Written only by this user (mode 0600 on Unix).
 fn pending_path() -> Result<std::path::PathBuf, Error> {
-    Ok(privatecrates_auth::store::config_dir()
-        .map_err(|e| Error::Invalid(e.to_string()))?
-        .join("pending-login.json"))
+    Ok(privatecrates_auth::store::config_dir()?.join("pending-login.json"))
 }
 
 fn read_pending() -> Result<std::collections::BTreeMap<String, device::Started>, Error> {
