@@ -295,6 +295,12 @@ impl Step {
         self.status == "done"
     }
 
+    /// Whether the step holds nothing back: done, or `unchecked`, one PrivateCrates cannot check, which the admin
+    /// does without being told it is done.
+    pub fn complete(&self) -> bool {
+        self.done() || self.status == "unchecked"
+    }
+
     pub fn title(&self) -> &str {
         match self.id.as_str() {
             "reader_app" => "Install the reader App",
@@ -327,6 +333,11 @@ impl Onboarding {
             code: None,
             detail: format!("unexpected onboarding document: {e}"),
         })
+    }
+
+    /// Whether the step `id` is done.
+    fn done(&self, id: &str) -> bool {
+        self.steps.iter().any(|s| s.id == id && s.done())
     }
 }
 
@@ -513,6 +524,8 @@ pub fn setup(domain: &Domain, options: &SetupOptions<'_>) -> Result<Setup, Error
     // admin's own login says whether it does.
     let seen = storage_seen(&repository);
     let immutable = match seen {
+        // A publish has succeeded, which proves the setting on.
+        _ if onboarding.done("immutable_releases") => Some(true),
         Seen::Exists => immutable_releases(&repository),
         _ => None,
     };
@@ -637,14 +650,14 @@ fn describe(
 ) -> Setup {
     let org = &onboarding.org.login;
     let cli = |args: String| format!("cargo privatecrates {args}{}", domain.flag());
-    let storage_app_done = onboarding
-        .steps
-        .iter()
-        .any(|s| s.id == "storage_app" && s.done());
-    let storage_repo_done = onboarding
-        .steps
-        .iter()
-        .any(|s| s.id == "storage_repo" && s.done());
+    let storage_app_done = onboarding.done("storage_app");
+    let storage_repo_done = onboarding.done("storage_repo");
+    // The server's step is done once a publish has succeeded, which proves the setting on.
+    let immutable = if onboarding.done("immutable_releases") {
+        Some(true)
+    } else {
+        immutable
+    };
     // GitHub answers 404 for a private repository the caller cannot read, so where our Apps see the repository a 404
     // says only that this gh login cannot.
     let seen = match seen {
@@ -653,6 +666,13 @@ fn describe(
              account that cannot read it, or with a token without the `repo` scope"
         )),
         seen => seen,
+    };
+    // What gh says of immutable releases, where it can speak of the storage repository: `Some(None)` where it cannot
+    // say but our Apps see the repository.
+    let gh_immutable = match (&seen, immutable) {
+        (Seen::Exists, immutable) => Some(immutable),
+        (Seen::NoGh | Seen::Unknown(_), _) if storage_repo_done => Some(None),
+        _ => None,
     };
     let storage = StorageRun {
         repository: repository.to_owned(),
@@ -665,11 +685,8 @@ fn describe(
             .and_then(|s| s.action_url.clone()),
     };
     let storage_lines = storage.lines();
-    let settings_done = onboarding
-        .steps
-        .iter()
-        .any(|s| s.id == "settings" && s.done());
-    let mut steps: Vec<Step> = onboarding
+    let settings_done = onboarding.done("settings");
+    let steps: Vec<Step> = onboarding
         .steps
         .into_iter()
         .map(|mut step| {
@@ -681,6 +698,29 @@ fn describe(
                 "storage_repo" if todo || (step.done() && !storage_app_done) => {
                     step.commands.clone_from(&storage_lines);
                 }
+                // Our Apps cannot read the setting, so the server's step is `unchecked` until a publish succeeds; the
+                // admin's own gh login may say more.
+                "immutable_releases" if !step.done() => match gh_immutable {
+                    Some(Some(true)) => {
+                        step.status = "done".into();
+                        step.detail = None;
+                    }
+                    Some(Some(false)) => {
+                        step.status = "todo".into();
+                        step.detail = Some(format!(
+                            "{repository} has immutable releases off, so the registry refuses to publish. An admin \
+                             turns them on with their own gh login."
+                        ));
+                        step.commands.clone_from(&storage_lines);
+                    }
+                    Some(None) => {
+                        step.commands = vec![
+                            format!("gh api repos/{repository}/immutable-releases"),
+                            gh_line(&protect_command(repository)),
+                        ];
+                    }
+                    None => {}
+                },
                 "settings" if todo => {
                     step.commands = vec![cli(format!(
                         "setup {org} --slug {} --accept-terms {}",
@@ -704,58 +744,6 @@ fn describe(
             step
         })
         .collect();
-    let gh_unsure = matches!(storage.seen, Seen::NoGh | Seen::Unknown(_));
-    let immutable = match (&storage.seen, immutable) {
-        (Seen::Exists, immutable) => Some(immutable),
-        // gh cannot say, but our Apps see the repository.
-        _ if gh_unsure && storage_repo_done => Some(None),
-        _ => None,
-    };
-    if let Some(immutable) = immutable {
-        let step = match immutable {
-            Some(true) => Step {
-                id: "immutable_releases".into(),
-                status: "done".into(),
-                warning: None,
-                detail: None,
-                action_url: None,
-                needs_person: false,
-                commands: Vec::new(),
-            },
-            Some(false) => Step {
-                id: "immutable_releases".into(),
-                status: "todo".into(),
-                warning: None,
-                detail: Some(format!(
-                    "{repository} has immutable releases off, so the registry refuses to publish. An admin turns \
-                     them on with their own gh login."
-                )),
-                action_url: None,
-                needs_person: false,
-                commands: storage_lines,
-            },
-            None => Step {
-                id: "immutable_releases".into(),
-                status: "todo".into(),
-                warning: None,
-                detail: Some(format!(
-                    "Could not check {repository} with gh (it needs an admin's gh login). The registry refuses to \
-                     publish until immutable releases are on."
-                )),
-                action_url: None,
-                needs_person: false,
-                commands: vec![
-                    format!("gh api repos/{repository}/immutable-releases"),
-                    gh_line(&protect_command(repository)),
-                ],
-            },
-        };
-        let at = steps
-            .iter()
-            .position(|s| s.id == "storage_repo")
-            .map_or(steps.len(), |i| i + 1);
-        steps.insert(at, step);
-    }
     let mut notes = Vec::new();
     if settings_done && !onboarding.terms.accepted {
         notes.push(format!(
@@ -813,6 +801,7 @@ impl std::fmt::Display for Setup {
         for step in self.steps.iter().filter(|s| !(s.id == "plan" && s.done())) {
             let status = match step.status.as_str() {
                 "todo" => "to do",
+                "unchecked" => "can't check",
                 other => other,
             };
             writeln!(f, "\n  [{status}] {}", step.title())?;
@@ -833,7 +822,7 @@ impl std::fmt::Display for Setup {
                 continue;
             }
             if !step.commands.is_empty() {
-                let whose = if step.id == "storage_repo" {
+                let whose = if matches!(step.id.as_str(), "storage_repo" | "immutable_releases") {
                     " (with your own GitHub login)"
                 } else {
                     ""
@@ -863,7 +852,7 @@ impl std::fmt::Display for Setup {
             )?,
         }
         match &self.registry_url {
-            Some(url) if self.steps.iter().all(Step::done) => {
+            Some(url) if self.steps.iter().all(Step::complete) => {
                 write!(f, "\nThe registry is live: {url}")
             }
             Some(url) => write!(f, "\nRegistry: {url}"),
@@ -1176,7 +1165,23 @@ mod tests {
         }
     }
 
-    fn described(storage_repo: &str, seen: Seen) -> Setup {
+    const SERVER_DETAIL: &str =
+        "Turn on immutable releases in acme/crates-store's Settings → General → Releases.";
+    const SETTINGS_URL: &str = "https://github.com/acme/crates-store/settings";
+
+    /// `setup` describing the server's checklist: the storage repository's and storage App's steps `storage_repo`,
+    /// the immutable releases step `immutable_step`, and what the admin's gh login saw.
+    fn described(
+        storage_repo: &str,
+        immutable_step: &str,
+        seen: Seen,
+        immutable: Option<bool>,
+    ) -> Setup {
+        let server_immutable = Step {
+            detail: (immutable_step != "done").then(|| SERVER_DETAIL.into()),
+            action_url: Some(SETTINGS_URL.into()),
+            ..step("immutable_releases", immutable_step)
+        };
         let onboarding = Onboarding {
             org: Org {
                 id: 1,
@@ -1185,6 +1190,7 @@ mod tests {
             steps: vec![
                 step("reader_app", "done"),
                 step("storage_repo", storage_repo),
+                server_immutable,
                 step("storage_app", storage_repo),
             ],
             suggested_slug: "acme".into(),
@@ -1201,35 +1207,98 @@ mod tests {
             Vec::new(),
             "acme/crates-store",
             seen,
-            None,
+            immutable,
         )
     }
 
+    /// The setup's one immutable releases step.
+    fn immutable_step(setup: &Setup) -> &Step {
+        let mut found = setup.steps.iter().filter(|s| s.id == "immutable_releases");
+        let step = found.next().expect("an immutable_releases step");
+        assert!(found.next().is_none(), "a second immutable_releases step");
+        step
+    }
+
+    const PROTECT: &str = "gh api -X PUT repos/acme/crates-store/immutable-releases";
+
     #[test]
-    fn a_repository_our_apps_see_keeps_its_unchecked_immutable_step() {
-        // gh cannot say, or answers 404 for a repository our Apps see: unchecked, never missing.
+    fn immutable_step_done_on_server_skips_gh() {
+        // gh's answer is not asked for; were it, it would say nothing.
+        let setup = described("done", "done", Seen::Exists, None);
+        let step = immutable_step(&setup);
+        assert_eq!(step.status, "done");
+        assert!(step.commands.is_empty());
+        assert!(setup.storage.commands.is_empty());
+    }
+
+    #[test]
+    fn immutable_step_takes_gh_answer() {
+        let setup = described("done", "unchecked", Seen::Exists, Some(true));
+        let step = immutable_step(&setup);
+        assert_eq!(step.status, "done");
+        assert_eq!(step.detail, None);
+
+        let setup = described("done", "unchecked", Seen::Exists, Some(false));
+        let step = immutable_step(&setup);
+        assert_eq!(step.status, "todo");
+        assert!(
+            step.detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("acme/crates-store has immutable releases off")),
+            "{:?}",
+            step.detail
+        );
+        assert_eq!(step.commands, [PROTECT]);
+        assert_eq!(step.action_url.as_deref(), Some(SETTINGS_URL));
+    }
+
+    #[test]
+    fn immutable_step_unchecked_without_gh() {
+        // gh cannot say, or answers 404 for a repository our Apps see: the server's step, with the commands to check
+        // and turn it on.
         for seen in [Seen::NoGh, Seen::Unknown("HTTP 401".into()), Seen::Missing] {
-            let setup = described("done", seen.clone());
-            let immutable = setup
-                .steps
-                .iter()
-                .find(|s| s.id == "immutable_releases")
-                .unwrap_or_else(|| panic!("no immutable_releases step for {seen:?}"));
-            assert_eq!(immutable.status, "todo", "{seen:?}");
-            assert!(
-                immutable
-                    .detail
-                    .as_deref()
-                    .is_some_and(|d| d.starts_with("Could not check acme/crates-store")),
+            let setup = described("done", "unchecked", seen.clone(), None);
+            let step = immutable_step(&setup);
+            assert_eq!(step.status, "unchecked", "{seen:?}");
+            assert_eq!(step.detail.as_deref(), Some(SERVER_DETAIL), "{seen:?}");
+            assert_eq!(
+                step.commands,
+                ["gh api repos/acme/crates-store/immutable-releases", PROTECT],
                 "{seen:?}"
             );
             assert!(storage_runnable(&setup).is_err(), "{seen:?}");
+            let out = setup.to_string();
+            let want = format!(
+                "  [can't check] Turn on immutable releases in the storage repository\n    {SERVER_DETAIL}\n    \
+                 Run (with your own GitHub login):\n      gh api repos/acme/crates-store/immutable-releases\n      \
+                 {PROTECT}\n    Or open: {SETTINGS_URL}\n"
+            );
+            assert!(out.contains(&want), "{seen:?}:\n{out}");
         }
-        // A 404 where our Apps see nothing yet: missing, and created.
-        let setup = described("todo", Seen::Missing);
-        assert!(!setup.steps.iter().any(|s| s.id == "immutable_releases"));
+        // A 404 where our Apps see nothing yet: missing, and created; the storage repository's step has the commands.
+        let setup = described("todo", "unchecked", Seen::Missing, None);
+        let step = immutable_step(&setup);
+        assert_eq!(step.status, "unchecked");
+        assert!(step.commands.is_empty());
         assert!(storage_runnable(&setup).is_ok());
         assert_eq!(setup.storage.commands.len(), 2);
+    }
+
+    #[test]
+    fn registry_live_with_an_unchecked_step() {
+        let live = |status: &str| {
+            let mut setup = setup_with(vec![
+                step("reader_app", "done"),
+                step("immutable_releases", status),
+            ]);
+            setup.registry_url = Some("https://acme.privatecrates.dev".into());
+            setup
+                .to_string()
+                .contains("The registry is live: https://acme.privatecrates.dev")
+        };
+        assert!(live("done"));
+        assert!(live("unchecked"));
+        assert!(!live("todo"));
     }
 
     fn gh_lines(commands: &[Vec<String>]) -> Vec<String> {
