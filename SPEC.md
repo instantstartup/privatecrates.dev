@@ -122,7 +122,7 @@ Registry name used below: `acme`. Hostname: `acme.privatecrates.dev`.
 ### 3.1 The credential provider: one tool everywhere
 
 Developers and CI use the same `.cargo/config.toml` and plain Cargo commands: `cargo build`, `cargo publish`,
-`cargo yank`. No custom actions or wrapper commands.
+`cargo yank`. Neither developers nor Cargo need a wrapper command.
 
 ```toml
 [registries.acme]
@@ -156,9 +156,9 @@ tokens.
 Installing it: `cargo binstall cargo-credential-privatecrates` on a developer's machine, or `cargo install
 cargo-credential-privatecrates --locked` without cargo-binstall. Prebuilt, checksummed binaries are published with
 every release (`SHA256SUMS`), built by the release workflow with GitHub artifact attestations. In CI, the workflows
-we write download the binary for the runner, pinned to a version, and check it against `SHA256SUMS` and with
-`gh attestation verify` before installing it (`privatecrates_common::install::ci_step`): seconds rather than a
-compile, and no third-party action.
+we write use our composite action (§3.2), which downloads the binary for the runner, pinned to a version, and checks
+it against `SHA256SUMS` and with `gh attestation verify` before installing it: seconds rather than a compile. The
+other way is the same check as a plain-shell step (`privatecrates_common::install::ci_step`).
 
 Other GitHub tokens (`gh auth token`, classic and fine-grained personal access tokens) are still accepted through
 `cargo:token-from-stdout` for compatibility, but documentation steers towards the credential provider, because those
@@ -166,8 +166,16 @@ tokens are usually far broader than we need.
 
 ### 3.2 CI on GitHub Actions
 
-No App to create, no secret to store, and no action of ours: the install step is plain shell (§3.1).
-`cargo install cargo-credential-privatecrates --locked` works too, but compiles for minutes unless cached:
+No App to create and no secret to store. The provider is installed by our composite action
+`instantstartup/privatecrates.dev/actions/install` (`actions/install/action.yml` in this repository), pinned by full
+commit sha, never by tag. It is composite only and uses no other action; it asks for no token or permission beyond
+the job's own `github.token`; and it fails closed: a version or tool outside what it accepts, a runner that isn't
+Linux, a checksum or an attestation that doesn't verify each fail the step before anything is installed. Its
+`version` input is the release without the `v`; its `tool` input is `cargo-credential-privatecrates` (the default),
+`cargo-privatecrates` or `privatecrates-verify`.
+
+It adds no trust: the binary is already trusted by its checksum and by the build attestation of our release workflow
+at that version's tag, and the action is only the script that checks them, readable at the pinned commit.
 
 ```yaml
 permissions:
@@ -175,12 +183,22 @@ permissions:
   contents: read
 steps:
   - uses: actions/checkout@v5
-  - name: Install cargo-credential-privatecrates (checksummed and attested)
-    env: { GH_TOKEN: "${{ github.token }}", VERSION: "0.2.5" }
-    run: |   # the release's archive for this runner, checked against SHA256SUMS and its build attestation
-      …
+  - uses: instantstartup/privatecrates.dev/actions/install@<full commit sha>
+    with: { version: "0.2.10" }
   - run: cargo build --locked
 ```
+
+For organisations that allow no third-party actions, the same check runs as a plain-shell step
+(`privatecrates_common::install::ci_step`):
+
+```yaml
+  - name: Install cargo-credential-privatecrates (checksummed and attested)
+    env: { GH_TOKEN: "${{ github.token }}", VERSION: "0.2.10" }
+    run: |   # the release's archive for this runner, checked against SHA256SUMS and its build attestation
+      …
+```
+
+`cargo install cargo-credential-privatecrates --locked` works too, but compiles for minutes unless cached.
 
 The provider detects Actions from `ACTIONS_ID_TOKEN_REQUEST_URL`, requests an OIDC token with audience
 `https://acme.privatecrates.dev`, and exchanges it at `POST /api/v1/oidc/exchange` for a read-only registry token.

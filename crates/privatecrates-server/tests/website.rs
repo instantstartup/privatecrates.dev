@@ -257,3 +257,53 @@ fn the_website_pins_this_release() {
         "website/src/lib/snippets.ts must pin RELEASE_VERSION = '{version}'"
     );
 }
+
+/// actions/install runs the plain-shell step's check (privatecrates_common::install::ci_step) line for line, is a
+/// composite action using no other action, and takes its inputs only through `env:`.
+#[test]
+fn the_install_action_runs_the_same_check_as_the_shell_step() {
+    let action = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../actions/install/action.yml"),
+    )
+    .unwrap();
+    assert!(
+        action
+            .lines()
+            .map(str::trim)
+            .any(|line| line == "using: composite"),
+        "actions/install/action.yml must be a composite action"
+    );
+    for line in action.lines().map(str::trim) {
+        assert!(
+            !line.starts_with("uses:") && !line.starts_with("- uses:"),
+            "the action must use no other action: {line}"
+        );
+    }
+
+    let (_, script) = action
+        .split_once("run: |\n")
+        .expect("the action has a run: block");
+    assert!(
+        !script.contains("${{"),
+        "inputs must reach the script only through env:"
+    );
+    let script: Vec<&str> = script.lines().map(str::trim).collect();
+
+    let step = privatecrates_common::install::ci_step("$TOOL");
+    let check: Vec<&str> = step
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "cd \"$(mktemp -d)\"")
+        .collect();
+    assert!(check.last().unwrap().starts_with("install -D "));
+    assert!(check.len() >= 9, "{check:?}");
+    // One contiguous run, in order: installing before the checks, or splitting the attestation command from its
+    // continuation line, would install an unchecked binary.
+    assert!(
+        script
+            .windows(check.len())
+            .any(|run| run == check.as_slice()),
+        "actions/install/action.yml must run the shell step's check, in order and uninterrupted:\n{}",
+        check.join("\n")
+    );
+}
