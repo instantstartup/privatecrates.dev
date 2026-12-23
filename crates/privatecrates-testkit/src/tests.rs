@@ -69,6 +69,53 @@ async fn handler_time_counts_the_requests_answered() {
 }
 
 #[tokio::test]
+async fn user_token_calls_count_user_tokens_alone() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let installation = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    let alice = fake.add_user("alice", "ghu_", &[]);
+    let bob = fake.add_user("bob", "ghu_", &[]);
+    get(&fake, "/installation/repositories", &installation).await;
+    get(&fake, "/user", &alice).await;
+    get(&fake, "/user", &bob).await;
+    get(&fake, "/user", &bob).await;
+    assert_eq!(fake.user_token_calls(), 3);
+}
+
+#[tokio::test]
+async fn fail_next_still_answers_once() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    fake.fail_next("/installation/repositories", 502, &[], "bad gateway");
+    let statuses = [
+        get(&fake, "/installation/repositories", &token)
+            .await
+            .status(),
+        get(&fake, "/installation/repositories", &token)
+            .await
+            .status(),
+    ];
+    assert_eq!(statuses, [502, 200]);
+}
+
+#[tokio::test]
+async fn fail_every_answers_until_cleared() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    fake.fail_every("", 503, &[("retry-after", "30")], "down");
+    for _ in 0..3 {
+        let response = get(&fake, "/installation/repositories", &token).await;
+        assert_eq!(response.status(), 503);
+        assert_eq!(header(&response, "retry-after"), "30");
+    }
+    fake.clear_faults();
+    let response = get(&fake, "/installation/repositories", &token).await;
+    assert_eq!(response.status(), 200);
+}
+
+#[tokio::test]
 async fn peak_in_flight_counts_overlapping_requests() {
     let fake = FakeGitHub::start().await;
     let org = fake.add_org("acme", "acme");
