@@ -6,7 +6,7 @@ use std::{path::Path, process::Output};
 
 use common::{Harness, Options};
 use privatecrates_common::TERMS_VERSION;
-use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID};
+use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID};
 use serde_json::{Value, json};
 
 static CLI: std::sync::LazyLock<std::path::PathBuf> =
@@ -358,7 +358,7 @@ async fn an_admin_sets_up_a_registry() {
 }
 
 /// An admin of `globex` signed in, with neither App installed and, as their own `gh` sees it, no storage repository.
-async fn admin_without_storage() -> (Harness, tempfile::TempDir, String) {
+async fn admin_without_storage() -> (Harness, Org, tempfile::TempDir, String) {
     let h = Harness::start().await;
     let globex = h.fake.add_org_without_apps("globex");
     let token = h.fake.add_user("alice", "ghu_", &[]);
@@ -368,12 +368,12 @@ async fn admin_without_storage() -> (Harness, tempfile::TempDir, String) {
     let domain = h.apex("");
     let output = cli(config.path(), &["login", "--domain", &domain]).await;
     assert!(output.status.success(), "{output:?}");
-    (h, config, domain)
+    (h, globex, config, domain)
 }
 
 #[tokio::test]
 async fn setup_create_storage_runs_the_needed_gh_commands() {
-    let (_h, config, domain) = admin_without_storage().await;
+    let (_h, _, config, domain) = admin_without_storage().await;
     let output = cli(
         config.path(),
         &["setup", "globex", "--domain", &domain, "--json"],
@@ -424,7 +424,7 @@ async fn setup_create_storage_runs_the_needed_gh_commands() {
 
 #[tokio::test]
 async fn setup_create_storage_reports_a_failed_gh_call() {
-    let (_h, config, domain) = admin_without_storage().await;
+    let (_h, _, config, domain) = admin_without_storage().await;
     let args = [
         "setup",
         "globex",
@@ -449,7 +449,7 @@ async fn setup_create_storage_reports_a_failed_gh_call() {
 
 #[tokio::test]
 async fn setup_create_storage_runs_nothing_when_gh_cannot_say_whether_the_repository_exists() {
-    let (_h, config, domain) = admin_without_storage().await;
+    let (_h, _, config, domain) = admin_without_storage().await;
     let args = [
         "setup",
         "globex",
@@ -475,15 +475,7 @@ async fn setup_create_storage_runs_nothing_when_gh_cannot_say_whether_the_reposi
 async fn setup_create_storage_runs_nothing_when_gh_cannot_see_a_repository_our_apps_see() {
     // Our Apps see the storage repository; the admin's gh login gets a 404 for it, as GitHub answers an account that
     // cannot read a private repository.
-    let h = Harness::start().await;
-    let globex = h.fake.add_org_without_apps("globex");
-    let token = h.fake.add_user("alice", "ghu_", &[]);
-    h.fake.add_member(&token, &globex, "admin");
-    h.fake.set_device_flow_user(&token);
-    let config = tempfile::tempdir().unwrap();
-    let domain = h.apex("");
-    let output = cli(config.path(), &["login", "--domain", &domain]).await;
-    assert!(output.status.success(), "{output:?}");
+    let (h, globex, config, domain) = admin_without_storage().await;
     h.fake.install_app(&globex, READER_APP_ID);
     h.fake.install_app(&globex, STORAGE_APP_ID);
     gh_sees(config.path(), false, false);
@@ -527,7 +519,7 @@ async fn setup_create_storage_runs_nothing_when_gh_cannot_see_a_repository_our_a
 async fn setup_create_storage_runs_only_what_a_failed_run_left() {
     // The repository is created, then turning on immutable releases fails. Our Apps are not installed, so they cannot
     // see the repository: the admin's own gh says it exists.
-    let (_h, config, domain) = admin_without_storage().await;
+    let (_h, _, config, domain) = admin_without_storage().await;
     let args = [
         "setup",
         "globex",
