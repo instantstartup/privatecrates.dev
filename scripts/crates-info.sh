@@ -3,8 +3,8 @@
 #
 #   sh scripts/crates-info.sh crates-info.txt serde tokio
 #
-# For each crate: its newest version (cargo search), then its rust-version, features and dependencies (cargo info).
-# Both run from an empty temporary directory, as cargo info inside a workspace reports the version the workspace has
+# For each crate, cargo info gives its newest version, with that version's rust-version, features and dependencies.
+# It runs from an empty temporary directory, as cargo info inside a workspace reports the version the workspace has
 # locked rather than the newest. Run it as a temporary check step: see docs/agents/dependencies.md.
 set -eu
 if [ $# -lt 2 ]; then
@@ -28,7 +28,6 @@ export CARGO_TERM_COLOR=never
 for crate in "$@"; do
     {
         echo "== $crate"
-        cargo search --limit 1 "$crate"
         cargo info --verbose "$crate"
         echo
     } >>"$out"
