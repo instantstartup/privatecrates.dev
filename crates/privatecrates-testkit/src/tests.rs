@@ -73,20 +73,23 @@ async fn peak_in_flight_counts_overlapping_requests() {
     let fake = FakeGitHub::start().await;
     let org = fake.add_org("acme", "acme");
     let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
-    // Long enough that every request below is still waiting when the last of them arrives.
-    let delay = Duration::from_millis(300);
-    fake.slow_down("/app/installations", delay);
-    fake.slow_down("/installation/repositories", delay);
+    let hold = fake.hold("/app/installations");
     let jwt = app_jwt(STORAGE_APP_ID);
     let list = || get(&fake, "/app/installations", &jwt);
-    let answers = tokio::join!(
-        list(),
-        list(),
-        list(),
-        list(),
-        list(),
-        get(&fake, "/installation/repositories", &token),
-    );
+    let release = async {
+        hold.until_held(5).await;
+        hold.release();
+    };
+    let (_, answers) = tokio::join!(release, async {
+        tokio::join!(
+            list(),
+            list(),
+            list(),
+            list(),
+            list(),
+            get(&fake, "/installation/repositories", &token),
+        )
+    });
     for status in [
         answers.0.status(),
         answers.1.status(),
@@ -104,7 +107,12 @@ async fn peak_in_flight_counts_overlapping_requests() {
     // Cleared with the calls: only what overlaps afterwards counts.
     fake.clear_calls();
     assert_eq!(fake.peak_in_flight("/app/installations"), 0);
-    let answers = tokio::join!(list(), list());
+    let hold = fake.hold("/app/installations");
+    let release = async {
+        hold.until_held(2).await;
+        hold.release();
+    };
+    let (_, answers) = tokio::join!(release, async { tokio::join!(list(), list()) });
     assert_eq!(answers.0.status(), 200);
     assert_eq!(answers.1.status(), 200);
     assert_eq!(fake.peak_in_flight("/app/installations"), 2);

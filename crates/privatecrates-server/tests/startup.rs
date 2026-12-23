@@ -2,8 +2,6 @@
 
 mod common;
 
-use std::time::Duration;
-
 use common::Harness;
 use privatecrates_server::github::APP_CALL_CONCURRENCY;
 
@@ -16,19 +14,25 @@ async fn app_calls_stay_within_their_bound_while_tenants_load_widely() {
     for i in 1..ORGS {
         h.fake.add_org(&format!("org{i}"), &format!("org{i}"));
     }
-    // The delays only make calls overlap, as GitHub's latency does: the assertions count requests, not time. Each
-    // organisation's first call after its token is slow enough that many organisations' are waiting at once.
-    h.fake.slow_down("/app/", Duration::from_millis(20));
-    h.fake
-        .slow_down("/installation/repositories", Duration::from_millis(200));
+    // Token mints are held until as many as the App's bound wait at once, then each organisation's first call after
+    // its token until more organisations than that wait at once: overlap by events, never by time.
+    let mints = h.fake.hold("/access_tokens");
+    let loads = h.fake.hold("/installation/repositories");
+    let release = async {
+        mints.until_held(APP_CALL_CONCURRENCY).await;
+        mints.release();
+        loads.until_held(APP_CALL_CONCURRENCY + 1).await;
+        loads.release();
+    };
 
-    h.state.discover().await.unwrap();
+    let (discovered, ()) = tokio::join!(h.state.discover(), release);
+    discovered.unwrap();
 
     assert_eq!(h.state.tenants.all().unwrap().len(), ORGS);
     let app = h.fake.peak_in_flight("/app/");
-    assert!(
-        app <= APP_CALL_CONCURRENCY,
-        "{app} App calls at once, past {APP_CALL_CONCURRENCY}"
+    assert_eq!(
+        app, APP_CALL_CONCURRENCY,
+        "App calls at once: the bound filled and never passed"
     );
     let tenants = h.fake.peak_in_flight("/installation/repositories");
     assert!(

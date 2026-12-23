@@ -222,6 +222,49 @@ struct World {
     flights: BTreeMap<u64, Flight>,
     /// Orders every request's start and end, so that each key of `flights` is unique and survives a clear.
     flight_clock: u64,
+    /// Gates set with [`FakeGitHub::hold`]; a released one holds nothing more.
+    holds: Vec<std::sync::Arc<HoldGate>>,
+}
+
+struct HoldGate {
+    path_part: String,
+    /// How many requests have reached the gate.
+    held: tokio::sync::watch::Sender<usize>,
+    released: tokio::sync::watch::Sender<bool>,
+}
+
+impl HoldGate {
+    fn is_released(&self) -> bool {
+        *self.released.borrow()
+    }
+}
+
+/// Requests whose path contains a part, kept waiting at the fake until [`Hold::release`] or the hold is dropped, so a
+/// test makes them overlap by events rather than by time. Made by [`FakeGitHub::hold`].
+pub struct Hold(std::sync::Arc<HoldGate>);
+
+impl Hold {
+    /// Waits until at least `requests` requests are held at once: none passes the gate before it is released.
+    pub async fn until_held(&self, requests: usize) {
+        let mut held = self.0.held.subscribe();
+        // The gate keeps its sender, so the channel can't close while `self` lives.
+        drop(
+            held.wait_for(|&n| n >= requests)
+                .await
+                .expect("the hold's gate lives"),
+        );
+    }
+
+    /// Lets every request held go on, and every later one pass.
+    pub fn release(&self) {
+        self.0.released.send_replace(true);
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 struct Flight {
@@ -733,6 +776,20 @@ impl FakeGitHub {
                 .collect(),
             body: body.into(),
         });
+    }
+
+    /// Every request whose path contains `path_part` waits at the fake, counted as in flight, until the returned hold
+    /// is released or dropped.
+    pub fn hold(&self, path_part: &str) -> Hold {
+        let gate = std::sync::Arc::new(HoldGate {
+            path_part: path_part.into(),
+            held: tokio::sync::watch::Sender::new(0),
+            released: tokio::sync::watch::Sender::new(false),
+        });
+        let mut w = self.world();
+        w.holds.retain(|gate| !gate.is_released());
+        w.holds.push(std::sync::Arc::clone(&gate));
+        Hold(gate)
     }
 
     /// Every request whose path contains `path_part` takes `delay` longer to answer, from now on.
@@ -1680,7 +1737,7 @@ async fn record_call(
     next: axum::middleware::Next,
 ) -> Response {
     let call = format!("{} {}", request.method(), request.uri().path());
-    let (allowed, fault, delay, began) = {
+    let (allowed, fault, delay, began, gates) = {
         let mut w = fake.world();
         w.calls.push(call);
         let mut allowed = None;
@@ -1718,9 +1775,28 @@ async fn record_call(
                 ended: None,
             },
         );
-        (allowed, fault, delay, began)
+        let gates: Vec<_> = w
+            .holds
+            .iter()
+            .filter(|gate| path.contains(&gate.path_part) && !gate.is_released())
+            .cloned()
+            .collect();
+        for gate in &gates {
+            gate.held.send_modify(|held| *held += 1);
+        }
+        (allowed, fault, delay, began, gates)
     };
     let _in_flight = InFlight { fake: &fake, began };
+    for gate in gates {
+        let mut released = gate.released.subscribe();
+        // `gate` keeps the sender, so the channel can't close.
+        drop(
+            released
+                .wait_for(|&released| released)
+                .await
+                .expect("a hold's gate lives"),
+        );
+    }
     tokio::time::sleep(delay).await;
     let answering = Instant::now();
     let mut response = match fault {
