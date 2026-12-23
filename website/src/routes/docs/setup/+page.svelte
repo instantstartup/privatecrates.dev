@@ -125,8 +125,8 @@
 <CodeBlock caption="Cargo.toml" code={dependency('acme')} />
 <p>
 	The first time Cargo needs a token, the provider prints a code and opens GitHub’s device sign-in. Approve it
-	in the browser and you are done: the refresh token goes into your operating system’s keyring
-	(<a href="#per-os">where, on each OS</a>), and the 8-hour access token is refreshed silently from then on.
+	in the browser and you are done: the refresh token goes into your operating system’s keyring, and the 8-hour
+	access token is refreshed silently from then on. <a href="#per-os">Where each OS keeps it</a> is below.
 </p>
 <CodeBlock caption="shell" code={loginCommands('acme')} />
 
@@ -171,8 +171,8 @@
 			<tr>
 				<th scope="row">Without a keyring</th>
 				<td>
-					<code>credentials.json</code> in the config directory, readable only by you, with a note on
-					stderr: the usual case over SSH, in containers and in WSL
+					<code>credentials.json</code> in the config directory, readable only by you, with a note on stderr: the
+					usual case over SSH, in containers and in WSL
 				</td>
 				<td><code>credentials.json</code> in the config directory, readable only by you</td>
 				<td><code>credentials.json</code> in the config directory, in your own profile</td>
