@@ -1145,7 +1145,7 @@ mod tests {
         let checks = project_checks(Some(&project), &packages, remote, &["acme"], &init);
         let repository = checks.iter().find(|c| c.check == "repository").unwrap();
         assert_eq!(repository.fix.as_deref(), Some("init acme"));
-        assert!(checks.iter().any(|c| c.check == "packaging"));
+        assert!(checks.iter().any(|c| c.check == "package"));
     }
 
     #[test]
