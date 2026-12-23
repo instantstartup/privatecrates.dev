@@ -1532,7 +1532,10 @@ mod tests {
             (
                 vec![
                     step("settings", "done"),
-                    plan("todo", "6 members: billing is not set up on this server."),
+                    plan(
+                        "todo",
+                        "6 members: billing is not set up on this server, so the registry keeps working.",
+                    ),
                 ],
                 true,
             ),
@@ -1588,7 +1591,10 @@ mod tests {
                 note.starts_with("acme has not accepted the current terms (1). "),
                 "{ids:?}: {note}"
             );
-            for text in [note, &out] {
+            // The Plan step's detail is the server's sentence, passed through; only the terms text
+            // is the CLI's own claim.
+            let terms = &out[out.find("\n  Terms (1): ").unwrap()..];
+            for text in [note.as_str(), terms] {
                 assert_eq!(
                     text.contains("see the Plan step"),
                     needs_action,
