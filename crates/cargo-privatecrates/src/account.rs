@@ -753,10 +753,9 @@ fn describe(
     let mut notes = Vec::new();
     if settings_done && !onboarding.terms.accepted {
         notes.push(format!(
-            "{org} has not accepted the current terms ({}). The registry keeps working, reads and publishing \
-             included; an admin reads them at {} and runs: {}",
+            "{org} has not accepted the current terms ({}). {} {}",
             onboarding.terms.version,
-            onboarding.terms.url,
+            terms_pending(&onboarding.terms, plan_needs_action(&steps)),
             cli(format!("terms {org} --accept {}", onboarding.terms.version))
         ));
     }
@@ -771,6 +770,27 @@ fn describe(
         domain_flag: domain.flag(),
         performed,
         storage,
+    }
+}
+
+/// Whether the plan step asks an admin to act. A plan step to do says nothing of what the registry can still do: it
+/// may be working (billing off), reading only, or stopped.
+fn plan_needs_action(steps: &[Step]) -> bool {
+    steps.iter().any(|s| s.id == "plan" && !s.done())
+}
+
+/// What to tell an admin whose organisation has a registry but has not accepted the current terms, after whatever
+/// says so, ending where the command that accepts them follows.
+fn terms_pending(terms: &Terms, plan_needs_action: bool) -> String {
+    let url = &terms.url;
+    if plan_needs_action {
+        format!(
+            "Its plan needs an admin: see the Plan step. An admin reads the terms at {url}, then runs:"
+        )
+    } else {
+        format!(
+            "The registry keeps working, reads and publishing included; an admin reads them at {url}, then runs:"
+        )
     }
 }
 
@@ -846,9 +866,9 @@ impl std::fmt::Display for Setup {
             (true, _) => writeln!(f, "\n  Terms ({version}): accepted, {url}")?,
             (false, Some(_)) => writeln!(
                 f,
-                "\n  Terms ({version}): not accepted yet. The registry keeps working, reads and publishing \
-                 included; an admin reads them at {url}, then runs:\n      \
-                 cargo privatecrates terms {org} --accept {version}{}",
+                "\n  Terms ({version}): not accepted yet. {}\n      cargo privatecrates terms {org} --accept \
+                 {version}{}",
+                terms_pending(&self.terms, plan_needs_action(&self.steps)),
                 self.domain_flag
             )?,
             (false, None) => writeln!(
@@ -1440,6 +1460,102 @@ mod tests {
         ] {
             let out = setup_with(vec![step]).to_string();
             assert!(!out.contains("Warning:"), "{out}");
+        }
+    }
+
+    #[test]
+    fn terms_note_points_at_a_todo_plan_step_and_otherwise_says_the_registry_keeps_working() {
+        let plan = |status: &str, detail: &str| Step {
+            detail: Some(detail.into()),
+            ..step("plan", status)
+        };
+        // (steps, plan needs action)
+        let cases = [
+            (
+                vec![
+                    step("settings", "done"),
+                    plan("todo", "6 members: an admin must accept the terms"),
+                ],
+                true,
+            ),
+            // Billing off: the step is to do while the registry works, so the note claims neither.
+            (
+                vec![
+                    step("settings", "done"),
+                    plan("todo", "6 members: billing is not set up on this server."),
+                ],
+                true,
+            ),
+            (vec![step("settings", "done")], false),
+            (
+                vec![
+                    step("settings", "done"),
+                    plan("done", "Free: 3 of 5 members"),
+                ],
+                false,
+            ),
+        ];
+        for (steps, needs_action) in cases {
+            let ids: Vec<String> = steps
+                .iter()
+                .map(|s| format!("{}:{}", s.id, s.status))
+                .collect();
+            let onboarding = Onboarding {
+                org: Org {
+                    id: 1,
+                    login: "acme".into(),
+                },
+                steps,
+                suggested_slug: "acme".into(),
+                terms: Terms {
+                    version: "1".into(),
+                    url: "https://privatecrates.dev/terms".into(),
+                    accepted: false,
+                },
+                verifier: None,
+            };
+            let setup = describe(
+                &Domain::default(),
+                onboarding,
+                Vec::new(),
+                "acme/crates-store",
+                Seen::Exists,
+                Some(true),
+            );
+            let [note] = setup.notes.as_slice() else {
+                panic!("{ids:?}: notes {:?}", setup.notes);
+            };
+            let out = setup.to_string();
+            assert!(
+                out.contains("then runs:\n      cargo privatecrates terms acme --accept 1"),
+                "{ids:?}: {out}"
+            );
+            assert!(
+                out.contains("\n  Terms (1): not accepted yet. "),
+                "{ids:?}: {out}"
+            );
+            assert!(
+                note.starts_with("acme has not accepted the current terms (1). "),
+                "{ids:?}: {note}"
+            );
+            for text in [note, &out] {
+                assert_eq!(
+                    text.contains("see the Plan step"),
+                    needs_action,
+                    "{ids:?}: {text}"
+                );
+                assert_eq!(
+                    text.contains("keeps working"),
+                    !needs_action,
+                    "{ids:?}: {text}"
+                );
+                assert!(!text.contains("stopped"), "{ids:?}: {text}");
+                assert_eq!(text.matches("(1)").count(), 1, "{ids:?}: {text}");
+                assert!(
+                    text.contains("cargo privatecrates terms acme --accept 1"),
+                    "{ids:?}: {text}"
+                );
+            }
         }
     }
 }
