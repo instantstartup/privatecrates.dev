@@ -758,11 +758,10 @@ fn describe(
     }
     let mut notes = Vec::new();
     if settings_done && !onboarding.terms.accepted {
-        notes.push(terms_pending(
-            org,
-            &onboarding.terms,
-            plan_needs_action(&steps),
-            &cli(format!("terms {org} --accept {}", onboarding.terms.version)),
+        notes.push(format!(
+            "{} {}",
+            terms_pending(org, &onboarding.terms, plan_needs_action(&steps)),
+            cli(format!("terms {org} --accept {}", onboarding.terms.version))
         ));
     }
     Setup {
@@ -785,19 +784,19 @@ fn plan_needs_action(steps: &[Step]) -> bool {
     steps.iter().any(|s| s.id == "plan" && !s.done())
 }
 
-/// What to tell an admin whose organisation has a registry but has not accepted the current terms; `accept` is the
-/// command that accepts them.
-fn terms_pending(org: &str, terms: &Terms, plan_needs_action: bool, accept: &str) -> String {
+/// What to tell an admin whose organisation has a registry but has not accepted the current terms, ending where the
+/// command that accepts them follows.
+fn terms_pending(org: &str, terms: &Terms, plan_needs_action: bool) -> String {
     let Terms { version, url, .. } = terms;
     if plan_needs_action {
         format!(
             "{org} has not accepted the current terms ({version}), and its plan needs an admin: see the Plan step. \
-             An admin reads the terms at {url} and runs: {accept}"
+             An admin reads the terms at {url}, then runs:"
         )
     } else {
         format!(
             "{org} has not accepted the current terms ({version}). The registry keeps working, reads and publishing \
-             included; an admin reads them at {url} and runs: {accept}"
+             included; an admin reads them at {url}, then runs:"
         )
     }
 }
@@ -873,16 +872,9 @@ impl std::fmt::Display for Setup {
             (true, _) => writeln!(f, "\n  Terms ({version}): accepted, {url}")?,
             (false, Some(_)) => writeln!(
                 f,
-                "\n  Terms: {}",
-                terms_pending(
-                    org,
-                    &self.terms,
-                    plan_needs_action(&self.steps),
-                    &format!(
-                        "cargo privatecrates terms {org} --accept {version}{}",
-                        self.domain_flag
-                    ),
-                )
+                "\n  Terms ({version}): {}\n      cargo privatecrates terms {org} --accept {version}{}",
+                terms_pending(org, &self.terms, plan_needs_action(&self.steps)),
+                self.domain_flag
             )?,
             (false, None) => writeln!(
                 f,
@@ -1435,6 +1427,10 @@ mod tests {
                 panic!("{ids:?}: notes {:?}", setup.notes);
             };
             let out = setup.to_string();
+            assert!(
+                out.contains("then runs:\n      cargo privatecrates terms acme --accept 1"),
+                "{ids:?}: {out}"
+            );
             for text in [note, &out] {
                 assert_eq!(
                     text.contains("see the Plan step"),
