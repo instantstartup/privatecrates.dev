@@ -221,7 +221,7 @@ dependencies = [
  "http",
  "log",
  "miette",
- "opentelemetry 0.33.0",
+ "opentelemetry",
  "opentelemetry-appender-log",
  "opentelemetry-appender-tracing",
  "opentelemetry-aws",
@@ -256,7 +256,7 @@ version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f32389739f69d14f1d7c358814ad7e932830ed0ad6cf37b5b582f401521c1667"
 dependencies = [
- "opentelemetry 0.33.0",
+ "opentelemetry",
  "opentelemetry-proto",
  "opentelemetry_sdk",
  "owo-colors",
@@ -2289,20 +2289,6 @@ checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
 
 [[package]]
 name = "opentelemetry"
-version = "0.32.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0142c63252a9e054e68a4c61a5778f7b14f576274d593f8ce883d191a099682"
-dependencies = [
- "futures-core",
- "futures-sink",
- "js-sys",
- "pin-project-lite",
- "thiserror",
- "tracing",
-]
-
-[[package]]
-name = "opentelemetry"
 version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6cdb0b1b267eb9db3331b434ed9ddab10d50e280a9adf9d13e5233e2002b61b5"
@@ -2322,7 +2308,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2fbe3a7e83e9dd396940a76a3cb106797f32dd5be82457416bc8289f44327791"
 dependencies = [
  "log",
- "opentelemetry 0.33.0",
+ "opentelemetry",
 ]
 
 [[package]]
@@ -2331,7 +2317,7 @@ version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2b304e8d8f11326ba366a99ca5c7aaf7cd397b67268a332437175aeb42a40db"
 dependencies = [
- "opentelemetry 0.33.0",
+ "opentelemetry",
  "tracing",
  "tracing-core",
  "tracing-subscriber",
@@ -2344,7 +2330,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b209f400fc7add8c3990203990f401a9fb0d2388b3c905609e1fab1faf875e0"
 dependencies = [
  "http",
- "opentelemetry 0.33.0",
+ "opentelemetry",
  "opentelemetry_sdk",
 ]
 
@@ -2357,7 +2343,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "http",
- "opentelemetry 0.33.0",
+ "opentelemetry",
  "reqwest",
 ]
 
@@ -2369,7 +2355,7 @@ checksum = "699a67345e21962a231955b9059a157e428b219fa5df8efe11f08346fb23a344"
 dependencies = [
  "http",
  "httpdate",
- "opentelemetry 0.33.0",
+ "opentelemetry",
  "opentelemetry-http",
  "opentelemetry-proto",
  "opentelemetry_sdk",
@@ -2389,7 +2375,7 @@ checksum = "25da1ac11a0aeccf38d7f77ee0348715adaf8340f65ad46c94a02c6b20e2f65d"
 dependencies = [
  "base64 0.22.1",
  "const-hex",
- "opentelemetry 0.33.0",
+ "opentelemetry",
  "opentelemetry_sdk",
  "prost",
  "serde",
@@ -2406,7 +2392,7 @@ dependencies = [
  "futures-channel",
  "futures-executor",
  "futures-util",
- "opentelemetry 0.33.0",
+ "opentelemetry",
  "percent-encoding",
  "portable-atomic",
  "rand 0.9.5",
@@ -2599,7 +2585,7 @@ dependencies = [
  "log",
  "miette",
  "moka",
- "opentelemetry 0.32.0",
+ "opentelemetry",
  "privatecrates-common",
  "privatecrates-testkit",
  "privatecrates-verify",
