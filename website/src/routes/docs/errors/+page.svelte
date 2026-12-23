@@ -3,6 +3,7 @@
 	import { api, ApiError, type CatalogEntry } from '$lib/api';
 	import Callout from '$lib/components/Callout.svelte';
 	import Seo from '$lib/components/Seo.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 
 	let entries = $state<CatalogEntry[] | null>(null);
 	let failure = $state<string | null>(null);
@@ -89,7 +90,7 @@
 			No error codes match “{query}”. Try part of the code, such as <code>auth</code> or <code>publish</code>.
 		</p>
 	{:else}
-		<div class="table-scroll">
+		<TableScroll label="Error codes">
 			<table>
 				<thead>
 					<tr>
@@ -112,7 +113,7 @@
 					{/each}
 				</tbody>
 			</table>
-		</div>
+		</TableScroll>
 	{/if}
 {/if}
 

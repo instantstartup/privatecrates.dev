@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Seo from '$lib/components/Seo.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 	import Lighthouse from '$lib/illustrations/Lighthouse.svelte';
 
 	const threats = [
@@ -54,7 +55,7 @@
 </ul>
 
 <h2 id="threats">Threats and outcomes</h2>
-<div class="table-scroll">
+<TableScroll label="Threats and outcomes">
 	<table>
 		<thead>
 			<tr><th scope="col">Threat</th><th scope="col">Outcome</th></tr>
@@ -65,7 +66,7 @@
 			{/each}
 		</tbody>
 	</table>
-</div>
+</TableScroll>
 
 <h2 id="lost-device">A lost or stolen device</h2>
 <p>
@@ -146,7 +147,7 @@
 	A caller may do what GitHub allows them to do on the repository that owns a crate: read it to use the crate,
 	push to it to publish or yank. Two GitHub Apps keep our own access narrow:
 </p>
-<div class="table-scroll">
+<TableScroll label="GitHub App permissions">
 	<table>
 		<thead>
 			<tr><th scope="col">App</th><th scope="col">Installed on</th><th scope="col">Permissions</th></tr>
@@ -162,7 +163,7 @@
 			</tr>
 		</tbody>
 	</table>
-</div>
+</TableScroll>
 <p>
 	Neither App has repository administration, so neither can turn immutable releases off. Removing someone from
 	your organisation or a team reaches us by webhook and cuts off their access within seconds. A crate someone

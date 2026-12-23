@@ -3,6 +3,7 @@
 	import { legalDocuments } from '$lib/legal/docs';
 	import { GA_TARGET, PREVIEW, TERMS_PATH } from '$lib/site';
 	import type { TocItem } from '$lib/components/Toc.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 	import TocLayout from '$lib/components/TocLayout.svelte';
 	import Lighthouse from '$lib/illustrations/Lighthouse.svelte';
 	import { SECURITY_EMAIL, STATUS_URL, subprocessors } from '$lib/trust';
@@ -172,7 +173,7 @@
 			<p>Logs are kept at Railway and at Grafana Cloud for 30 days at the most, then deleted.</p>
 
 			<h2 id="where-it-runs">Where it runs</h2>
-			<div class="table-scroll">
+			<TableScroll label="Where it runs">
 				<table>
 					<thead>
 						<tr><th scope="col">Part</th><th scope="col">Runs on</th></tr>
@@ -227,7 +228,7 @@
 						</tr>
 					</tbody>
 				</table>
-			</div>
+			</TableScroll>
 
 			<h2 id="subprocessors">Subprocessors</h2>
 			<p>
@@ -237,7 +238,7 @@
 				paid for, and nothing more is charged. An urgent replacement, after a failure or a breach, may happen
 				at once, with notice as soon as we can give it.
 			</p>
-			<div class="table-scroll">
+			<TableScroll label="Subprocessors">
 				<table class="subprocessors table-cards">
 					<thead>
 						<tr>
@@ -258,7 +259,7 @@
 						{/each}
 					</tbody>
 				</table>
-			</div>
+			</TableScroll>
 			<h3 id="dependencies">When a service we depend on fails</h3>
 			<p>
 				PrivateCrates runs on these services and cannot work without them, GitHub above all: it stores every
@@ -376,7 +377,7 @@
 					plan next, in order.
 				{/if}
 			</p>
-			<div class="table-scroll">
+			<TableScroll label={roadmapTitle}>
 				<table class="roadmap table-cards">
 					<thead>
 						<tr>
@@ -395,7 +396,7 @@
 						{/each}
 					</tbody>
 				</table>
-			</div>
+			</TableScroll>
 
 			<h2 id="incidents">Incident response</h2>
 			<ul>

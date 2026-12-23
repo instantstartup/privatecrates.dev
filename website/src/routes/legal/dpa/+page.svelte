@@ -4,6 +4,7 @@
 	import DraftBanner from '$lib/components/DraftBanner.svelte';
 	import LegalMeta from '$lib/components/LegalMeta.svelte';
 	import Seo from '$lib/components/Seo.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 	import { DPA_DOC } from '$lib/legal/docs';
 	import type { TocItem } from '$lib/components/Toc.svelte';
 	import TocLayout from '$lib/components/TocLayout.svelte';
@@ -70,7 +71,7 @@
 			</p>
 
 			<h2 id="processing">2. Processing details</h2>
-			<div class="table-scroll">
+			<TableScroll label="Processing details">
 				<table>
 					<tbody>
 						<tr>
@@ -111,7 +112,7 @@
 						</tr>
 					</tbody>
 				</table>
-			</div>
+			</TableScroll>
 
 			<h2 id="obligations">3. Processor obligations</h2>
 			<ul>
@@ -144,7 +145,7 @@
 					The processor puts data protection obligations on each subprocessor that are no less protective than this
 					agreement, and remains liable to the customer for its subprocessors’ performance of them.{/if}
 			</p>
-			<div class="table-scroll">
+			<TableScroll label="Subprocessors">
 				<table class="table-cards">
 					<thead>
 						<tr>
@@ -163,7 +164,7 @@
 						{/each}
 					</tbody>
 				</table>
-			</div>
+			</TableScroll>
 			<p>
 				GitHub stores the customer’s crates in the customer’s own organisation, under the customer’s own
 				agreement with GitHub, so for that storage GitHub is the customer’s own processor. GitHub is listed as

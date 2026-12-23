@@ -2,6 +2,7 @@
 	import Callout from '$lib/components/Callout.svelte';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import Seo from '$lib/components/Seo.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 	import { FREE_MEMBER_LIMIT, PREVIEW, TERMS_PATH, TERMS_VERSION, TRIAL_MONTHS } from '$lib/site';
 	import {
 		cli,
@@ -124,7 +125,7 @@
 	</code>). Four moments need you: approving the agent’s sign-in, installing each of the two GitHub Apps, and
 	accepting the <a href={TERMS_PATH}>terms</a> on behalf of your organisation.
 </p>
-<div class="table-scroll">
+<TableScroll label="What the agent does, and what needs you">
 	<table>
 		<thead>
 			<tr><th scope="col">Step</th><th scope="col">Who</th><th scope="col">How</th></tr>
@@ -139,7 +140,7 @@
 			{/each}
 		</tbody>
 	</table>
-</div>
+</TableScroll>
 
 <h2 id="prompts">The prompts</h2>
 <p>

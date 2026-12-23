@@ -2,6 +2,7 @@
 	import Callout from '$lib/components/Callout.svelte';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import Seo from '$lib/components/Seo.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 	import { cli, verifyWorkflow } from '$lib/snippets';
 
 	const output = `Verified: nothing to report.`;
@@ -81,7 +82,7 @@
 </Callout>
 
 <h2 id="options">Options</h2>
-<div class="table-scroll">
+<TableScroll label="Options">
 	<table>
 		<thead>
 			<tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Purpose</th></tr>
@@ -109,4 +110,4 @@
 			<tr><td><code>--json</code></td><td>off</td><td>Print findings as JSON.</td></tr>
 		</tbody>
 	</table>
-</div>
+</TableScroll>

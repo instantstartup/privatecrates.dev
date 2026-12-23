@@ -10,6 +10,7 @@
 		type Risk
 	} from '$lib/api';
 	import Callout from '$lib/components/Callout.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 	import ErrorNotice from './ErrorNotice.svelte';
 	import { formatDateTime, plural } from './format';
 
@@ -275,7 +276,7 @@
 				</p>
 			{:else}
 				<p class="sub">From each crate’s owners file. Changing it is a commit to your storage repository.</p>
-				<div class="table-scroll">
+				<TableScroll label="Who can publish">
 					<table>
 						<thead>
 							<tr>
@@ -306,7 +307,7 @@
 							{/each}
 						</tbody>
 					</table>
-				</div>
+				</TableScroll>
 			{/if}
 		</section>
 
@@ -349,7 +350,7 @@
 				{#if auditError}
 					<ErrorNotice error={auditError} title="That page of the audit log could not be loaded" />
 				{/if}
-				<div class="table-scroll">
+				<TableScroll label="Audit log">
 					<table class="audit">
 						<thead>
 							<tr>
@@ -386,7 +387,7 @@
 							{/each}
 						</tbody>
 					</table>
-				</div>
+				</TableScroll>
 				<nav class="pager" aria-label="Audit log pages">
 					<button
 						class="btn btn-quiet"
