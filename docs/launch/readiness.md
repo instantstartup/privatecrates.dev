@@ -4,7 +4,8 @@ Audit of 22 October 2026, ticket PC-27. On 22 October 2026 the founder decided t
 off, free up to 5 members, then USD 10 a member a month, at most USD 100. This audit was done from the code, the
 tests and the docs on `dev` at 8362886. Nothing was checked against the live site from here, so what only the live
 site can show is a step in [walkthrough.md](walkthrough.md). The founder's own steps are in
-[founder-steps.md](founder-steps.md).
+[founder-steps.md](founder-steps.md). Each journey a person takes through the product, step by step with its waits and
+errors, is in [journeys.md](journeys.md).
 
 Brought up to date on 23 December 2026 against the code on `dev` at 5358855: the "Launch blockers" table, the
 launch order, every row of "Findings by area" (each file, function and test it names exists on `dev` under that
