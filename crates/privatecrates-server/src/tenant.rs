@@ -119,7 +119,7 @@ pub struct Tenant {
 /// App's own calls, held to `github::APP_CALL_CONCURRENCY`, are the limit (docs/load-test.md). With
 /// [`BLOB_CONCURRENCY`] files each, at most 256 GitHub requests are in flight from loads and refreshes, half the
 /// requests the server itself takes at once, so a refresh running beside serving keeps to a share it can afford.
-pub const TENANT_CONCURRENCY: usize = 32;
+pub const TENANT_CONCURRENCY: usize = 64;
 /// How many of one registry's files are fetched at once.
 const BLOB_CONCURRENCY: usize = 8;
 
