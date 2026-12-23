@@ -53,7 +53,8 @@ package the project doesn't name, when the update leaves it where it was: commit
 version in `package.json` first, then run `corepack pnpm install --lockfile-only --ignore-scripts` the same way.
 
 When an update makes `pnpm run lint` fail on formatting, the same kind of step installs as the probe does, runs
-`corepack pnpm exec prettier --write .` and yields the files it formats, named one by one. The update, overrides and
-prettier steps have not been run yet: the first lane to run one notes here that it works.
+`corepack pnpm exec prettier --write .` and yields the files it formats, named one by one. The prettier step has been
+run (on one named file, which it wrote back): it is also the way to fix any `prettier --check` failure in `website`.
+The update and overrides steps have not been run yet: the first lane to run one notes here that it works.
 
 The repository is public: the step, the commits and the pull request name the package and versions, not why.
