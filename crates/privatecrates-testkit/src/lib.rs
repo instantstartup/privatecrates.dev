@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 mod messages;
 pub mod stripe;
 
-pub use messages::next_step;
+pub use messages::{assert_next_steps, next_step};
 
 /// An RSA key generated for this test run: never written to disk or committed, so there is no key to leak or to
 /// trip secret scanners.

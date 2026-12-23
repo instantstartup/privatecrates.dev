@@ -74,6 +74,59 @@ pub fn next_step(message: &str) -> Result<(), &'static str> {
     }
 }
 
+/// Checks an error type's messages against [`next_step`]: every name in `variants` has an example, every example not
+/// in `exempt` names a next step, and every exempt name is still a variant. `examples` pairs each example's variant
+/// name with its text; [`error_variants!`](crate::error_variants) gives the names. Panics naming each variant that
+/// fails, with its text.
+pub fn assert_next_steps(variants: &[&str], examples: &[(&str, String)], exempt: &[(&str, &str)]) {
+    let mut failures = Vec::new();
+    for name in variants {
+        if !examples.iter().any(|(example, _)| example == name) {
+            failures.push(format!("{name}: no example; add one to examples()"));
+        }
+    }
+    for (name, _) in exempt {
+        if !variants.contains(name) {
+            failures.push(format!(
+                "{name} is exempt but is not a variant; remove it from EXEMPT"
+            ));
+        }
+    }
+    for (name, text) in examples {
+        if exempt.iter().any(|(exempt, _)| exempt == name) {
+            continue;
+        }
+        if let Err(why) = next_step(text) {
+            failures.push(format!("{name}: {why}: \"{text}\""));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "these errors do not say what to do next:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Defines `VARIANTS`, the names of an error enum's variants, and `fn variant(&Enum) -> &'static str`, by a match with
+/// no wildcard arm: a new variant does not compile until it is named here, and [`assert_next_steps`] then wants an
+/// example of it.
+///
+/// ```ignore
+/// privatecrates_testkit::error_variants!(Error; Declined, Refused);
+/// ```
+#[macro_export]
+macro_rules! error_variants {
+    ($enum:ident; $($variant:ident),+ $(,)?) => {
+        const VARIANTS: &[&str] = &[$(stringify!($variant)),+];
+
+        fn variant(error: &$enum) -> &'static str {
+            match error {
+                $($enum::$variant { .. } => stringify!($variant),)+
+            }
+        }
+    };
+}
+
 fn names_a_step(clause: &str) -> bool {
     let clause = clause.to_lowercase();
     NO_STEP_NEEDED.iter().any(|phrase| clause.contains(phrase))
@@ -111,6 +164,55 @@ mod tests {
         ] {
             assert_eq!(next_step(message).is_ok(), expected, "{message}");
         }
+    }
+
+    #[derive(Debug)]
+    enum Sample {
+        Told,
+        Untold(&'static str),
+    }
+
+    crate::error_variants!(Sample; Told, Untold);
+
+    fn checked(examples: &[Sample], exempt: &[(&str, &str)]) -> Result<(), String> {
+        let examples: Vec<_> = examples
+            .iter()
+            .map(|e| {
+                let text = match e {
+                    Sample::Told => "it failed; run it again".to_owned(),
+                    Sample::Untold(text) => (*text).to_owned(),
+                };
+                (variant(e), text)
+            })
+            .collect();
+        std::panic::catch_unwind(|| assert_next_steps(VARIANTS, &examples, exempt))
+            .map_err(|panic| panic.downcast_ref::<String>().cloned().unwrap_or_default())
+    }
+
+    #[test]
+    fn every_variant_needs_an_example_with_a_next_step() {
+        assert_eq!(
+            checked(&[Sample::Told, Sample::Untold("it failed; check it")], &[]),
+            Ok(())
+        );
+        let missing = checked(&[Sample::Told], &[]).unwrap_err();
+        assert!(missing.contains("Untold: no example"), "{missing}");
+        let untold = checked(&[Sample::Told, Sample::Untold("it failed")], &[]).unwrap_err();
+        assert!(untold.contains("Untold: it has no clause"), "{untold}");
+        assert!(untold.contains("\"it failed\""), "{untold}");
+        assert_eq!(
+            checked(
+                &[Sample::Told, Sample::Untold("it failed")],
+                &[("Untold", "its text comes from elsewhere")]
+            ),
+            Ok(())
+        );
+        let stale =
+            checked(&[Sample::Told, Sample::Untold("x; see y")], &[("Gone", "")]).unwrap_err();
+        assert!(
+            stale.contains("Gone is exempt but is not a variant"),
+            "{stale}"
+        );
     }
 
     #[test]
