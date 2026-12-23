@@ -61,7 +61,7 @@ ${fence(installCli)}
 
 ${fence(cliUsage)}
 
-- \`login\` / \`logout\`: GitHub's device flow for the reader App. The token is stored in the operating system's keyring, shared with the credential provider. \`login --no-wait\` prints the link and code and exits; \`login --finish\` then waits for the approval.
+- \`login\` / \`logout\`: GitHub's device flow for the reader App. The token is stored in the operating system's keyring (or, with no keyring or with \`PRIVATECRATES_CREDENTIAL_STORE=file\`, in \`credentials.json\` in the config directory; see /docs/setup#per-os), shared with the credential provider. \`login --no-wait\` prints the link and code and exits; \`login --finish\` then waits for the approval.
 - \`setup <org>\`: prints the organisation's set-up checklist, each step's status (\`done\`, \`todo\`, \`blocked\` or \`unchecked\`) and, where a person must act, the link. \`--slug <name> --accept-terms <version>\` saves the registry name, once an admin has accepted the terms (without \`--accept-terms\` it prints the terms URL and the flag to add, and exits non-zero)${trialFlag}; \`--json\` prints the checklist as JSON.
 - \`terms <org> --accept <version>\`: records an admin's acceptance of the current terms for a registry created before them.
 - \`init --registry <name>\`: run in a crate repository or workspace. Adds the registry to \`.cargo/config.toml\`, sets \`package.repository\` from the git remote where missing, and writes \`.github/workflows/publish.yml\` (unless \`--no-workflow\`). It shows the plan and asks before writing; without a terminal it only prints the plan and exits non-zero. \`--dry-run\` prints the plan; \`--yes\` applies it without asking. Idempotent.
