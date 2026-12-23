@@ -89,6 +89,7 @@
 				action_url: 'https://github.com/apps/privatecrates-reader/installations/new'
 			},
 			{ id: 'storage_repo', status: 'todo' },
+			{ id: 'immutable_releases', status: 'unchecked' },
 			{
 				id: 'storage_app',
 				status: 'todo',

@@ -51,8 +51,10 @@
 	<li>
 		<strong>Choose the storage repository</strong>: a new private repository, conventionally
 		<code>crates-store</code>, or an existing empty one. It holds your registry and nothing else: the index,
-		and every crate file as a release. Enable <strong>immutable releases</strong> in Settings → General →
+		and every crate file as a release. Turn on <strong>immutable releases</strong> in Settings → General →
 		Releases. Immutability means that once a version is published, nobody (including us) can change its bytes.
+		PrivateCrates can’t read this setting, so the checklist links to it and ticks the step after your first
+		successful publish; a publish with it off is refused and nothing is published.
 		With GitHub’s
 		<a href="https://cli.github.com">gh</a> signed in as an admin,
 		<code>cargo privatecrates setup your-org --create-storage</code>
