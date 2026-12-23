@@ -21,9 +21,9 @@ separate accounts, keys or access lists.
 - **Security is GitHub's.** Authentication, SAML SSO, SCIM provisioning and offboarding all apply with nothing to
   configure, because every permission decision is GitHub's. Competitors charge heavily for SSO; here it is included.
 - **We hold nothing that matters.** Customer data lives in the customer's own organisation. The tokens we see are
-  narrow (§6), and everything we write is an auditable, verifiable commit in the customer's repository (§10). The
-  only thing we store ourselves is the record of who accepted our terms, for which organisation, and when
-  (`docs/preview.md`); no registry data, code or tokens.
+  narrow (§6), and everything we write is an auditable, verifiable commit in the customer's repository (§10). All we
+  store ourselves is the record of who accepted our terms, for which organisation, and when (`docs/preview.md`),
+  and fingerprints of the provenance we have verified; no registry data, code or tokens.
 - **Don't trust us, verify us.** Every version is an immutable GitHub release carrying GitHub-signed proof of the
   workflow that built it. Even a fully compromised PrivateCrates cannot publish or alter a crate without the
   customer's own verifier noticing (§10.3).

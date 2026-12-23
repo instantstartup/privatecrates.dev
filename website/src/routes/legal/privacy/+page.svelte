@@ -66,8 +66,8 @@
 			</li>
 			<li>
 				<strong>Request logs:</strong> our hosting provider records each request’s IP address, time, path and browser
-				or Cargo version; our own logs record GitHub logins, organisation names, crate names, request paths and
-				error codes, never tokens. Our traces record what kind of request each was and how long it took, not which
+				or Cargo version; our own logs record GitHub organisation and user ids, crate versions, how each was
+				published, and errors; no names of organisations, registries or crates, and never tokens. Our traces record what kind of request each was and how long it took, not which
 				crate or organisation it named.
 			</li>
 			<li>
