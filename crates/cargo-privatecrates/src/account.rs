@@ -1233,7 +1233,7 @@ mod tests {
     const PROTECT: &str = "gh api -X PUT repos/acme/crates-store/immutable-releases";
 
     #[test]
-    fn immutable_step_done_on_server_skips_gh() {
+    fn immutable_answer_asks_gh_only_when_needed() {
         // (the server's step, what gh sees, gh's answer, gh asked, the answer)
         let cases = [
             ("done", Seen::Exists, None, 0, Some(true)),
@@ -1250,7 +1250,10 @@ mod tests {
             });
             assert_eq!((asked, answer), (want_asked, want), "{server} {seen:?}");
         }
+    }
 
+    #[test]
+    fn immutable_step_done_on_server_skips_gh() {
         let setup = described("done", "done", Seen::Exists, Some(true));
         let step = immutable_step(&setup);
         assert_eq!(step.status, "done");
