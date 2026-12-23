@@ -626,24 +626,45 @@ impl Phase {
         assert_eq!(self.warmed_calls, 0, "{table}");
     }
 
-    /// The reads that need an allowance GitHub has spent are refused with a 503 and a `Retry-After`, which Cargo waits
-    /// out and retries (SPEC §8). A CI job's exchange is served: it checks the job's token against GitHub's published
-    /// signing keys, which no allowance counts.
+    /// The reads that need an allowance GitHub has spent are refused with a 503 and a `Retry-After`. A CI job's
+    /// exchange is served: it checks the job's token against GitHub's published signing keys, which no allowance
+    /// counts.
     fn assert_rate_limited(&self, table: &str) {
-        for answers in [
-            &self.unwarmed_index,
-            &self.unwarmed_download,
-            &self.newcomer,
-        ] {
-            let count = answers.times.len();
-            assert_eq!(answers.statuses, BTreeMap::from([(503, count)]), "{table}");
-            assert_eq!(answers.retry_after, count, "{table}");
-        }
+        self.assert_retry_later(
+            table,
+            &[
+                &self.unwarmed_index,
+                &self.unwarmed_download,
+                &self.newcomer,
+            ],
+        );
         assert_eq!(
             self.exchange.statuses,
             BTreeMap::from([(200, self.exchange.times.len())]),
             "{table}"
         );
+    }
+
+    /// Every request that needs GitHub, the CI job's exchange included, is refused with a 503 and a `Retry-After`.
+    fn assert_unavailable(&self, table: &str) {
+        self.assert_retry_later(
+            table,
+            &[
+                &self.unwarmed_index,
+                &self.unwarmed_download,
+                &self.newcomer,
+                &self.exchange,
+            ],
+        );
+    }
+
+    /// Each of `answers` refused with a 503 and a `Retry-After`, which Cargo waits out and retries (SPEC §8).
+    fn assert_retry_later(&self, table: &str, answers: &[&Answers]) {
+        for answers in answers {
+            let count = answers.times.len();
+            assert_eq!(answers.statuses, BTreeMap::from([(503, count)]), "{table}");
+            assert_eq!(answers.retry_after, count, "{table}");
+        }
     }
 
     /// Every request answered as when GitHub is well, only later.
@@ -742,10 +763,10 @@ async fn github_degraded() {
         degraded_phases(&[Degraded::Down, Degraded::RateLimited, Degraded::Slow(SLOW)]).await;
     for phase in &phases {
         match phase.degraded {
-            // While GitHub is down, the requests that need it are printed in the table, not asserted: today the
-            // unwarmed index reads and downloads and a new user's first read answer 502 with no `Retry-After`,
-            // and a CI job's exchange 503 with no `Retry-After`, where SPEC §8 asks for 503 with `Retry-After`.
-            Degraded::Down => phase.assert_cached(&table),
+            Degraded::Down => {
+                phase.assert_cached(&table);
+                phase.assert_unavailable(&table);
+            }
             Degraded::RateLimited => {
                 phase.assert_cached(&table);
                 phase.assert_rate_limited(&table);

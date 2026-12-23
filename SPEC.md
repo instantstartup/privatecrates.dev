@@ -672,6 +672,10 @@ this need already).
   as after a push, fetches each as its own blob.
 - **Signed download URLs:** cached per crate version until 60 seconds before the expiry the URL states, at most 30
   minutes, or 60 seconds when it states none (§4.3).
+- **GitHub unavailable or rate limited:** a request that needs GitHub answers 503 with `Retry-After`, which Cargo
+  waits out and retries. That is GitHub's own wait when it is rate limited, and 30 seconds when GitHub can't be
+  reached or answers 5xx (a 502, 503 or 504 is first retried twice, for methods safe to repeat); the same holds when
+  the Actions OIDC signing keys can't be fetched. Cached reads keep being served.
 - **Budgets:**
   - a developer: one to three calls on their own rate limit per cache period;
   - CI with OIDC: nothing on any user's rate limit; a few calls on our installation tokens per crate per URL
