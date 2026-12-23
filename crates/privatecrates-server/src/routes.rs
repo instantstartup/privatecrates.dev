@@ -468,7 +468,7 @@ pub async fn login_page(
     let apex = state.config.apex_url();
     // The same page for every name, registry or not, and without the organisation's name (SPEC §6.7).
     let slug = &tenant.slug;
-    let install = privatecrates_common::install::ci_step("cargo-credential-privatecrates");
+    let install = privatecrates_common::install::ci_action_step("cargo-credential-privatecrates");
     let headers = [
         (header::CONTENT_SECURITY_POLICY, LOGIN_PAGE_CSP),
         (header::X_FRAME_OPTIONS, "DENY"),
@@ -525,7 +525,9 @@ organisation when asked.</li>
 
 <h2 id="ci">GitHub Actions</h2>
 <p>Add <code>permissions: id-token: write</code> to the job and install the credential provider with the step in the
-workflow below, which downloads the prebuilt binary and checks it. No secrets are needed.</p>
+workflow below. It uses our composite action, pinned to a commit, which downloads the prebuilt binary and checks its
+checksum and build attestation. No secrets are needed. If your organisation allows no third-party actions, the
+<a href="{apex}/docs/ci#no-actions">CI docs</a> give the same check as a plain-shell step.</p>
 
 <h2 id="publish">Publishing</h2>
 <p>Crates are published from GitHub Actions, so every version has verifiable provenance. Only people who can create
