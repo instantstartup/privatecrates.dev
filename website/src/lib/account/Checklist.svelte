@@ -12,6 +12,7 @@
 		type Terms
 	} from '$lib/api';
 	import AgentPrompt from '$lib/components/AgentPrompt.svelte';
+	import Callout from '$lib/components/Callout.svelte';
 	import { FREE_MEMBER_LIMIT, TRIAL_MONTHS } from '$lib/site';
 	import { setupPrompt } from '$lib/snippets';
 	import ErrorNotice from './ErrorNotice.svelte';
@@ -275,6 +276,9 @@
 						<!-- The server's detail is organisation-specific; our own copy covers the rest. -->
 						{@const text =
 							step.detail && (step.id !== 'settings' || step.status === 'blocked') ? step.detail : c.body}
+						{#if step.warning}
+							<Callout tone="warn" role="alert"><p>{step.warning}</p></Callout>
+						{/if}
 						{#if text}<p>{text}</p>{/if}
 					{/if}
 

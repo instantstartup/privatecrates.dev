@@ -100,6 +100,8 @@ export interface Step {
 	id: 'reader_app' | 'storage_repo' | 'storage_app' | 'settings' | 'plan' | string;
 	status: StepStatus;
 	action_url?: string;
+	/** Something set up wrongly that the admin must change, shown prominently above the detail. */
+	warning?: string;
 	detail?: string;
 }
 
