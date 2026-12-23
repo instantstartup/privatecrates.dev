@@ -22,7 +22,8 @@ cargo nextest run --test load load_small --no-capture
 # One larger size, on demand:
 cargo nextest run --test load --run-ignored only load_1000 --no-capture
 
-# Every larger size:
+# Every ignored test: every larger size, and ci_burst_large, one_org_storm_large and
+# github_slow_large too. The large sizes are best run one at a time (see below).
 cargo nextest run --test load --run-ignored only --no-capture
 ```
 
@@ -149,8 +150,8 @@ server restarts or a webhook clears it, and a download link `DOWNLOAD_URL_TTL` (
 
 ## Start-up with GitHub's latency
 
-The fake answers at once, so the sizes above time the server's own work, not how long a deploy waits on GitHub. The
-`startup_*_with_latency` tests slow every fake GitHub call to 150 ms (GitHub's REST API answers in roughly 100 to
+The fake answers at once, so the growth sizes above time the server's own work, not how long a deploy waits on GitHub.
+The `startup_*_with_latency` tests slow every fake GitHub call to 150 ms (GitHub's REST API answers in roughly 100 to
 300 ms at the median) and time the first discovery alone. Their row gives the most calls to
 `/installation/repositories` and to `/app/` answered at once, the start-up, its share per organisation, and the
 GitHub and App calls. `startup_64_with_latency` holds its calls exactly (1,538, of which 66 are App calls: one token
