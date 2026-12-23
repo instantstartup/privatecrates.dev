@@ -144,8 +144,8 @@
 <h2 id="rotate">Rotating and revoking</h2>
 <p>
 	Everything happens on GitHub. To rotate, regenerate the token and update the platform’s secret. To revoke
-	it, delete it from the service account, or, as an organisation owner, under <em
-		>Organisation settings → Personal access tokens</em
-	>. Our permission cache forgets it within five minutes. To let the app use crates from another repository,
-	edit the token’s repository access; no new token is needed.
+	it, delete it from the service account, or, as an organisation owner, under <em>
+		Organisation settings → Personal access tokens
+	</em>. Our permission cache forgets it within five minutes. To let the app use crates from another
+	repository, edit the token’s repository access; no new token is needed.
 </p>

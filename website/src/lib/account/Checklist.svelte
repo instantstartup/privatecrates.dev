@@ -250,9 +250,9 @@
 					{#if step.status === 'done'}
 						<svg viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8" /></svg>
 					{:else if step.status === 'blocked'}
-						<svg viewBox="0 0 20 20"
-							><rect x="4.5" y="9" width="11" height="8" rx="1.5" /><path d="M7 9V6.5a3 3 0 0 1 6 0V9" /></svg
-						>
+						<svg viewBox="0 0 20 20">
+							<rect x="4.5" y="9" width="11" height="8" rx="1.5" /><path d="M7 9V6.5a3 3 0 0 1 6 0V9" />
+						</svg>
 					{:else}
 						{i + 1}
 					{/if}
@@ -260,13 +260,9 @@
 				<div class="step-body">
 					<h4>
 						{c.title}
-						<span class="visually-hidden"
-							>({step.status === 'done'
-								? 'done'
-								: step.status === 'blocked'
-									? 'needs an admin'
-									: 'to do'})</span
-						>
+						<span class="visually-hidden">
+							({step.status === 'done' ? 'done' : step.status === 'blocked' ? 'needs an admin' : 'to do'})
+						</span>
 					</h4>
 					{#if step.id === 'plan' || step.id === 'subscription'}
 						<!-- Built from the server's detail where there is one (see planCopy). -->
@@ -306,9 +302,9 @@
 												? 'Opening Stripe Checkout…'
 												: `Subscribe, $${priceOf(org)} a month`}
 										</button>
-										<span class="fine"
-											>You enter card details on Stripe. The first charge is taken today.</span
-										>
+										<span class="fine">
+											You enter card details on Stripe. The first charge is taken today.
+										</span>
 									</div>
 								{/if}
 							{:else if step.action_url}
@@ -319,12 +315,13 @@
 										target="_blank"
 										rel="noopener noreferrer"
 										onclick={() => (awaitingGitHub = true)}
-										>{c.action ?? 'Continue on GitHub'}<span class="new-tab" aria-hidden="true">↗</span><span
+									>
+										{c.action ?? 'Continue on GitHub'}<span class="new-tab" aria-hidden="true">↗</span><span
 											class="visually-hidden"
 										>
-											(opens in a new tab)</span
-										></a
-									>
+											(opens in a new tab)
+										</span>
+									</a>
 									<button class="btn btn-quiet" type="button" onclick={onrefresh} disabled={refreshing}>
 										{refreshing ? 'Checking…' : 'I’ve done this: check again'}
 									</button>

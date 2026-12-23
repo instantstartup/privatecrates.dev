@@ -147,16 +147,19 @@
 			<div class="table-scroll">
 				<table class="table-cards">
 					<thead>
-						<tr><th scope="col">Subprocessor</th><th scope="col">Purpose</th><th scope="col">Location</th></tr
-						>
+						<tr>
+							<th scope="col">Subprocessor</th><th scope="col">Purpose</th><th scope="col">Location</th>
+						</tr>
 					</thead>
 					<tbody>
 						{#each subprocessors as s (s.name)}
-							<tr
-								><th scope="row">{s.name}</th><td data-label="Purpose">{s.purpose}</td><td
-									data-label="Location">{s.location}</td
-								></tr
-							>
+							<tr>
+								<th scope="row">{s.name}</th><td data-label="Purpose">{s.purpose}</td><td
+									data-label="Location"
+								>
+									{s.location}
+								</td>
+							</tr>
 						{/each}
 					</tbody>
 				</table>
@@ -237,9 +240,9 @@
 				<ul>
 					<li>
 						<strong>From the EEA:</strong> the Standard Contractual Clauses approved by
-						<a href="https://eur-lex.europa.eu/eli/dec_impl/2021/914/oj"
-							>Commission Implementing Decision (EU) 2021/914</a
-						>, Module 2 (controller to processor), with the customer as data exporter and the processor as
+						<a href="https://eur-lex.europa.eu/eli/dec_impl/2021/914/oj">
+							Commission Implementing Decision (EU) 2021/914
+						</a>, Module 2 (controller to processor), with the customer as data exporter and the processor as
 						data importer. Clause 7 (the docking clause) applies. Under Clause 9(a), Option 2 (general written
 						authorisation) applies, with the notice period in section 4. The option in Clause 11 does not
 						apply. Under Clauses 17 and 18, the law and courts are those of Ireland. Annex I is completed by
@@ -250,11 +253,12 @@
 						<strong>From the United Kingdom:</strong> the
 						<a
 							href="https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/international-transfers/international-data-transfer-agreement-and-guidance/"
-							>International Data Transfer Addendum to the EU Commission Standard Contractual Clauses</a
-						>, version B1.0, issued by the Information Commissioner under section 119A of the Data Protection
-						Act 2018. Table 1 is completed by section 1; Table 2 by the Module 2 clauses above; Table 3 by
-						sections 2, 4 and 5; and, under Table 4, either party may end the Addendum as its Section 19
-						allows.
+						>
+							International Data Transfer Addendum to the EU Commission Standard Contractual Clauses
+						</a>, version B1.0, issued by the Information Commissioner under section 119A of the Data
+						Protection Act 2018. Table 1 is completed by section 1; Table 2 by the Module 2 clauses above;
+						Table 3 by sections 2, 4 and 5; and, under Table 4, either party may end the Addendum as its
+						Section 19 allows.
 					</li>
 				</ul>
 				<p>

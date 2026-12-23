@@ -21,9 +21,9 @@
 					</li>
 				{/each}
 				<li>
-					<a href="/account" class="account" aria-current={isCurrent('/account') ? 'page' : undefined}
-						>Account</a
-					>
+					<a href="/account" class="account" aria-current={isCurrent('/account') ? 'page' : undefined}>
+						Account
+					</a>
 				</li>
 			</ul>
 		</nav>

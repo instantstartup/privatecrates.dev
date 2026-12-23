@@ -130,11 +130,13 @@
 			<dd>
 				{allowance.remaining.toLocaleString('en-GB')} of {allowance.limit.toLocaleString('en-GB')} calls left this
 				hour.
-				<span class="detail"
-					>Each organisation has its own hourly allowance from GitHub; builds and publishes use it. <a
-						href="/docs/setup#limits">About limits</a
-					></span
-				>
+				<span class="detail">
+					Each organisation has its own hourly allowance from GitHub; builds and publishes use it. <a
+						href="/docs/setup#limits"
+					>
+						About limits
+					</a>
+				</span>
 			</dd>
 		</div>
 	{/if}
@@ -272,11 +274,11 @@
 					<dt>Plan</dt>
 					<dd>
 						<strong>Free during the preview.</strong>
-						<span class="detail"
-							>Billing is off until general availability, and starts only after at least 30 days’ notice. See
+						<span class="detail">
+							Billing is off until general availability, and starts only after at least 30 days’ notice. See
 							the
-							<a href="/pricing">planned pricing</a>.</span
-						>
+							<a href="/pricing">planned pricing</a>.
+						</span>
 					</dd>
 				</div>
 				{@render allowanceFact()}
@@ -298,9 +300,9 @@
 							month{hasCard ? ', charged to the card on file' : ' once an admin adds a card'}.
 						{:else if plan === 'paid'}
 							${price} a month{periodEnd ? `, renews ${periodEnd}` : ''}.
-							<span class="fine"
-								>${MEMBER_PRICE_USD} for each member past {FREE_MEMBER_LIMIT}, never more than ${PRICE_CAP_USD}.</span
-							>
+							<span class="fine">
+								${MEMBER_PRICE_USD} for each member past {FREE_MEMBER_LIMIT}, never more than ${PRICE_CAP_USD}.
+							</span>
 						{:else if plan === 'past_due'}
 							${price} a month. Payment overdue: Stripe is retrying the card.
 						{:else if live}

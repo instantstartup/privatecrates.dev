@@ -105,10 +105,10 @@ RUN cargo build --release --locked --offline`;
 	<p>
 		Railway, Render and similar platforms build from your Git repository, outside Actions. They use a
 		fine-grained GitHub token with <em>Metadata: Read-only</em> on chosen repositories, never a registry
-		token: see <a href="/docs/deploy">Deploying apps</a>. Pass it through a BuildKit secret mount (<code
-			>RUN --mount=type=secret</code
-		>) where the platform has one. Where it offers only build arguments, as Railway does, declare the argument
-		in a build stage that the final image does not inherit: a build argument can be recorded in the history of
-		the stage that declares it.
+		token: see <a href="/docs/deploy">Deploying apps</a>. Pass it through a BuildKit secret mount (<code>
+			RUN --mount=type=secret
+		</code>) where the platform has one. Where it offers only build arguments, as Railway does, declare the
+		argument in a build stage that the final image does not inherit: a build argument can be recorded in the
+		history of the stage that declares it.
 	</p>
 </Callout>

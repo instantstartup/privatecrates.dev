@@ -127,8 +127,10 @@
 		</p>
 		<p>
 			You can also complain to a data protection authority: in the UK, the Information Commissioner’s Office (<a
-				href="https://ico.org.uk/make-a-complaint/">ico.org.uk</a
-			>); in the EU, the authority where you live or work.
+				href="https://ico.org.uk/make-a-complaint/"
+			>
+				ico.org.uk
+			</a>); in the EU, the authority where you live or work.
 		</p>
 
 		<h2>7. International transfers</h2>
