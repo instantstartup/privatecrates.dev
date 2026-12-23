@@ -217,6 +217,28 @@ struct World {
     delays: Vec<(String, std::time::Duration)>,
     /// Apps whose JWTs are refused, as GitHub refuses a JWT signed with the wrong key or for the wrong App ID.
     refused_apps: HashSet<u64>,
+    /// Each request's start and end, in the order they happened, since the fake started: see
+    /// [`FakeGitHub::peak_in_flight`].
+    flights: Vec<Flight>,
+}
+
+enum Flight {
+    /// A request on this path started being answered.
+    Began(String),
+    /// The request whose `Began` is at this place in `flights` was answered, or its caller went away.
+    Ended(usize),
+}
+
+/// Records its request's end when dropped, so that a request its caller gave up on ends too.
+struct InFlight<'f> {
+    fake: &'f FakeGitHub,
+    began: usize,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.fake.world().flights.push(Flight::Ended(self.began));
+    }
 }
 
 struct Fault {
@@ -728,6 +750,25 @@ impl FakeGitHub {
     /// [`Self::slow_down`] left out. Requests answered at once overlap, so it can exceed the wall time they took.
     pub fn handler_time(&self) -> Duration {
         *self.answering.lock().expect("fake GitHub handler time")
+    }
+
+    /// The most requests whose path contains `path_part` that were being answered at the same time, since the fake
+    /// started; a request delayed by [`Self::slow_down`] is being answered while it waits.
+    pub fn peak_in_flight(&self, path_part: &str) -> usize {
+        let w = self.world();
+        let on_path = |began: usize| matches!(&w.flights[began], Flight::Began(path) if path.contains(path_part));
+        let (mut now, mut peak) = (0usize, 0usize);
+        for (at, flight) in w.flights.iter().enumerate() {
+            match flight {
+                Flight::Began(_) if on_path(at) => {
+                    now += 1;
+                    peak = peak.max(now);
+                }
+                Flight::Ended(began) if on_path(*began) => now -= 1,
+                _ => {}
+            }
+        }
+        peak
     }
 
     /// Refuses every JWT of the App with this ID from now on, or accepts them again.
@@ -1621,7 +1662,7 @@ async fn record_call(
     next: axum::middleware::Next,
 ) -> Response {
     let call = format!("{} {}", request.method(), request.uri().path());
-    let (allowed, fault, delay) = {
+    let (allowed, fault, delay, began) = {
         let mut w = fake.world();
         w.calls.push(call);
         let mut allowed = None;
@@ -1650,8 +1691,11 @@ async fn record_call(
             .iter()
             .position(|f| path.contains(&f.path_part))
             .map(|i| w.faults.remove(i));
-        (allowed, fault, delay)
+        let began = w.flights.len();
+        w.flights.push(Flight::Began(path.to_owned()));
+        (allowed, fault, delay, began)
     };
+    let _in_flight = InFlight { fake: &fake, began };
     tokio::time::sleep(delay).await;
     let answering = Instant::now();
     let mut response = match fault {

@@ -69,6 +69,40 @@ async fn handler_time_counts_the_requests_answered() {
 }
 
 #[tokio::test]
+async fn peak_in_flight_counts_overlapping_requests() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    // Long enough that every request below is still waiting when the last of them arrives.
+    let delay = Duration::from_millis(300);
+    fake.slow_down("/app/installations", delay);
+    fake.slow_down("/installation/repositories", delay);
+    let jwt = app_jwt(STORAGE_APP_ID);
+    let list = || get(&fake, "/app/installations", &jwt);
+    let answers = tokio::join!(
+        list(),
+        list(),
+        list(),
+        list(),
+        list(),
+        get(&fake, "/installation/repositories", &token),
+    );
+    for status in [
+        answers.0.status(),
+        answers.1.status(),
+        answers.2.status(),
+        answers.3.status(),
+        answers.4.status(),
+        answers.5.status(),
+    ] {
+        assert_eq!(status, 200);
+    }
+    assert_eq!(fake.peak_in_flight("/app/installations"), 5);
+    assert_eq!(fake.peak_in_flight("/installation/repositories"), 1);
+    assert_eq!(fake.peak_in_flight("/nowhere"), 0);
+}
+
+#[tokio::test]
 async fn an_installation_past_its_hourly_budget_is_refused_until_the_hour_resets() {
     let fake = FakeGitHub::start().await;
     let org = fake.add_org("acme", "acme");
