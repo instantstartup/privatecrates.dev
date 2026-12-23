@@ -29,7 +29,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod messages;
 pub mod stripe;
+
+pub use messages::next_step;
 
 /// An RSA key generated for this test run: never written to disk or committed, so there is no key to leak or to
 /// trip secret scanners.
