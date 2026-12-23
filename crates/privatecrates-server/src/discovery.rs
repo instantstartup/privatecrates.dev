@@ -1,7 +1,8 @@
 //! Whether tenants are known yet, and how tenant discovery retries until they are.
 //!
-//! The server starts without asking GitHub anything. Until a discovery succeeds it knows no tenants, so registry
-//! hosts answer 503 and `/healthz` says why; after that, a failed discovery keeps the last known tenants serving.
+//! The server starts without asking GitHub anything. Until a discovery succeeds `Tenants` refuses every lookup, so
+//! registry hosts and the account API answer 503 and `/healthz` says why; after that, a failed discovery keeps the
+//! last known tenants serving.
 
 use std::{future::Future, time::Duration};
 
@@ -16,8 +17,9 @@ pub enum Readiness {
     Discovering,
     /// No discovery has succeeded, and the last one failed because GitHub refused this App.
     Refused(AppKind),
-    /// No discovery has succeeded, and the last one failed another way: GitHub slow, down or unreachable.
-    Unreachable,
+    /// No discovery has succeeded, and the last one failed another way: GitHub did not answer in time, limited our
+    /// rate, or answered with an error. The log says which.
+    Failed,
     /// A discovery has succeeded. Its tenants serve, also while later discoveries fail.
     Ready,
 }
@@ -32,7 +34,7 @@ impl Readiness {
             Readiness::Discovering => (unavailable, "discovering tenants"),
             Readiness::Refused(AppKind::Reader) => (unavailable, "GitHub refused the Reader App"),
             Readiness::Refused(AppKind::Storage) => (unavailable, "GitHub refused the Storage App"),
-            Readiness::Unreachable => (unavailable, "GitHub did not answer"),
+            Readiness::Failed => (unavailable, "tenant discovery failed; see the log"),
         }
     }
 }
@@ -42,7 +44,7 @@ pub fn next(current: Readiness, outcome: Result<(), &GitHubError>) -> Readiness 
     match (current, outcome) {
         (Readiness::Ready, _) | (_, Ok(())) => Readiness::Ready,
         (_, Err(GitHubError::AppRefused { app })) => Readiness::Refused(*app),
-        (_, Err(_)) => Readiness::Unreachable,
+        (_, Err(_)) => Readiness::Failed,
     }
 }
 
@@ -105,67 +107,76 @@ pub fn log_failure(gh: &GitHub, error: &GitHubError, retry_in: Duration) {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use proptest::prelude::*;
     use tokio::time::Instant;
 
     use super::*;
 
-    /// A discovery's outcome: success, or a refusal of one App, or another failure.
-    #[derive(Debug, Clone, Copy)]
-    enum Outcome {
-        Ok,
-        Refused(AppKind),
-        Other,
-    }
-
-    fn outcome() -> impl Strategy<Value = Outcome> {
-        prop_oneof![
-            Just(Outcome::Ok),
-            Just(Outcome::Refused(AppKind::Reader)),
-            Just(Outcome::Refused(AppKind::Storage)),
-            Just(Outcome::Other),
-        ]
-    }
-
-    fn error(outcome: Outcome) -> Option<GitHubError> {
-        match outcome {
-            Outcome::Ok => None,
-            Outcome::Refused(app) => Some(GitHubError::AppRefused { app }),
-            Outcome::Other => Some(GitHubError::NotFound),
+    /// The four outcomes that matter to readiness: a success, a refusal of either App, and any other failure.
+    fn outcome(i: usize) -> Option<GitHubError> {
+        match i {
+            0 => None,
+            1 => Some(GitHubError::AppRefused {
+                app: AppKind::Reader,
+            }),
+            2 => Some(GitHubError::AppRefused {
+                app: AppKind::Storage,
+            }),
+            _ => Some(GitHubError::NotFound),
         }
     }
 
-    proptest! {
-        #[test]
-        fn readiness_is_ready_after_any_success_and_stays_ready(
-            outcomes in proptest::collection::vec(outcome(), 0..20)
-        ) {
-            let mut readiness = Readiness::Discovering;
-            let mut succeeded = false;
-            for &o in &outcomes {
-                let e = error(o);
-                readiness = next(readiness, e.as_ref().map_or(Ok(()), Err));
-                succeeded |= e.is_none();
-                let expected = match (succeeded, o) {
-                    (true, _) => Readiness::Ready,
-                    (false, Outcome::Refused(app)) => Readiness::Refused(app),
-                    (false, _) => Readiness::Unreachable,
-                };
-                prop_assert_eq!(readiness, expected);
-            }
-            if outcomes.is_empty() {
-                prop_assert_eq!(readiness, Readiness::Discovering);
+    /// Every sequence of up to four discoveries, each of the four outcomes.
+    #[test]
+    fn readiness_is_ready_after_any_success_and_stays_ready() {
+        for len in 0..=4u32 {
+            for sequence in 0..4usize.pow(len) {
+                let mut readiness = Readiness::Discovering;
+                let mut succeeded = false;
+                let mut rest = sequence;
+                for _ in 0..len {
+                    let error = outcome(rest % 4);
+                    rest /= 4;
+                    readiness = next(readiness, error.as_ref().map_or(Ok(()), Err));
+                    succeeded |= error.is_none();
+                    let expected = match (succeeded, &error) {
+                        (true, _) => Readiness::Ready,
+                        (false, Some(GitHubError::AppRefused { app })) => Readiness::Refused(*app),
+                        (false, _) => Readiness::Failed,
+                    };
+                    assert_eq!(readiness, expected, "sequence {sequence} of length {len}");
+                }
+                if len == 0 {
+                    assert_eq!(readiness, Readiness::Discovering);
+                }
             }
         }
+    }
 
-        #[test]
-        fn retry_delay_grows_and_is_capped(failures in any::<u32>(), cap_secs in any::<u64>()) {
-            let cap = Duration::from_secs(cap_secs);
-            let delay = retry_delay(failures, cap);
-            prop_assert!(delay <= cap);
-            prop_assert!(delay <= retry_delay(failures.saturating_add(1), cap));
-            prop_assert_eq!(retry_delay(1, cap), FIRST_RETRY.min(cap));
-            prop_assert!(retry_delay(u32::MAX, cap) <= cap);
+    #[test]
+    fn retry_delay_grows_and_is_capped() {
+        let secs = Duration::from_secs;
+        let cap = secs(600);
+        for (failures, cap, delay) in [
+            (0, cap, secs(5)),
+            (1, cap, secs(5)),
+            (2, cap, secs(10)),
+            (3, cap, secs(20)),
+            (7, cap, secs(320)),
+            (8, cap, secs(600)),
+            (31, cap, secs(600)),
+            (32, cap, secs(600)),
+            (u32::MAX, cap, secs(600)),
+            (1, secs(2), secs(2)),
+            // Uncapped, the doubling stops at 2^31, and the factor saturates past it rather than wrapping.
+            (32, Duration::MAX, secs(5 << 31)),
+            (33, Duration::MAX, secs(5 * u64::from(u32::MAX))),
+            (u32::MAX, Duration::MAX, secs(5 * u64::from(u32::MAX))),
+        ] {
+            assert_eq!(
+                retry_delay(failures, cap),
+                delay,
+                "{failures} failures, cap {cap:?}"
+            );
         }
     }
 

@@ -4,12 +4,14 @@
 mod common;
 
 use common::{Harness, error_code};
+use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::{
     config::Config,
     discovery::Readiness,
     github::{AppKind, GitHubError},
 };
 use privatecrates_testkit::{FakeGitHub, READER_APP_ID, STORAGE_APP_ID};
+use serde_json::json;
 
 /// A website directory with a home page.
 fn website() -> tempfile::TempDir {
@@ -106,7 +108,12 @@ async fn github_unreachable_at_start() {
         matches!(discovered, Err(GitHubError::Http { .. })),
         "{discovered:?}"
     );
-    assert_not_ready(&h, Readiness::Unreachable, "GitHub did not answer").await;
+    assert_not_ready(
+        &h,
+        Readiness::Failed,
+        "tenant discovery failed; see the log",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -140,4 +147,61 @@ async fn onboarding_while_the_storage_app_is_refused() {
     let response = h.api_get("/api/orgs/acme/onboarding", &session).await;
     assert_eq!(response.status(), 503);
     assert_eq!(error_code(response).await, "github::app_unavailable");
+}
+
+/// Before the first discovery succeeds, the account API can't tell a free slug or an organisation not set up from
+/// one it hasn't discovered yet, even while GitHub accepts its own calls: it refuses, so no organisation can claim
+/// another's slug and none is shown as not set up.
+#[tokio::test]
+async fn the_account_api_waits_for_the_first_discovery() {
+    let site = website();
+    let (h, discovered) = start(&site, |fake, _| fake.set_app_refused(STORAGE_APP_ID, true)).await;
+    assert!(discovered.is_err());
+    // GitHub accepts the App again, but no discovery has run since.
+    h.fake.set_app_refused(STORAGE_APP_ID, false);
+    let globex = h.fake.add_org_without_apps("globex");
+    h.fake.install_app(&globex, READER_APP_ID);
+    h.fake.install_app(&globex, STORAGE_APP_ID);
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &h.org, "admin");
+    h.fake.add_member(&token, &globex, "admin");
+    let session = h.sign_in(&token).await;
+
+    // globex claims acme's slug.
+    let response = h
+        .api_post("/api/orgs/globex/settings", &session)
+        .body(json!({ "slug": "acme", "accept_terms": TERMS_VERSION }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    assert_eq!(error_code(response).await, "github::app_unavailable");
+    assert!(
+        h.fake
+            .file(globex.storage_repo, "privatecrates.toml")
+            .is_none()
+    );
+
+    let response = h
+        .api_post("/api/orgs/acme/terms", &session)
+        .body(json!({ "accept_terms": TERMS_VERSION }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    assert_eq!(error_code(response).await, "github::app_unavailable");
+
+    for path in [
+        "/api/orgs/globex/onboarding",
+        "/api/orgs/acme/onboarding",
+        "/api/session",
+    ] {
+        let response = h.api_get(path, &session).await;
+        assert_eq!(response.status(), 503, "{path}");
+        assert_eq!(
+            error_code(response).await,
+            "github::app_unavailable",
+            "{path}"
+        );
+    }
 }

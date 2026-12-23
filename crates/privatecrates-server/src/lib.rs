@@ -118,7 +118,8 @@ pub struct AppState {
     pub terms: Terms,
     /// When the server started, in Unix seconds.
     pub started_at: u64,
-    /// Whether tenants are known yet. Written only by [`AppState::discover`].
+    /// Where tenant discovery stands, for `/healthz`. Written only by [`AppState::discover`]. Requests ask
+    /// [`Tenants`] itself, which refuses every lookup until a discovery succeeds.
     pub readiness: tokio::sync::watch::Sender<discovery::Readiness>,
 }
 
@@ -179,15 +180,21 @@ impl AppState {
                 was != discovery::Readiness::Ready && *readiness == discovery::Readiness::Ready;
             was != *readiness
         });
-        if became_ready {
-            log::info!(tenants = self.tenants.all().len(); "tenants discovered");
+        if let (true, Ok(tenants)) = (became_ready, &outcome) {
+            log::info!(tenants = *tenants; "tenants discovered");
         }
-        outcome
+        outcome.map(|_| ())
     }
 
     /// An organisation's member count, or `None` when unknown (see [`members::Members::count`]).
     pub async fn members(&self, org_id: u64, org_login: &str) -> Option<u64> {
-        let installation = self.tenants.by_org(org_id).map(|t| t.reader_installation);
+        // Only a shortcut: before discovery, `count` finds the installation itself.
+        let installation = self
+            .tenants
+            .by_org(org_id)
+            .ok()
+            .flatten()
+            .map(|t| t.reader_installation);
         self.members
             .count(&self.gh, org_id, org_login, installation)
             .await
@@ -272,9 +279,11 @@ impl AppState {
     /// Refreshes every tenant's storage snapshot, several at a time; cheap when nothing changed.
     pub async fn refresh_storage(&self) {
         use futures_util::StreamExt;
-        let refreshes: Vec<_> = self
-            .tenants
-            .all()
+        // Before the first discovery there is nothing to refresh.
+        let Ok(tenants) = self.tenants.all() else {
+            return;
+        };
+        let refreshes: Vec<_> = tenants
             .into_iter()
             .map(|tenant| async move {
                 if let Err(e) = tenant.refresh(&self.gh, &self.blobs).await {
@@ -517,7 +526,11 @@ pub fn spawn_refresh(state: Arc<AppState>) {
                 continue;
             }
             // Recounts each organisation's members once their count expires.
-            for tenant in subscriptions.tenants.all() {
+            // Before the first discovery there is no tenant to keep in step; a later tick does it.
+            let Ok(tenants) = subscriptions.tenants.all() else {
+                continue;
+            };
+            for tenant in tenants {
                 subscriptions.keep_billing_in_step(&tenant).await;
             }
         }

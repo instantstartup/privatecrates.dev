@@ -212,7 +212,7 @@ async fn billing_needs_the_terms() {
     let (session, repo, reader) = setup_without_terms(&h).await;
     h.fake.add_org_members(&h.org, 11);
     membership_changed(&h, "member_added", "d-1").await;
-    let tenant = h.state.tenants.by_org(h.org.id).unwrap();
+    let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
     h.state.keep_billing_in_step(&tenant).await;
     assert!(stripe.subscriptions(h.org.id).is_empty());
 
@@ -338,7 +338,7 @@ async fn the_terms_stay_accepted_whatever_the_trial_does() {
     let (session, _, _) = setup_without_terms(&h).await;
     h.fake.add_org_members(&h.org, 11);
     h.accept_terms().await;
-    let tenant = h.state.tenants.by_org(h.org.id).unwrap();
+    let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
     h.state.keep_billing_in_step(&tenant).await;
     let response = accept(&h, &session).await.unwrap();
     assert_eq!(response.status(), 200);
@@ -381,7 +381,7 @@ async fn the_terms_stay_accepted_whatever_the_trial_does() {
     assert_eq!(doc["steps"][4]["status"], "todo");
     assert!(stripe.subscriptions(h.org.id).is_empty());
     stripe.forget_idempotency_keys();
-    let tenant = h.state.tenants.by_org(h.org.id).unwrap();
+    let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
     h.state.keep_billing_in_step(&tenant).await;
     one_customer_with_the_email(&stripe);
     assert_eq!(stripe.subscriptions(h.org.id).len(), 1);
@@ -411,7 +411,7 @@ async fn a_grace_period_needs_the_terms() {
     let old = stripe.add_subscription(h.org.id, "acme", "canceled");
     stripe.update_subscription(&old, json!({ "ended_at": now() - 60 * DAY }));
     h.state.billing.load().await.unwrap();
-    let tenant = h.state.tenants.by_org(h.org.id).unwrap();
+    let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
     h.state.keep_billing_in_step(&tenant).await;
 
     h.fake.add_org_members(&h.org, 1);
@@ -573,7 +573,7 @@ async fn a_trial_started_automatically_asks_for_a_billing_email() {
         false
     );
 
-    let tenant = h.state.tenants.by_org(h.org.id).unwrap();
+    let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
     h.state.keep_billing_in_step(&tenant).await;
     let [customer]: [Value; 1] = stripe.customers().try_into().unwrap();
     assert_eq!(customer["email"], Value::Null);
@@ -803,7 +803,7 @@ async fn the_price_follows_the_members_and_stops_at_100() {
 async fn the_periodic_refresh_starts_the_trial_too() {
     let (h, stripe) = start().await;
     setup_large(&h).await;
-    let tenant = h.state.tenants.by_org(h.org.id).unwrap();
+    let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
     h.state.keep_billing_in_step(&tenant).await;
     assert_eq!(stripe.subscriptions(h.org.id)[0]["status"], "trialing");
     h.state.keep_billing_in_step(&tenant).await;
@@ -1028,7 +1028,7 @@ async fn growing_again_after_an_old_trial_starts_a_grace_period() {
     let old = stripe.add_subscription(h.org.id, "acme", "canceled");
     stripe.update_subscription(&old, json!({ "ended_at": now() - 60 * DAY }));
     h.state.billing.load().await.unwrap();
-    let tenant = h.state.tenants.by_org(h.org.id).unwrap();
+    let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
     h.state.keep_billing_in_step(&tenant).await;
     let [customer]: [Value; 1] = stripe.customers().try_into().unwrap();
     assert_eq!(customer["metadata"]["free_after"], old);
@@ -1068,7 +1068,7 @@ async fn a_trial_that_ended_over_the_limit_earns_no_grace_period() {
     let old = stripe.add_subscription(h.org.id, "acme", "canceled");
     stripe.update_subscription(&old, json!({ "ended_at": now() - 60 * DAY }));
     h.state.billing.load().await.unwrap();
-    let tenant = h.state.tenants.by_org(h.org.id).unwrap();
+    let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
     h.state.keep_billing_in_step(&tenant).await;
     h.fake.add_org_members(&h.org, 1);
     membership_changed(&h, "member_added", "d-1").await;
@@ -1205,7 +1205,7 @@ async fn the_preview_is_free_and_never_calls_stripe() {
     // Growing past the limit starts no trial, and the refresh lists nothing.
     membership_changed(&h, "member_added", "preview-1").await;
     h.state.billing.load().await.unwrap();
-    for tenant in h.state.tenants.all() {
+    for tenant in h.state.tenants.all().unwrap() {
         h.state.keep_billing_in_step(&tenant).await;
     }
     // Stripe's webhooks are not served.

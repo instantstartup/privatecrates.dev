@@ -20,7 +20,6 @@ use crate::{
     AppState,
     auth::{Caller, Credential, Resolver},
     billing::Standing,
-    discovery::Readiness,
     error::ApiError,
     publish,
     tenant::{Tenant, index_path},
@@ -53,12 +52,9 @@ impl FromRequestParts<Arc<AppState>> for TenantHost {
             .config
             .slug_for_host(&host)
             .ok_or(ApiError::NotFound)?;
-        if *state.readiness.borrow() != Readiness::Ready {
-            return Err(ApiError::GitHubAppUnavailable);
-        }
         let tenant = state
             .tenants
-            .get(slug)
+            .get(slug)?
             .unwrap_or_else(|| Arc::new(Tenant::phantom(slug.to_owned())));
         Ok(TenantHost(tenant))
     }

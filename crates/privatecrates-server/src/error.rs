@@ -12,8 +12,11 @@ use axum::{
 use miette::Diagnostic;
 
 use crate::{
-    billing::BillingError, github::GitHubError, oidc::OidcError, records::RecordsError,
-    tenant::TenantError,
+    billing::BillingError,
+    github::GitHubError,
+    oidc::OidcError,
+    records::RecordsError,
+    tenant::{NotDiscovered, TenantError},
 };
 
 #[derive(Debug, Error, Diagnostic)]
@@ -713,6 +716,14 @@ impl From<GitHubError> for ApiError {
             },
             source => Self::GitHub { source },
         }
+    }
+}
+
+/// Before tenants are discovered no answer about an organisation or a registry can be trusted, and every name
+/// answers the same, so none can be probed.
+impl From<NotDiscovered> for ApiError {
+    fn from(_: NotDiscovered) -> Self {
+        Self::GitHubAppUnavailable
     }
 }
 
