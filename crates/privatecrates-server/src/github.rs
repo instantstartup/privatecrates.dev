@@ -4,7 +4,10 @@
 //! and with a caller's own token (permission lookups on their behalf, SPEC §6.3). Every call's outcome and latency is
 //! recorded for `GET /api/status`.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use apollo_errors::Error;
 use base64::Engine;
@@ -28,7 +31,8 @@ const PER_PAGE: usize = 100;
 /// How many pages of one listing are fetched at once.
 const PAGE_CONCURRENCY: usize = 4;
 
-#[derive(Debug, Error, Diagnostic)]
+/// Clone, so that every request waiting on one cache fill gets its error: the sources that are not Clone are shared.
+#[derive(Debug, Clone, Error, Diagnostic)]
 pub enum GitHubError {
     #[error("the token is not authorised for SAML single sign-on")]
     #[diagnostic(code(github::sso_required))]
@@ -64,7 +68,7 @@ pub enum GitHubError {
     #[diagnostic(code(github::http))]
     Http {
         #[source]
-        source: HttpError,
+        source: Arc<HttpError>,
     },
     #[error("unexpected response: {reason}")]
     #[diagnostic(code(github::unexpected))]
@@ -72,15 +76,23 @@ pub enum GitHubError {
     #[error("could not sign the App JWT")]
     #[diagnostic(code(github::app_jwt))]
     Jwt {
-        #[from]
-        source: jsonwebtoken::errors::Error,
+        #[source]
+        source: Arc<jsonwebtoken::errors::Error>,
     },
 }
 
 impl From<reqwest::Error> for GitHubError {
     fn from(source: reqwest::Error) -> Self {
         Self::Http {
-            source: source.into(),
+            source: Arc::new(source.into()),
+        }
+    }
+}
+
+impl From<jsonwebtoken::errors::Error> for GitHubError {
+    fn from(source: jsonwebtoken::errors::Error) -> Self {
+        Self::Jwt {
+            source: Arc::new(source),
         }
     }
 }
@@ -603,12 +615,12 @@ impl GitHub {
         kind: AppKind,
         installation_id: u64,
     ) -> Result<String, GitHubError> {
-        if let Some(token) = self.installation_tokens.get(&(kind, installation_id)).await {
-            return Ok(token);
-        }
         #[derive(Deserialize)]
         struct TokenResponse {
             token: String,
+        }
+        if let Some(token) = self.installation_tokens.get(&(kind, installation_id)).await {
+            return Ok(token);
         }
         let jwt = self.app(kind).jwt()?;
         let response: TokenResponse = app_json(
