@@ -37,6 +37,8 @@ header included; the rows of several runs paste together under one header.
 | `load_1000` | 1,000 | 5 | 20 | no |
 | `load_10000` | 10,000 | 5 | 20 | no |
 | `load_one_large_org` | 1 | 1,000 | 5,000 | no |
+| `startup_64_with_latency` | 64 | 5 | 20 | yes |
+| `startup_1000_with_latency` | 1,000 | 5 | 20 | no |
 
 The large sizes take memory and minutes: run them on a machine with room to spare, and one at a time.
 
@@ -73,3 +75,35 @@ the requests made, over the time the requests took; and how many requests answer
 test's process behind one lock, so its share is time GitHub would have spent. When one request makes GitHub calls at
 once, their handler times overlap and are each counted, so the share can overstate the fake's part of the wall time,
 and can pass 100%.
+
+## Start-up with GitHub's latency
+
+The fake answers at once, so the sizes above time the server's own work, not how long a deploy waits on GitHub. The
+`startup_*_with_latency` tests slow every fake GitHub call to 150 ms (GitHub's REST API answers in roughly 100 to
+300 ms at the median) and time the first discovery alone. Their row gives the most calls to
+`/installation/repositories` and to `/app/` answered at once, the start-up, its share per organisation, and the
+GitHub and App calls. `startup_64_with_latency` holds its calls exactly (1,538, of which 66 are App calls: one token
+mint per organisation and one page of each installation list); its time is printed, never asserted.
+
+Measured at 64 organisations while choosing the two bounds (`APP_CALL_CONCURRENCY` in `github.rs`,
+`TENANT_CONCURRENCY` in `tenant.rs`):
+
+| App calls at once | organisations at once | start-up | per organisation |
+|---|---|---|---|
+| 4 | 32 | 3,965 ms | 62.0 ms |
+| 8 | 32 | 3,644 ms | 56.9 ms |
+| 16 | 32 | 3,630 ms | 56.7 ms |
+| 16 | 64 | 2,112 ms | 33.0 ms |
+
+Past 8 App calls at once, start-up is set by how many organisations load at once: one organisation's calls in a row
+take about 1.8 s, so start-up is about (organisations / 32) x 1.8 s. The server runs 8 and 32. Projected from that,
+not measured:
+
+| organisations | start-up (projected) |
+|---|---|
+| 100 | about 6 s |
+| 1,000 | about 57 s |
+| 5,000 | about 285 s |
+
+Railway's health check waits up to 120 s (`railway.json`), which covers about 1,050 organisations with twice their
+projected start-up as margin. Run `startup_1000_with_latency` on a host to measure the 1,000 row.
