@@ -107,7 +107,7 @@ Developers who depend on the crates install the credential provider once (\`carg
 ## Where a person is needed
 
 - Approving the sign-in that \`cargo privatecrates login\` starts.
-- Installing the reader App, and installing the storage App on the storage repository.
+- Installing the reader App, and installing the storage App on the storage repository *alone*.
 - Accepting the terms on behalf of the organisation: the admin reads them and accepts; the agent never does.
 ${PREVIEW ? '' : '- Subscribing with a card, only for an organisation that has already had its trial.\n'}- Merging the pull requests.
 - Creating a fine-grained token for a platform that builds from Git, and storing it there, if the admin wants one.
@@ -116,7 +116,7 @@ At each of these, stop. Give the admin the exact link, say what to choose there,
 
 ## Checking progress
 
-\`${cli(`setup ${ORG} --json`)}\` prints the set-up checklist: for each step (\`reader_app\`, \`storage_repo\`, \`storage_app\`, \`settings\`, \`plan\`), its \`status\` (\`done\`, \`todo\` or \`blocked\`), a \`detail\` where there is one, and an \`action_url\` where a person must act. A \`blocked\` step waits for an earlier one, or for an admin. For crate repositories, \`${cli('doctor --json')}\` reports each check's result.
+\`${cli(`setup ${ORG} --json`)}\` prints the set-up checklist: for each step (\`reader_app\`, \`storage_repo\`, \`storage_app\`, \`settings\`, \`plan\`), its \`status\` (\`done\`, \`todo\` or \`blocked\`), a \`detail\` where there is one, a \`warning\` where something is set up wrongly, and an \`action_url\` where a person must act. When a step has a \`warning\`, tell the admin it before anything else, in its own words, with the step's \`action_url\` and \`detail\`, and wait until they say it is fixed. For \`storage_app\`, the storage App has write access, so it must see the storage repository alone. A \`blocked\` step waits for an earlier one, or for an admin. For crate repositories, \`${cli('doctor --json')}\` reports each check's result.
 
 ## Security
 
