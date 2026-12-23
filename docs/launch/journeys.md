@@ -355,7 +355,8 @@ Stripe's deliveries, not a person.
 
 Every other code's message now names what to do next, and the server's test
 `error::tests::every_error_names_a_next_step` refuses a new code without a next step. The walk found these missing one;
-each has it now, and only `registry::internal` still lacks part of what it was missing:
+each has it now. `registry::internal` still lacks part of what it was missing, and `auth::no_access` and
+`registry::not_found` still cannot say which cause applies, by design:
 
 | Code | Message at the walk | Was missing |
 |---|---|---|
@@ -364,8 +365,8 @@ each has it now, and only `registry::internal` still lacks part of what it was m
 | `auth::oidc_repository_missing` | the OIDC token has no valid repository_id | why, and what to do |
 | `auth::workflow_outside_organisation` | the workflow's repository is not in the GitHub organisation … | what to do |
 | `auth::push_required` | {action} needs push access to {repository} | what to do (ask for Write) |
-| `auth::no_access` | you do not have access to any repository …, or there is no registry by this name | which, and what to do; by design it cannot say which (SPEC §6.7), but it could name `doctor` |
-| `registry::not_found` | not found | the same, by design; `/docs/joining` explains it |
+| `auth::no_access` | you do not have access to any repository …, or there is no registry by this name | which, and what to do; what to do is now given; which stays unsaid by design (SPEC §6.7); it could name `doctor` |
+| `registry::not_found` | not found | the same: what to do is now given; which stays unsaid by design; `/docs/joining` explains it |
 | `publish::body_truncated` | the publish request body is truncated | why, what to do |
 | `publish::metadata_invalid`, `publish::name_invalid`, `publish::crate_file_invalid` | the reason only | what to do |
 | `publish::crate_too_large` | the .crate file is {size} bytes; the limit is {limit} | what to do (`exclude` in `Cargo.toml`) |
