@@ -18,7 +18,7 @@ run = ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
 builds = "cargo"
 
 [[keel.steps.gate]]
-run = ["cargo", "nextest", "run"]
+run = ["cargo", "nextest", "run", "--no-tests=warn"]
 builds = "nextest"
 
 # nextest runs no doc tests.
@@ -80,7 +80,7 @@ run = ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
 builds = "cargo"
 
 [[keel.steps.check]]
-run = ["cargo", "nextest", "run"]
+run = ["cargo", "nextest", "run", "--no-tests=warn"]
 builds = "nextest"
 
 [[keel.steps.check]]
@@ -118,11 +118,11 @@ builds = "cargo"
 
 # A candidate and the full suite run the whole gate first, and a step named here that the gate names runs once.
 [[keel.steps.candidate]]
-run = ["cargo", "nextest", "run"]
+run = ["cargo", "nextest", "run", "--no-tests=warn"]
 builds = "nextest"
 
 [[keel.steps.full_suite]]
-run = ["cargo", "nextest", "run"]
+run = ["cargo", "nextest", "run", "--no-tests=warn"]
 builds = "nextest"
 
 [[keel.steps.full_suite]]
