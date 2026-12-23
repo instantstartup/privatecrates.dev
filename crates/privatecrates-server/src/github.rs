@@ -95,8 +95,9 @@ pub enum GitHubError {
 }
 
 impl GitHubError {
-    /// GitHub itself is failing: it answered 5xx (after `send`'s retries, for methods safe to repeat), or could not be
-    /// reached. Nothing about the request was wrong, so a caller can try the same request again later.
+    /// GitHub itself is failing: it could not be reached, or answered 5xx (a 502, 503 or 504 only after `send`'s
+    /// retries, for methods safe to repeat). Nothing about the request was wrong, so a caller can try the same request
+    /// again later.
     pub fn is_unavailable(&self) -> bool {
         match self {
             Self::Status { status, .. } => status.is_server_error(),
