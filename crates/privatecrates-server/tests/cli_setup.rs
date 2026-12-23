@@ -15,11 +15,14 @@ static CLI: std::sync::LazyLock<std::path::PathBuf> =
 /// A stand-in for `gh`, the admin's own login, whose GitHub is files beside it: the storage repository exists once
 /// `gh-repo` does, and `gh-immutable` says whether its immutable releases are on. Each call that changes something is
 /// recorded in `gh-calls`, every argument in brackets, and fails with the text of `gh-fail-{its first argument}` when
-/// that file exists.
+/// that file exists; asking whether the repository exists fails with a 401 and the text of `gh-fail-include`.
 const GH: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 case "$1 $2" in
   "api --include")
+    if [ -e "$dir/gh-fail-include" ]; then
+      echo 'HTTP/2.0 401 Unauthorized'; cat "$dir/gh-fail-include" >&2; exit 1
+    fi
     if [ -e "$dir/gh-repo" ]; then echo 'HTTP/2.0 200 OK'; exit 0; fi
     echo 'HTTP/2.0 404 Not Found'; exit 1 ;;
   "api repos/"*) cat "$dir/gh-immutable" 2>/dev/null || echo false; exit 0 ;;
@@ -442,6 +445,82 @@ async fn setup_create_storage_reports_a_failed_gh_call() {
     );
     assert!(stderr.contains(denied), "{stderr}");
     std::fs::remove_file(&fail).unwrap();
+}
+
+#[tokio::test]
+async fn setup_create_storage_runs_nothing_when_gh_cannot_say_whether_the_repository_exists() {
+    let (_h, config, domain) = admin_without_storage().await;
+    let args = [
+        "setup",
+        "globex",
+        "--create-storage",
+        "--yes",
+        "--domain",
+        &domain,
+    ];
+    let denied = "HTTP 401: Bad credentials";
+    std::fs::write(config.path().join("gh-fail-include"), denied).unwrap();
+    let output = cli(config.path(), &args).await;
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("gh could not tell whether globex/crates-store exists, so nothing was run"),
+        "{stderr}"
+    );
+    assert!(stderr.contains(denied), "{stderr}");
+    assert!(!config.path().join("gh-calls").exists());
+}
+
+#[tokio::test]
+async fn setup_create_storage_runs_nothing_when_gh_cannot_see_a_repository_our_apps_see() {
+    // Our Apps see the storage repository; the admin's gh login gets a 404 for it, as GitHub answers an account that
+    // cannot read a private repository.
+    let h = Harness::start().await;
+    let globex = h.fake.add_org_without_apps("globex");
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &globex, "admin");
+    h.fake.set_device_flow_user(&token);
+    let config = tempfile::tempdir().unwrap();
+    let domain = h.apex("");
+    let output = cli(config.path(), &["login", "--domain", &domain]).await;
+    assert!(output.status.success(), "{output:?}");
+    h.fake.install_app(&globex, READER_APP_ID);
+    h.fake.install_app(&globex, STORAGE_APP_ID);
+    gh_sees(config.path(), false, false);
+    let output = cli(
+        config.path(),
+        &["setup", "globex", "--domain", &domain, "--json"],
+    )
+    .await;
+    let setup = json(&output);
+    assert_eq!(step(&setup, "storage_repo")["status"], "done", "{setup}");
+    let immutable = step(&setup, "immutable_releases");
+    assert_eq!(immutable["status"], "todo");
+    assert!(
+        immutable["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("Could not check globex/crates-store"),
+        "{immutable}"
+    );
+
+    let args = [
+        "setup",
+        "globex",
+        "--create-storage",
+        "--yes",
+        "--domain",
+        &domain,
+    ];
+    let output = cli(config.path(), &args).await;
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("so nothing was run"), "{stderr}");
+    assert!(
+        stderr.contains("answered 404 Not Found to your gh login"),
+        "{stderr}"
+    );
+    assert!(!config.path().join("gh-calls").exists());
 }
 
 #[tokio::test]

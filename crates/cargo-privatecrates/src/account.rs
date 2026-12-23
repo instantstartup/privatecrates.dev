@@ -386,17 +386,20 @@ fn storage_seen(repository: &str) -> Seen {
         .args(["api", "--include", &format!("repos/{repository}")])
         .stdin(std::process::Stdio::null())
         .output();
-    let output = match output {
-        Ok(output) => output,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Seen::NoGh,
-        Err(e) => return Seen::Unknown(e.to_string()),
-    };
-    if output.status.success() {
+    match output {
+        Ok(output) => seen_from(output.status.success(), &output.stdout, &output.stderr),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Seen::NoGh,
+        Err(e) => Seen::Unknown(e.to_string()),
+    }
+}
+
+/// What `gh api --include repos/{repository}` answered: missing only on a 404, whose status line `--include` puts first
+/// (`HTTP/2.0 404 Not Found`); any other failure cannot say.
+fn seen_from(success: bool, stdout: &[u8], stderr: &[u8]) -> Seen {
+    if success {
         return Seen::Exists;
     }
-    // `--include` starts the output with the response's status line, `HTTP/2.0 404 Not Found`.
-    let status_line = output
-        .stdout
+    let status_line = stdout
         .split(|&b| b == b'\n')
         .next()
         .map(String::from_utf8_lossy);
@@ -405,7 +408,7 @@ fn storage_seen(repository: &str) -> Seen {
         .and_then(|line| line.split_whitespace().nth(1))
     {
         Some("404") => Seen::Missing,
-        _ => Seen::Unknown(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
+        _ => Seen::Unknown(String::from_utf8_lossy(stderr).trim().to_owned()),
     }
 }
 
@@ -642,6 +645,15 @@ fn describe(
         .steps
         .iter()
         .any(|s| s.id == "storage_repo" && s.done());
+    // GitHub answers 404 for a private repository the caller cannot read, so where our Apps see the repository a 404
+    // says only that this gh login cannot.
+    let seen = match seen {
+        Seen::Missing if storage_repo_done => Seen::Unknown(format!(
+            "GitHub answered 404 Not Found to your gh login, yet {repository} exists: gh may be signed in as an \
+             account that cannot read it, or with a token without the `repo` scope"
+        )),
+        seen => seen,
+    };
     let storage = StorageRun {
         repository: repository.to_owned(),
         commands: storage_commands(repository, &seen, immutable),
@@ -1093,6 +1105,131 @@ mod tests {
             needs_person: false,
             commands: Vec::new(),
         }
+    }
+
+    #[test]
+    fn only_a_404_says_the_repository_is_missing() {
+        let cases: [(bool, &str, &str, Seen); 5] = [
+            (true, "HTTP/2.0 200 OK\n{}", "", Seen::Exists),
+            (
+                false,
+                "HTTP/2.0 404 Not Found\n{}",
+                "HTTP 404",
+                Seen::Missing,
+            ),
+            (
+                false,
+                "HTTP/2.0 401 Unauthorized\n",
+                "HTTP 401: Bad credentials\n",
+                Seen::Unknown("HTTP 401: Bad credentials".into()),
+            ),
+            (
+                false,
+                "HTTP/2.0 403 Forbidden\n",
+                "HTTP 403",
+                Seen::Unknown("HTTP 403".into()),
+            ),
+            (
+                false,
+                "",
+                "To get started with GitHub CLI, please run:  gh auth login",
+                Seen::Unknown("To get started with GitHub CLI, please run:  gh auth login".into()),
+            ),
+        ];
+        for (success, stdout, stderr, seen) in cases {
+            assert_eq!(
+                seen_from(success, stdout.as_bytes(), stderr.as_bytes()),
+                seen,
+                "{stdout:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn create_storage_is_refused_before_asking_when_gh_cannot_say() {
+        let with_seen = |seen: Seen| {
+            let mut setup = setup_with(Vec::new());
+            setup.storage.seen = seen;
+            storage_runnable(&setup)
+        };
+        assert!(with_seen(Seen::Exists).is_ok());
+        assert!(with_seen(Seen::Missing).is_ok());
+        assert!(matches!(
+            with_seen(Seen::NoGh),
+            Err(Error::GhMissing { .. })
+        ));
+        assert!(matches!(
+            with_seen(Seen::Unknown("HTTP 401".into())),
+            Err(Error::GhUnchecked { stderr, .. }) if stderr == "HTTP 401"
+        ));
+    }
+
+    fn step(id: &str, status: &str) -> Step {
+        Step {
+            id: id.into(),
+            status: status.into(),
+            warning: None,
+            detail: None,
+            action_url: None,
+            needs_person: false,
+            commands: Vec::new(),
+        }
+    }
+
+    fn described(storage_repo: &str, seen: Seen) -> Setup {
+        let onboarding = Onboarding {
+            org: Org {
+                id: 1,
+                login: "acme".into(),
+            },
+            steps: vec![
+                step("reader_app", "done"),
+                step("storage_repo", storage_repo),
+                step("storage_app", storage_repo),
+            ],
+            suggested_slug: "acme".into(),
+            terms: Terms {
+                version: "1".into(),
+                url: "https://privatecrates.dev/terms".into(),
+                accepted: false,
+            },
+            verifier: None,
+        };
+        describe(
+            &Domain::default(),
+            onboarding,
+            Vec::new(),
+            "acme/crates-store",
+            seen,
+            None,
+        )
+    }
+
+    #[test]
+    fn a_repository_our_apps_see_keeps_its_unchecked_immutable_step() {
+        // gh cannot say, or answers 404 for a repository our Apps see: unchecked, never missing.
+        for seen in [Seen::NoGh, Seen::Unknown("HTTP 401".into()), Seen::Missing] {
+            let setup = described("done", seen.clone());
+            let immutable = setup
+                .steps
+                .iter()
+                .find(|s| s.id == "immutable_releases")
+                .unwrap_or_else(|| panic!("no immutable_releases step for {seen:?}"));
+            assert_eq!(immutable.status, "todo", "{seen:?}");
+            assert!(
+                immutable
+                    .detail
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with("Could not check acme/crates-store")),
+                "{seen:?}"
+            );
+            assert!(storage_runnable(&setup).is_err(), "{seen:?}");
+        }
+        // A 404 where our Apps see nothing yet: missing, and created.
+        let setup = described("todo", Seen::Missing);
+        assert!(!setup.steps.iter().any(|s| s.id == "immutable_releases"));
+        assert!(storage_runnable(&setup).is_ok());
+        assert_eq!(setup.storage.commands.len(), 2);
     }
 
     fn gh_lines(commands: &[Vec<String>]) -> Vec<String> {
