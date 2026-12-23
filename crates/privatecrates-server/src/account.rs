@@ -26,7 +26,7 @@ use tokio::task::JoinSet;
 
 use crate::{
     AppState,
-    billing::{self, OrgPlan, Plan, Subscription, trial_length},
+    billing::{self, OrgPlan, Plan, Standing, Subscription, trial_length},
     compliance,
     error::ApiError,
     github::{
@@ -566,7 +566,13 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             suggested_repo.as_ref(),
         ),
         settings,
-        plan_step(state, &plan, membership.personal, terms_accepted),
+        plan_step(
+            state,
+            &plan,
+            state.billing.standing(org.id, plan.members),
+            membership.personal,
+            terms_accepted,
+        ),
     ];
     if !membership.is_admin() {
         let ask = format!("Only admins of {} can do this; ask one of them.", org.login);
@@ -621,8 +627,15 @@ async fn verifier_json(state: &AppState, tenant: &Tenant) -> Result<Value, ApiEr
 }
 
 /// Paying, or not: done while the organisation is free or its subscription is active, trialing or past due. Without
-/// the terms accepted it can do neither, so the step says to accept them first.
-fn plan_step(state: &AppState, plan: &OrgPlan, personal: bool, terms_accepted: bool) -> Step {
+/// the terms accepted it can do neither, so the step says to accept them first. When it is to do, it says what the
+/// registry can still do (`standing`) before what to do about it.
+fn plan_step(
+    state: &AppState,
+    plan: &OrgPlan,
+    standing: Standing,
+    personal: bool,
+    terms_accepted: bool,
+) -> Step {
     let billing = &state.billing;
     let limit = billing.free_member_limit();
     let subscription = plan.subscription.as_ref();
@@ -656,8 +669,17 @@ fn plan_step(state: &AppState, plan: &OrgPlan, personal: bool, terms_accepted: b
         ),
         Plan::Inactive => {
             let members = plan.members.unwrap_or_default();
+            let works = inactive_standing(
+                standing,
+                &date(subscription.and_then(Subscription::reads_until)),
+            );
+            // Without billing, what to do and what still works are one sentence.
             let action = if !billing.enabled() {
-                "billing is not set up on this server.".to_owned()
+                return Step::new(
+                    "plan",
+                    false,
+                    format!("{members} members: billing is not set up on this server, so {works}"),
+                );
             } else if !terms_accepted {
                 let then = if plan.trial_available {
                     format!("to start your {} free trial, no card needed", trial_length(billing.trial_days()))
@@ -665,22 +687,22 @@ fn plan_step(state: &AppState, plan: &OrgPlan, personal: bool, terms_accepted: b
                     "before subscribing".to_owned()
                 };
                 format!(
-                    "an admin must accept the PrivateCrates terms, version {TERMS_VERSION}, at {}, {then}.",
+                    "An admin must accept the PrivateCrates terms, version {TERMS_VERSION}, at {}, {then}.",
                     state.config.terms_url()
                 )
             } else if plan.trial_available {
                 format!(
-                    "start your {} free trial, no card needed. After it, ${} a month.",
+                    "Start your {} free trial, no card needed. After it, ${} a month.",
                     trial_length(billing.trial_days()),
                     billing.monthly_price_usd(plan.members)
                 )
             } else {
                 format!(
-                    "the subscription is {}. Subscribe with a card to keep using the registry.",
+                    "The subscription is {}. Subscribe with a card to keep using the registry.",
                     subscription.map_or("over", |s| s.status.as_str()).replace('_', " ")
                 )
             };
-            (false, format!("{members} members: {action}"))
+            (false, format!("{members} members: {works} {action}"))
         }
     };
     Step {
@@ -689,6 +711,18 @@ fn plan_step(state: &AppState, plan: &OrgPlan, personal: bool, terms_accepted: b
         warning: None,
         detail: Some(detail),
         action_url: None,
+    }
+}
+
+/// What the registry can still do while its plan needs action, as the plan step says it: `reads_until` is the date
+/// reads stop in the grace period.
+fn inactive_standing(standing: Standing, reads_until: &str) -> String {
+    match standing {
+        Standing::Active => "the registry keeps working.".to_owned(),
+        Standing::Grace => format!("builds can read until {reads_until}; publishing is paused."),
+        Standing::Lapsed => {
+            "the registry has stopped: builds can't read and nobody can publish.".to_owned()
+        }
     }
 }
 
@@ -1206,6 +1240,27 @@ mod tests {
             repos: names.iter().map(|name| repo(name)).collect(),
             lookalike: None,
         })
+    }
+
+    #[test]
+    fn inactive_plan_says_what_still_works() {
+        for (standing, want) in [
+            (Standing::Active, "the registry keeps working."),
+            (
+                Standing::Grace,
+                "builds can read until 2027-01-05; publishing is paused.",
+            ),
+            (
+                Standing::Lapsed,
+                "the registry has stopped: builds can't read and nobody can publish.",
+            ),
+        ] {
+            assert_eq!(
+                inactive_standing(standing, "2027-01-05"),
+                want,
+                "{standing:?}"
+            );
+        }
     }
 
     #[test]

@@ -192,7 +192,8 @@ async fn over_the_limit_before_the_trial_is_told_to_start_it() {
     assert_eq!(step["status"], "todo");
     assert_eq!(
         step["detail"],
-        "12 members: start your 3-month free trial, no card needed. After it, $70 a month."
+        "12 members: the registry has stopped: builds can't read and nobody can publish. Start your 3-month free \
+         trial, no card needed. After it, $70 a month."
     );
     // $10 for each of the 7 members past the free 5.
     assert_eq!(org["monthly_price_usd"], 70);
@@ -242,8 +243,9 @@ async fn billing_needs_the_terms() {
     assert_eq!(
         step["detail"],
         format!(
-            "12 members: an admin must accept the PrivateCrates terms, version {TERMS_VERSION}, at {terms_url}, \
-             to start your 3-month free trial, no card needed."
+            "12 members: the registry has stopped: builds can't read and nobody can publish. An admin must \
+             accept the PrivateCrates terms, version {TERMS_VERSION}, at {terms_url}, to start your 3-month free \
+             trial, no card needed."
         )
     );
     for action in ["trial", "checkout", "portal"] {
@@ -423,8 +425,8 @@ async fn a_grace_period_needs_the_terms() {
     assert_eq!(
         plan_step(&h, &session).await["detail"],
         format!(
-            "6 members: an admin must accept the PrivateCrates terms, version {TERMS_VERSION}, at {}, before \
-             subscribing.",
+            "6 members: the registry has stopped: builds can't read and nobody can publish. An admin must accept \
+             the PrivateCrates terms, version {TERMS_VERSION}, at {}, before subscribing.",
             h.apex("/legal/terms")
         )
     );
@@ -668,9 +670,22 @@ async fn a_trial_that_ends_without_a_card_is_cancelled() {
     assert_eq!(org["tenant"]["status"], "canceled");
     let step = plan_step(&h, &session).await;
     assert_eq!(step["status"], "todo");
+    let reads_until = h
+        .state
+        .billing
+        .subscription(h.org.id)
+        .unwrap()
+        .reads_until()
+        .unwrap();
+    let reads_until = time::OffsetDateTime::from_unix_timestamp(reads_until as i64)
+        .unwrap()
+        .date();
     assert_eq!(
         step["detail"],
-        "12 members: the subscription is canceled. Subscribe with a card to keep using the registry."
+        format!(
+            "12 members: builds can read until {reads_until}; publishing is paused. The subscription is canceled. \
+             Subscribe with a card to keep using the registry."
+        )
     );
 
     // One trial per organisation: now it subscribes through Checkout, with a card and no trial.
@@ -1191,7 +1206,7 @@ async fn without_stripe_plans_are_still_computed() {
     assert_eq!(step["status"], "todo");
     assert_eq!(
         step["detail"],
-        "12 members: billing is not set up on this server."
+        "12 members: billing is not set up on this server, so the registry keeps working."
     );
     // Nothing is enforced without billing.
     assert_eq!(
