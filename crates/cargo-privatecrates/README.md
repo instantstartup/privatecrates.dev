@@ -28,7 +28,8 @@ cargo privatecrates doctor [--registry <name> …] [--crate <name> …] [--json]
   provenance); without it, crates are published from GitHub Actions only. `--start-trial` starts the no-card trial (not
   during the preview, which is free), with `--billing-email` the address that gets the reminder before it ends. `--json`
   prints the account API's onboarding document, with `commands` and `needs_person` added to each step and
-  `terms: { version, url, accepted }`. A step may carry a `warning`, something set up wrongly that the admin must
+  `terms: { version, url, accepted }`; with `--create-storage`, also `ran`, the `gh` commands it ran (`[]` when it
+  ran none). A step may carry a `warning`, something set up wrongly that the admin must
   change, passed on as the API gives it.
 - **`terms <org>`**: whether the organisation has accepted the current terms (exits 1 while it has not), and, with
   `--accept <version>`, accepts them for a registry set up before them or before their current version.
