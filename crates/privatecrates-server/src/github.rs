@@ -94,6 +94,18 @@ pub enum GitHubError {
     },
 }
 
+impl GitHubError {
+    /// GitHub itself is failing: it answered 5xx (after `send`'s retries, for methods safe to repeat), or could not be
+    /// reached. Nothing about the request was wrong, so a caller can try the same request again later.
+    pub fn is_unavailable(&self) -> bool {
+        match self {
+            Self::Status { status, .. } => status.is_server_error(),
+            Self::Http { source } => source.is_unreachable(),
+            _ => false,
+        }
+    }
+}
+
 impl From<reqwest::Error> for GitHubError {
     fn from(source: reqwest::Error) -> Self {
         Self::Http {
@@ -490,7 +502,8 @@ impl GitHub {
     /// Sends a request to GitHub, honouring its rate limits: a token GitHub asked to wait is not used again until
     /// then, a wait of a few seconds is taken inside the request, and a longer one fails with
     /// [`GitHubError::RateLimited`], which reaches Cargo as 503 with `Retry-After`. A 502, 503 or 504 is retried
-    /// with backoff, for methods that are safe to repeat. Every attempt is recorded in the metrics.
+    /// with backoff, for methods that are safe to repeat; one left after that reaches Cargo as 503 with `Retry-After`
+    /// too ([`GitHubError::is_unavailable`]). Every attempt is recorded in the metrics.
     async fn send(&self, request: RequestBuilder) -> Result<Response, GitHubError> {
         let (client, request) = request.build_split();
         let mut request = Some(request?);
@@ -1638,6 +1651,30 @@ mod tests {
             .to_string(),
             "GitHub refused the Storage App's credentials"
         );
+    }
+
+    #[tokio::test]
+    async fn github_unavailable_is_a_5xx_or_an_unreachable_host() {
+        let status = |code: u16| GitHubError::Status {
+            status: StatusCode::from_u16(code).unwrap(),
+            request_id: RequestId(None),
+        };
+        for (e, unavailable) in [
+            (status(500), true),
+            (status(502), true),
+            (status(503), true),
+            (status(504), true),
+            (status(403), false),
+            (status(404), false),
+            (status(409), false),
+            (GitHubError::from(refused_request().await), true),
+            (GitHubError::from(undecodable_answer().await), false),
+            (GitHubError::NotFound, false),
+            (GitHubError::RateLimited { retry_after: 60 }, false),
+            (GitHubError::Unauthorized, false),
+        ] {
+            assert_eq!(e.is_unavailable(), unavailable, "{e}");
+        }
     }
 
     #[test]

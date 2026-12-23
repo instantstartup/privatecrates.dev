@@ -69,6 +69,9 @@ pub enum ApiError {
     #[diagnostic(code(auth::oidc_keys_unavailable))]
     #[http_status(503)]
     OidcKeysUnavailable {
+        /// When to try again, for Cargo, which retries a 503 by itself.
+        #[http_header("Retry-After")]
+        retry_after: HeaderValue,
         #[source]
         source: Arc<crate::http_error::HttpError>,
     },
@@ -727,6 +730,22 @@ pub enum ApiError {
         retry_after: HeaderValue,
     },
 
+    /// GitHub answered 5xx or could not be reached: [`GitHubError::is_unavailable`].
+    #[error(
+        "GitHub is not answering right now; please try again in {seconds} seconds. If it keeps failing, see \
+         https://status.privatecrates.dev"
+    )]
+    #[diagnostic(code(github::unavailable))]
+    #[http_status(503)]
+    GitHubUnavailable {
+        seconds: u64,
+        /// The same, for Cargo, which retries a 503 by itself.
+        #[http_header("Retry-After")]
+        retry_after: HeaderValue,
+        #[source]
+        source: GitHubError,
+    },
+
     #[error(
         "a request to GitHub failed; please try again. If it keeps failing, see https://status.privatecrates.dev"
     )]
@@ -793,6 +812,10 @@ impl std::fmt::Display for InternalReason {
 
 impl std::error::Error for InternalReason {}
 
+/// How long a caller is asked to wait when GitHub is down or its OIDC signing keys can't be fetched. GitHub gives no
+/// time when it is down; 30 s lets Cargo's own retries try again within a CI job.
+const GITHUB_UNAVAILABLE_RETRY_SECS: u64 = 30;
+
 impl From<GitHubError> for ApiError {
     fn from(e: GitHubError) -> Self {
         match e {
@@ -802,6 +825,11 @@ impl From<GitHubError> for ApiError {
             GitHubError::RateLimited { retry_after } => Self::GitHubRateLimited {
                 seconds: retry_after,
                 retry_after: HeaderValue::from(retry_after),
+            },
+            source if source.is_unavailable() => Self::GitHubUnavailable {
+                seconds: GITHUB_UNAVAILABLE_RETRY_SECS,
+                retry_after: HeaderValue::from(GITHUB_UNAVAILABLE_RETRY_SECS),
+                source,
             },
             source => Self::GitHub { source },
         }
@@ -849,6 +877,7 @@ impl From<OidcError> for ApiError {
         match e {
             OidcError::Invalid { reason } => Self::OidcTokenInvalid { reason },
             OidcError::Keys { source } => Self::OidcKeysUnavailable {
+                retry_after: HeaderValue::from(GITHUB_UNAVAILABLE_RETRY_SECS),
                 source: Arc::new(source),
             },
         }
@@ -903,6 +932,37 @@ mod tests {
         assert_eq!(sso.http_status(), StatusCode::FORBIDDEN);
         let other: ApiError = GitHubError::NotFound.into();
         assert_eq!(other.http_status(), StatusCode::BAD_GATEWAY);
+        assert!(
+            other
+                .into_response()
+                .headers()
+                .get(header::RETRY_AFTER)
+                .is_none()
+        );
+        let down: ApiError = GitHubError::Status {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            request_id: crate::github::RequestId::from_header(
+                &header::HeaderMap::new(),
+                "x-github-request-id",
+            ),
+        }
+        .into();
+        assert!(matches!(
+            down,
+            ApiError::GitHubUnavailable { seconds: 30, .. }
+        ));
+        let response = down.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+    }
+
+    #[tokio::test]
+    async fn oidc_keys_unavailable_says_when_to_retry() {
+        let source =
+            crate::http_error::HttpError::from(crate::http_error::tests::refused_request().await);
+        let response = ApiError::from(OidcError::Keys { source }).into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "30");
     }
 
     #[tokio::test]
@@ -918,7 +978,7 @@ mod tests {
         let refused = logged(refused_request().await);
         assert!(
             refused.starts_with(
-                "a request to GitHub failed; please try again. If it keeps failing, see \
+                "GitHub is not answering right now; please try again in 30 seconds. If it keeps failing, see \
                  https://status.privatecrates.dev: request failed: error sending request: "
             ),
             "{refused}"

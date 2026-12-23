@@ -21,6 +21,16 @@ impl From<reqwest::Error> for HttpError {
     }
 }
 
+impl HttpError {
+    /// The host could not be reached, or did not answer in time: the call never got an answer to read.
+    pub fn is_unreachable(&self) -> bool {
+        match self {
+            Self::Shape => false,
+            Self::Request(e) => e.is_connect() || e.is_timeout(),
+        }
+    }
+}
+
 impl std::fmt::Display for HttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -77,5 +87,11 @@ pub(crate) mod tests {
             let chain = format!("{e:?} {}", crate::log_chain::LogChain(&e));
             assert!(!chain.contains("sentinel"), "{chain}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_is_unreachable_and_a_bad_answer_is_not() {
+        assert!(HttpError::from(refused_request().await).is_unreachable());
+        assert!(!HttpError::from(undecodable_answer().await).is_unreachable());
     }
 }
