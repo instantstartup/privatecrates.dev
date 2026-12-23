@@ -1,7 +1,8 @@
 # How keel, the app whose agents work on this repository, builds and tests it. Each step's `run` is an argument list,
 # never a shell line. `builds` says what it builds: cargo, nextest or nothing.
 #
-# crates/privatecrates-server is a workspace of its own, outside the root one, so no step here builds it yet.
+# crates/privatecrates-server is a workspace of its own, outside the root one, with its own steps. They run on any
+# change under crates, as the server builds the root crates by path and its end-to-end tests build the client tools.
 
 [[keel.steps.gate]]
 run = ["cargo", "fmt", "--all", "--check"]
@@ -24,6 +25,24 @@ builds = "nextest"
 [[keel.steps.gate]]
 run = ["cargo", "test", "--doc"]
 builds = "nothing"
+
+[[keel.steps.gate]]
+run = ["cargo", "fmt", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--check"]
+builds = "nothing"
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+
+[[keel.steps.gate]]
+run = [
+  "cargo", "clippy", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--all-targets", "--locked", "--",
+  "-D", "warnings",
+]
+builds = "cargo"
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+
+[[keel.steps.gate]]
+run = ["cargo", "nextest", "run", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked"]
+builds = "nextest"
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
 
 [[keel.steps.gate]]
 run = ["sh", "scripts/pnpm.sh", "website", "check", "lint", "build"]
@@ -56,6 +75,25 @@ run = ["cargo", "nextest", "run"]
 builds = "nextest"
 
 [[keel.steps.check]]
+run = ["cargo", "tree", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--workspace", "--depth", "0", "-q"]
+builds = "nothing"
+yields = ["crates/privatecrates-server/Cargo.lock"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+
+[[keel.steps.check]]
+run = [
+  "cargo", "clippy", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--all-targets", "--locked", "--",
+  "-D", "warnings",
+]
+builds = "cargo"
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+
+[[keel.steps.check]]
+run = ["cargo", "nextest", "run", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked"]
+builds = "nextest"
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+
+[[keel.steps.check]]
 run = ["sh", "scripts/pnpm.sh", "website", "check", "lint", "build"]
 builds = "nothing"
 when_changed = ["website", "scripts/pnpm.sh", "mise.toml"]
@@ -78,6 +116,17 @@ builds = "nextest"
 run = ["cargo", "nextest", "run"]
 builds = "nextest"
 
+[[keel.steps.full_suite]]
+run = [
+  "cargo", "clippy", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--all-targets", "--locked", "--",
+  "-D", "warnings",
+]
+builds = "cargo"
+
+[[keel.steps.full_suite]]
+run = ["cargo", "nextest", "run", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked"]
+builds = "nextest"
+
 # The dev branch's own build, which each lane's build starts from.
 [[keel.steps.root]]
 run = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
@@ -85,6 +134,17 @@ builds = "cargo"
 
 [[keel.steps.root]]
 run = ["cargo", "test", "--workspace", "--no-run"]
+builds = "cargo"
+
+[[keel.steps.root]]
+run = [
+  "cargo", "clippy", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--all-targets", "--locked", "--",
+  "-D", "warnings",
+]
+builds = "cargo"
+
+[[keel.steps.root]]
+run = ["cargo", "test", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked", "--no-run"]
 builds = "cargo"
 
 # This repository's part of each agent's prompt.

@@ -611,6 +611,40 @@ pub enum ApiError {
         retry_after: HeaderValue,
     },
 
+    // --- The request itself ---
+    #[error("the server is busy; please try again in a second")]
+    #[diagnostic(code(request::overloaded))]
+    #[http_status(503)]
+    Overloaded {
+        #[http_header("Retry-After")]
+        retry_after: HeaderValue,
+    },
+
+    #[error("the request took more than {seconds} seconds, so it was stopped; please try again")]
+    #[diagnostic(code(request::timeout))]
+    #[http_status(504)]
+    RequestTimeout { seconds: u64 },
+
+    #[error("the request body is larger than the limit of {limit} bytes")]
+    #[diagnostic(code(request::body_too_large))]
+    #[http_status(413)]
+    BodyTooLarge {
+        #[extension]
+        limit: u64,
+    },
+
+    #[error(
+        "no part of the request body arrived for {seconds} seconds, so the request was stopped; please try again"
+    )]
+    #[diagnostic(code(request::body_stalled))]
+    #[http_status(408)]
+    BodyStalled { seconds: u64 },
+
+    #[error("compressed request bodies are not accepted; send the body without a Content-Encoding")]
+    #[diagnostic(code(request::compressed_body))]
+    #[http_status(415)]
+    CompressedBody,
+
     // --- GitHub and internal ---
     #[error("GitHub's rate limit was reached; please try again in {seconds} seconds")]
     #[diagnostic(code(github::rate_limited))]
