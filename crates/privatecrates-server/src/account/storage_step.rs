@@ -265,7 +265,9 @@ mod tests {
 
     #[test]
     fn a_lookalike_is_the_one_repository_named_or_holding_the_settings() {
-        let cases: [(&str, &[&str], &[u64], Option<u64>); 6] = [
+        // (case, repository names, ids holding the settings, the lookalike's id)
+        type Case<'a> = (&'a str, &'a [&'a str], &'a [u64], Option<u64>);
+        let cases: [Case; 6] = [
             ("named, in any case", &["web", "Crates-Store"], &[], Some(1)),
             ("holding the settings", &["web", "old-store"], &[1], Some(1)),
             (
