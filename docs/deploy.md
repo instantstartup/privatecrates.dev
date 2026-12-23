@@ -263,9 +263,10 @@ top):
 | Settings → Region | US East (Virginia), close to GitHub's API | US East (Virginia) |
 
 The build and deploy settings come from [`railway.json`](../railway.json) in the repository and override the
-dashboard [R2]: Dockerfile builder, health check `GET /healthz` (up to 120 s; the server answers once tenant
-discovery at start-up has finished), restart on failure (up to 10 times), 30 s draining, and watch patterns so that
-changes to docs alone do not redeploy. Railway sets `PORT` and routes the domains to it; the image defaults to 8080.
+dashboard [R2]: Dockerfile builder, health check `GET /healthz` (up to 120 s; it answers 200 `ok` once the first tenant
+discovery has succeeded, and 503 before that), restart on failure (up to 10 times), 30 s draining, and watch patterns so
+that changes to docs alone do not redeploy. Railway sets `PORT` and routes the domains to it; the image defaults
+to 8080.
 
 Duplicating production gives dev its own Postgres, with its own data. In a project whose environments already exist,
 run `railway add --database postgres` in each (`railway link` to the environment first). Put the Postgres service in
@@ -441,7 +442,7 @@ Run for `A=https://dev.privatecrates.dev` (then `A=https://privatecrates.dev`):
 
 ```sh
 A=https://dev.privatecrates.dev
-curl -fsS $A/healthz; echo                                   # "ok"; no GitHub calls
+curl -fsS $A/healthz; echo                                   # "ok" once tenants are discovered; no GitHub calls
 curl -fsS $A/api/session                                     # {"user":null,"orgs":[]}
 curl -sS -o /dev/null -w '%{http_code}\n' $A/                # 200, the website
 curl -sS -o /dev/null -w '%{http_code}\n' -X POST $A/webhooks/github -d '{}'   # 4xx: unsigned delivery refused
@@ -525,6 +526,22 @@ The service is stateless (all durable state is on GitHub and Stripe), so rolling
 
 Railway keeps the previous deployment serving until the new one passes `/healthz`, so a failed deploy needs no
 action beyond fixing it.
+
+The server starts and serves the website and docs without GitHub, then discovers tenants in the background,
+retrying after 5 s, 10 s, 20 s and so on, up to `TENANT_REFRESH_SECS`. Until the first discovery succeeds, registry
+hosts answer 503 and `/healthz` answers 503 with one line saying why:
+
+| `/healthz` body | Meaning | What to do |
+| --- | --- | --- |
+| `ok` (200) | Tenants discovered | Nothing |
+| `discovering tenants` | The first discovery has not finished | Wait |
+| `GitHub refused the Reader App` | GitHub answered 401 to the Reader App's JWT | Check `READER_APP_ID` and `READER_APP_PRIVATE_KEY` |
+| `GitHub refused the Storage App` | GitHub answered 401 to the Storage App's JWT | Check `STORAGE_APP_ID` and `STORAGE_APP_PRIVATE_KEY` |
+| `GitHub did not answer` | GitHub was slow, down or unreachable | Check GitHub's status; it recovers by itself |
+
+The log says the same at `error` level, with the App's id and the variables to check, never their values. A deploy
+whose App is refused therefore never passes its health check and never replaces the working one. Once a discovery
+has succeeded, a later failure leaves `/healthz` at `ok` and the last known tenants keep serving.
 
 ## 12. Rotate secrets
 
