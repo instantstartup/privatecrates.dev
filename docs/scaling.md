@@ -76,9 +76,8 @@ or GitHub's own wait when it is the rate limit), which Cargo waits out and retri
 | GitHub secondary limit: content creation | 80 content-generating requests a minute, 500 an hour, in general [G] | published | at most 500 publishes an hour in one organisation (computed: a publish makes at least one), fewer if a publish makes several. The load test does not count them |
 | Calls signed with the App's JWT | no figure on the page read [G]; the fake applies none | not known | start-up makes one per organisation plus the installation lists' pages: 1,022 at 1,000 organisations (measured). Find the limit before several thousand organisations (§4) |
 | Server memory | about 34 KiB per organisation of 5 developers and 20 crates | measured, growth sizes | 10,000 organisations: about 332 MiB (computed: 10,000 x 34 KiB). Railway's Pro plan allows 24 GB a replica [R2]: 24 GiB / 34 KiB is about 740,000 such organisations (computed). Larger organisations: not measured |
-| Requests in flight | 512 (`MAX_CONCURRENT_REQUESTS`, `request_limits.rs`); past it, 503 with `Retry-After` | code | not met by 200 CI jobs at once (measured). The load at which it is met: not measured |
 | Replicas | exactly 1 ([deploy.md §1](deploy.md#1-decisions)) | design | growth is a larger replica, never more of them |
-| Database | one table of terms acceptances, a pool of 5 connections (`records.rs`) | code | a row per acceptance. The load test reports no database figure |
+| Database | one table of terms acceptances (`records.rs`) | code | a row per acceptance. The load test reports no database figure |
 | Open files | not known for the deployed server | not checked | §4 |
 | One large organisation | 1,000 developers, 5,000 crates | no valid measurement | §4 |
 
@@ -110,9 +109,8 @@ So the first limit is met at **about 1,500 organisations** if a margin of 2x is 
 with none. These are organisations of 5 developers and 20 crates; how a large organisation moves the figure is not
 measured.
 
-[load-test.md](load-test.md#start-up-with-githubs-latency) projects about 57 ms per organisation, and from it about
-1,050 organisations with a 2x margin. That projection was made from 64 organisations before the 1,000 row was
-measured; the measured row is the one used here.
+[load-test.md](load-test.md#start-up-with-githubs-latency) also has rows measured at 64 organisations, of about 57 ms
+per organisation. The 1,000 row is the one used here, as the larger and the nearer to the limit.
 
 The same time is felt sooner as downtime. A start with no earlier deployment to keep serving, such as a restart after a
 crash, answers 503 on every registry for the whole start-up: 39 s at 1,000 organisations (measured), 389 s at 10,000
