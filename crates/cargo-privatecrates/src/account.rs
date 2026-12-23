@@ -523,12 +523,7 @@ pub fn setup(domain: &Domain, options: &SetupOptions<'_>) -> Result<Setup, Error
     // Our Apps may not see a repository that exists (not installed yet, or installed on other repositories), so the
     // admin's own login says whether it does.
     let seen = storage_seen(&repository);
-    let immutable = match seen {
-        // A publish has succeeded, which proves the setting on.
-        _ if onboarding.done("immutable_releases") => Some(true),
-        Seen::Exists => immutable_releases(&repository),
-        _ => None,
-    };
+    let immutable = immutable_answer(&onboarding, &seen, || immutable_releases(&repository));
     Ok(describe(
         domain,
         onboarding,
@@ -637,6 +632,23 @@ impl std::fmt::Display for TermsReport {
     }
 }
 
+/// Whether the storage repository has immutable releases on: `None` when that is unknown. The server's step is done
+/// once a publish has succeeded, which proves the setting on, so `gh` (`probe`) is asked only when it is not and the
+/// admin's login sees the repository.
+fn immutable_answer(
+    onboarding: &Onboarding,
+    seen: &Seen,
+    probe: impl FnOnce() -> Option<bool>,
+) -> Option<bool> {
+    if onboarding.done("immutable_releases") {
+        return Some(true);
+    }
+    match seen {
+        Seen::Exists => probe(),
+        _ => None,
+    }
+}
+
 /// Adds to each step what a person or an agent does about it. `seen` is what the admin's `gh` login sees of
 /// `repository`, the storage repository, and `immutable` whether it has immutable releases on: `None` when it is
 /// missing or could not be checked.
@@ -652,12 +664,6 @@ fn describe(
     let cli = |args: String| format!("cargo privatecrates {args}{}", domain.flag());
     let storage_app_done = onboarding.done("storage_app");
     let storage_repo_done = onboarding.done("storage_repo");
-    // The server's step is done once a publish has succeeded, which proves the setting on.
-    let immutable = if onboarding.done("immutable_releases") {
-        Some(true)
-    } else {
-        immutable
-    };
     // GitHub answers 404 for a private repository the caller cannot read, so where our Apps see the repository a 404
     // says only that this gh login cannot.
     let seen = match seen {
@@ -1177,12 +1183,25 @@ mod tests {
         seen: Seen,
         immutable: Option<bool>,
     ) -> Setup {
+        describe(
+            &Domain::default(),
+            onboarding(storage_repo, immutable_step),
+            Vec::new(),
+            "acme/crates-store",
+            seen,
+            immutable,
+        )
+    }
+
+    /// The server's checklist, its storage steps at `storage_repo` and its immutable releases step at
+    /// `immutable_step`.
+    fn onboarding(storage_repo: &str, immutable_step: &str) -> Onboarding {
         let server_immutable = Step {
             detail: (immutable_step != "done").then(|| SERVER_DETAIL.into()),
             action_url: Some(SETTINGS_URL.into()),
             ..step("immutable_releases", immutable_step)
         };
-        let onboarding = Onboarding {
+        Onboarding {
             org: Org {
                 id: 1,
                 login: "acme".into(),
@@ -1200,15 +1219,7 @@ mod tests {
                 accepted: false,
             },
             verifier: None,
-        };
-        describe(
-            &Domain::default(),
-            onboarding,
-            Vec::new(),
-            "acme/crates-store",
-            seen,
-            immutable,
-        )
+        }
     }
 
     /// The setup's one immutable releases step.
@@ -1223,8 +1234,24 @@ mod tests {
 
     #[test]
     fn immutable_step_done_on_server_skips_gh() {
-        // gh's answer is not asked for; were it, it would say nothing.
-        let setup = described("done", "done", Seen::Exists, None);
+        // (the server's step, what gh sees, gh's answer, gh asked, the answer)
+        let cases = [
+            ("done", Seen::Exists, None, 0, Some(true)),
+            ("unchecked", Seen::Exists, Some(false), 1, Some(false)),
+            ("unchecked", Seen::Exists, None, 1, None),
+            ("unchecked", Seen::NoGh, Some(true), 0, None),
+            ("unchecked", Seen::Missing, Some(true), 0, None),
+        ];
+        for (server, seen, gh, want_asked, want) in cases {
+            let mut asked = 0;
+            let answer = immutable_answer(&onboarding("done", server), &seen, || {
+                asked += 1;
+                gh
+            });
+            assert_eq!((asked, answer), (want_asked, want), "{server} {seen:?}");
+        }
+
+        let setup = described("done", "done", Seen::Exists, Some(true));
         let step = immutable_step(&setup);
         assert_eq!(step.status, "done");
         assert!(step.commands.is_empty());
