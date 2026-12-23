@@ -23,8 +23,7 @@ use tokio::task::JoinHandle;
 
 /// Requests in each latency measurement, or as many as the organisation has crates when it has fewer.
 const SAMPLES: usize = 200;
-/// Crates governed by each repository. Their owners files are alike, as one repository's are, so start-up fetches one
-/// owners file per repository rather than per crate.
+/// Crates governed by each repository.
 const CRATES_PER_REPO: usize = 5;
 const VERSION: &str = "1.0.0";
 const PUBLISH_BYTES: usize = 5_000_000;
@@ -33,7 +32,7 @@ const DISCOVERY_DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// A ratchet, set to what start-up measured: the most GitHub calls one installation made at `load_small`'s start-up.
 /// Lower it when start-up gets cheaper; raising it needs a reason, since an installation's hourly allowance is shared
 /// with everything its organisation's registry does.
-const STARTUP_CALLS_PER_INSTALLATION: u64 = 16;
+const STARTUP_CALLS_PER_INSTALLATION: u64 = 32;
 
 /// The organisations served, the first of them `acme`, which the latencies are measured on; each has the same
 /// members and crates.
@@ -112,8 +111,10 @@ fn seed(fake: &FakeGitHub, org: &Org, size: &Size) -> Vec<u64> {
     for n in 0..size.crates_per_org {
         let name = crate_name(n);
         let r = n / CRATES_PER_REPO;
+        // Each owners file differs, so start-up fetches one blob per crate. Identical blobs fetched at once may each
+        // miss the blob cache, which would make the call count depend on timing.
         let owner = format!(
-            "repository_id = {}\nrepository = \"{}/lib{r}\"\npublish_workflows = [\"release.yml\"]\n",
+            "# {name}\nrepository_id = {}\nrepository = \"{}/lib{r}\"\npublish_workflows = [\"release.yml\"]\n",
             repos[r], org.login
         );
         let bytes = format!("{}/{name}", org.login);
