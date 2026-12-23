@@ -17,7 +17,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
@@ -1587,7 +1587,8 @@ fn router(fake: FakeGitHub) -> Router {
         )
         .route(
             "/uploads/repos/{owner}/{repo}/releases/{id}/assets",
-            post(upload_asset),
+            // GitHub takes release assets up to 2 GiB; axum's default limit would refuse any past 2 MB.
+            post(upload_asset).layer(DefaultBodyLimit::disable()),
         )
         .route("/signed/{id}", get(signed_download))
         .route("/.well-known/jwks", get(jwks))

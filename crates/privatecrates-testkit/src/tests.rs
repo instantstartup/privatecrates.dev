@@ -106,6 +106,45 @@ async fn an_installation_past_its_hourly_budget_is_refused_until_the_hour_resets
     );
 }
 
+#[tokio::test]
+async fn a_release_takes_an_asset_larger_than_two_megabytes() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    let client = reqwest::Client::new();
+    let release: Value = client
+        .post(format!("{}/repos/acme/crates-store/releases", fake.url))
+        .bearer_auth(&token)
+        .json(&json!({ "tag_name": "big-1.0.0", "body": "", "draft": true }))
+        .send()
+        .await
+        .expect("the fake answers")
+        .json()
+        .await
+        .expect("a JSON answer");
+    let id = release["id"].as_u64().expect("a release ID");
+
+    let upload = client
+        .post(format!(
+            "{}/uploads/repos/acme/crates-store/releases/{id}/assets?name=big-1.0.0.crate",
+            fake.url
+        ))
+        .bearer_auth(&token)
+        .body(vec![0u8; 5_000_000])
+        .send()
+        .await
+        .expect("the fake answers");
+    assert_eq!(upload.status(), 201);
+    assert_eq!(
+        fake.releases(org.storage_repo),
+        [(
+            "big-1.0.0".to_owned(),
+            false,
+            vec!["big-1.0.0.crate".to_owned()]
+        )]
+    );
+}
+
 async fn repository_ids(fake: &FakeGitHub, token: &str) -> Vec<u64> {
     get_json(fake, "/installation/repositories?per_page=100", token).await["repositories"]
         .as_array()
