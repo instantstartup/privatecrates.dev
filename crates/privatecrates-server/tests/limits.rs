@@ -133,7 +133,7 @@ async fn a_low_allowance_is_warned_about_before_it_runs_out() {
     let before = calls(&h);
     let left = |h: &Harness| {
         let spent = calls(h)
-            .iter()
+            .into_iter()
             .zip(&before)
             .map(|(after, before)| after - before);
         420 - spent.max().unwrap()
