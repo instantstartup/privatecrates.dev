@@ -85,6 +85,14 @@ enum Publisher {
 }
 
 impl Publisher {
+    /// How it was published, for the log, which names no account or repository.
+    fn via(&self) -> &'static str {
+        match self {
+            Self::Workflow { .. } => "workflow",
+            Self::User { .. } => "manual",
+        }
+    }
+
     /// Who published and how, for the commit message and release notes (`Published by …`), from which the
     /// compliance dashboard's audit trail reads it back (see `compliance.rs`).
     fn describe(&self) -> String {
@@ -202,7 +210,7 @@ pub async fn publish(
         }
         append_index(state, tenant, &name, &line, &message).await?;
     }
-    log::info!(tenant:% = tenant.slug, krate:% = name, version:% = meta.vers, publisher:% = publisher.describe(); "published");
+    log::info!(org_id = tenant.org_id, version:% = meta.vers, via = publisher.via(); "published");
     warnings.extend(trial_reminder(state, tenant).await);
     warnings.extend(allowance_warning(state, tenant).await);
     Ok(Json(serde_json::json!({

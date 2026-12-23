@@ -93,7 +93,7 @@ impl Search {
             let entry = match cached {
                 Some(entry) => Some(entry),
                 None => self.load(state, tenant, &name).await.unwrap_or_else(|e| {
-                    log::warn!(tenant:% = tenant.slug, krate:% = name, error:% = e; "could not index crate for search");
+                    log::warn!(org_id = tenant.org_id, error:% = e; "could not index crate for search");
                     None
                 }),
             };
@@ -132,7 +132,7 @@ impl Search {
         let metadata = match self.metadata(state, tenant, &name, &max_version).await {
             Ok(metadata) => Some(metadata),
             Err(e) => {
-                log::warn!(tenant:% = tenant.slug, krate:% = name, error:% = e; "could not read crate metadata");
+                log::warn!(org_id = tenant.org_id, error:% = e; "could not read crate metadata");
                 None
             }
         };

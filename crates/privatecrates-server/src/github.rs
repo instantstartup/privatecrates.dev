@@ -432,8 +432,9 @@ impl GitHub {
                 .unwrap_or_default(),
         )
         .into();
+        let method = request.as_ref().expect("built").method().clone();
         let repeatable = matches!(
-            *request.as_ref().expect("built").method(),
+            method,
             Method::GET | Method::HEAD | Method::PUT | Method::DELETE
         );
         let mut backoff = SERVER_ERROR_BACKOFF.iter();
@@ -467,7 +468,7 @@ impl GitHub {
             }
             if let Some(wait) = rate_limit_wait(&response, now) {
                 self.paused.insert(key, now + wait).await;
-                log::warn!(wait = wait, url:% = response.url().path(); "GitHub rate limit");
+                log::warn!(wait = wait, method:% = method; "GitHub rate limit");
                 // GitHub did not act on a rate-limited request, so sending it again is safe whatever its method.
                 if !last && !waited && wait <= MAX_INLINE_WAIT_SECS {
                     waited = true;
@@ -483,7 +484,7 @@ impl GitHub {
                 && !last
                 && let Some(delay) = backoff.next()
             {
-                log::warn!(status:% = status, url:% = response.url().path(); "GitHub server error; retrying");
+                log::warn!(status:% = status, method:% = method; "GitHub server error; retrying");
                 tokio::time::sleep(*delay).await;
                 continue;
             }
