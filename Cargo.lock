@@ -262,9 +262,11 @@ dependencies = [
  "cargo-credential",
  "privatecrates-auth",
  "privatecrates-common",
+ "privatecrates-testkit",
  "reqwest",
  "serde",
  "serde_json",
+ "thiserror",
  "time",
  "url",
 ]
