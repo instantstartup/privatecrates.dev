@@ -152,13 +152,14 @@
 			<tr><th scope="col">App</th><th scope="col">Installed on</th><th scope="col">Permissions</th></tr>
 		</thead>
 		<tbody>
-			<tr
-				><th scope="row">Reader</th><td>Repositories that own crates</td><td
-					>Metadata read; organisation members read</td
-				></tr
-			>
-			<tr><th scope="row">Storage</th><td>The storage repository only</td><td>Contents read and write</td></tr
-			>
+			<tr>
+				<th scope="row">Reader</th><td>Repositories that own crates</td><td>
+					Metadata read; organisation members read
+				</td>
+			</tr>
+			<tr>
+				<th scope="row">Storage</th><td>The storage repository only</td><td>Contents read and write</td>
+			</tr>
 		</tbody>
 	</table>
 </div>

@@ -47,14 +47,15 @@
 			by GitHub. It runs on each publish and once a day, about a minute each time.
 		</p>
 		<p class="hint">
-			You add it with your own GitHub account: GitHub opens the file in <strong>{verifier.repository}</strong
-			>, and you commit it. We cannot write workflows to your repositories, and should not maintain what
-			checks us.
+			You add it with your own GitHub account: GitHub opens the file in <strong>
+				{verifier.repository}
+			</strong>, and you commit it. We cannot write workflows to your repositories, and should not maintain
+			what checks us.
 		</p>
 		<div class="actions">
-			<a class="btn btn-primary" href={verifier.add_url} target="_blank" rel="noopener"
-				>Add it on GitHub<span class="visually-hidden"> (opens in a new tab)</span></a
-			>
+			<a class="btn btn-primary" href={verifier.add_url} target="_blank" rel="noopener">
+				Add it on GitHub<span class="visually-hidden"> (opens in a new tab)</span>
+			</a>
 			<button class="btn" type="button" onclick={recheck} disabled={checking}>
 				{checking ? 'Checking…' : 'I have added it'}
 			</button>

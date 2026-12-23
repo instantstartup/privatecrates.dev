@@ -118,9 +118,9 @@
 
 <h2 id="who">What the agent does, and what needs you</h2>
 <p>
-	You need to be an admin of the GitHub organisation, with the GitHub CLI signed in (<code
-		>gh auth status</code
-	>). Four moments need you: approving the agent’s sign-in, installing each of the two GitHub Apps, and
+	You need to be an admin of the GitHub organisation, with the GitHub CLI signed in (<code>
+		gh auth status
+	</code>). Four moments need you: approving the agent’s sign-in, installing each of the two GitHub Apps, and
 	accepting the <a href={TERMS_PATH}>terms</a> on behalf of your organisation.
 </p>
 <div class="table-scroll">

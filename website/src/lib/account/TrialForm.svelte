@@ -62,10 +62,10 @@
 			{/if}
 		</button>
 		{#if purpose === 'trial'}
-			<span class="fine"
-				>No card needed. Afterwards ${price} a month at your current size; add a card any time under Manage billing.
-				One free trial per organisation.</span
-			>
+			<span class="fine">
+				No card needed. Afterwards ${price} a month at your current size; add a card any time under Manage billing.
+				One free trial per organisation.
+			</span>
 		{/if}
 	</div>
 </form>

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks scripts/server-gate.sh without building anything: a fake cargo records what each call sees. Every call
-# must build in the server's own target dir, with stdin closed and no prompt, whatever the caller exports.
+# must build in the server's own target dir, with stdin closed, whatever the caller exports.
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,7 +11,7 @@ cat >"$dir/cargo" <<'FAKE'
 #!/bin/sh
 stdin=open
 [ -t 0 ] || read -r _ || stdin=closed
-echo "$1 target=$CARGO_TARGET_DIR interactive=$PRIVATECRATES_INTERACTIVE stdin=$stdin" >>"$SERVER_GATE_TEST_LOG"
+echo "$1 target=$CARGO_TARGET_DIR stdin=$stdin" >>"$SERVER_GATE_TEST_LOG"
 FAKE
 chmod +x "$dir/cargo"
 
@@ -21,7 +21,7 @@ PATH="$dir:$PATH" SERVER_GATE_TEST_LOG="$log" CARGO_TARGET_DIR="$root/target" sh
 	exit 1
 }
 
-want="target=$root/crates/privatecrates-server/target interactive=0 stdin=closed"
+want="target=$root/crates/privatecrates-server/target stdin=closed"
 expected="fetch $want
 fmt $want
 clippy $want

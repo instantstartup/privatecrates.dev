@@ -237,7 +237,7 @@ async fn compressed_uploads_are_refused_and_large_responses_compressed() {
         .await
         .unwrap();
     assert_eq!(response.status(), 415);
-    assert_eq!(error_code(response).await, "qos::compressed_body");
+    assert_eq!(error_code(response).await, "request::compressed_body");
 
     // The registry's sign-in page is a few kilobytes of HTML.
     let response = h

@@ -18,9 +18,9 @@
 			<ul>
 				{#each docsNav as link (link.href)}
 					<li>
-						<a href={link.href} aria-current={page.url.pathname === link.href ? 'page' : undefined}
-							>{link.label}</a
-						>
+						<a href={link.href} aria-current={page.url.pathname === link.href ? 'page' : undefined}>
+							{link.label}
+						</a>
 					</li>
 				{/each}
 			</ul>

@@ -19,11 +19,11 @@
 
 <!-- The terms open in a new tab, so reading them never loses what is typed here. -->
 {#snippet newTab(href: string, text: string)}
-	<a {href} target="_blank" rel="noopener"
-		>{text}<span class="new-tab" aria-hidden="true">↗</span><span class="visually-hidden">
-			(opens in a new tab)</span
-		></a
-	>
+	<a {href} target="_blank" rel="noopener">
+		{text}<span class="new-tab" aria-hidden="true">↗</span><span class="visually-hidden">
+			(opens in a new tab)
+		</span>
+	</a>
 {/snippet}
 
 <div class="terms-check">

@@ -294,14 +294,13 @@
 									<td>
 										{#each p.workflows as w, n (w)}{#if n > 0},{' '}{/if}<code>{w}</code>{/each}
 									</td>
-									<td
-										>{#if p.environment}<code>{p.environment}</code>{:else}<span class="none">Any</span
-											>{/if}</td
-									>
 									<td>
-										{#if p.manual_publish}<span class="flag warn">Allowed</span>{:else}<span class="flag"
-												>Off</span
-											>{/if}
+										{#if p.environment}<code>{p.environment}</code>{:else}<span class="none">Any</span>{/if}
+									</td>
+									<td>
+										{#if p.manual_publish}<span class="flag warn">Allowed</span>{:else}<span class="flag">
+												Off
+											</span>{/if}
 									</td>
 								</tr>
 							{/each}
@@ -336,9 +335,9 @@
 		<section class="block" aria-labelledby="audit-{org}">
 			<div class="audit-head">
 				<h4 id="audit-{org}" bind:this={auditHeading}>Audit log</h4>
-				<a class="btn btn-quiet" href={auditCsvUrl(org)} download="{org}-audit.csv" data-sveltekit-reload
-					>Download CSV</a
-				>
+				<a class="btn btn-quiet" href={auditCsvUrl(org)} download="{org}-audit.csv" data-sveltekit-reload>
+					Download CSV
+				</a>
 			</div>
 			<p class="sub">
 				Every publish, yank and change to owners or settings, newest first, from your storage repository’s
@@ -369,18 +368,20 @@
 									<td>{actionLabels[e.action] ?? e.action}</td>
 									<td>
 										{#if e.crate}<code>{e.crate}</code>{#if e.version}&nbsp;{e.version}{/if}{:else}<span
-												class="none">None</span
-											>{/if}
+												class="none"
+											>
+												None
+											</span>{/if}
 									</td>
 									<td class="by">{e.by}</td>
 									<td>
-										{#if e.provenance === true}Yes{:else if e.provenance === false}<span class="flag warn"
-												>No</span
-											>{:else}<span class="none">None</span>{/if}
+										{#if e.provenance === true}Yes{:else if e.provenance === false}<span class="flag warn">
+												No
+											</span>{:else}<span class="none">None</span>{/if}
 									</td>
-									<td
-										>{#if e.commit}<code>{e.commit.slice(0, 7)}</code>{/if}</td
-									>
+									<td>
+										{#if e.commit}<code>{e.commit.slice(0, 7)}</code>{/if}
+									</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -391,8 +392,10 @@
 						class="btn btn-quiet"
 						type="button"
 						onclick={newer}
-						disabled={auditBusy || cursors.length === 1}>Newer entries</button
+						disabled={auditBusy || cursors.length === 1}
 					>
+						Newer entries
+					</button>
 					<span class="page-no">Page {cursors.length}</span>
 					<button class="btn btn-quiet" type="button" onclick={older} disabled={auditBusy || noOlder}>
 						{auditBusy ? 'Loading…' : noOlder ? 'No older entries' : 'Older entries'}

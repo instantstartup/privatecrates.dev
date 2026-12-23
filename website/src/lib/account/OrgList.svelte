@@ -30,19 +30,21 @@
 				<span class="text">
 					<a
 						href="?org={encodeURIComponent(org.login)}"
-						aria-current={org.login === selected ? 'true' : undefined}>{org.login}</a
+						aria-current={org.login === selected ? 'true' : undefined}
 					>
-					<span class="meta"
-						>{#if org.personal}Your personal account, always free{:else}{org.role === 'admin'
+						{org.login}
+					</a>
+					<span class="meta">
+						{#if org.personal}Your personal account, always free{:else}{org.role === 'admin'
 								? 'Admin'
-								: 'Member'}{members ? `, ${members}` : ''}{/if}</span
-					>
+								: 'Member'}{members ? `, ${members}` : ''}{/if}
+					</span>
 					<span class="badges">
 						<span class={['badge', setup === 'Live' ? 'live' : 'idle']}>{setup}</span>
 						{#if badge}
-							<span class={['badge', badge.tone]}
-								><span class="visually-hidden">Plan: </span>{badge.label}</span
-							>
+							<span class={['badge', badge.tone]}>
+								<span class="visually-hidden">Plan: </span>{badge.label}
+							</span>
 						{/if}
 					</span>
 				</span>

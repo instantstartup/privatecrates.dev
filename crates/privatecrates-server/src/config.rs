@@ -4,10 +4,9 @@ use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 
 use apollo_errors::Error;
 use miette::Diagnostic;
-use privatecrates_qos::rate_limit::RateLimitConfig;
 use url::Url;
 
-use crate::tenant::is_reserved;
+use crate::{tenant::is_reserved, token_bucket::TokenBucketConfig};
 
 /// The production apex; any other `BASE_DOMAIN` is kept out of search engines.
 const PRODUCTION_DOMAIN: &str = "privatecrates.dev";
@@ -16,10 +15,9 @@ const DEPLOYED_DOMAINS: &[&str] = &[PRODUCTION_DOMAIN, "dev.privatecrates.dev"];
 
 /// Tokens not seen before that may be checked with GitHub: a burst, then a steady rate. Far above what real use
 /// needs (a token is checked once per cache period), far below what would worry GitHub.
-pub const NEW_TOKENS: RateLimitConfig = RateLimitConfig {
+pub const NEW_TOKENS: TokenBucketConfig = TokenBucketConfig {
     burst: 200,
     per_second: 20.0,
-    max_keys: 16,
 };
 
 #[derive(Clone)]
@@ -68,7 +66,7 @@ pub struct Config {
     pub publish_rate_per_minute: u32,
     pub permission_ttl: Duration,
     /// How fast tokens not seen before are checked with GitHub, across the server ([`NEW_TOKENS`] outside tests).
-    pub new_tokens: RateLimitConfig,
+    pub new_tokens: TokenBucketConfig,
     pub tenant_refresh: Duration,
     pub storage_refresh: Duration,
 }

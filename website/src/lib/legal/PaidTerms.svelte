@@ -95,9 +95,9 @@
 	<p>
 		Members are your GitHub organisation’s active members, as GitHub lists them. Outside collaborators,
 		pending invitations and CI jobs do not count. We count them through GitHub and keep the count current as
-		members join and leave. Both plans have every feature, with unlimited users. The <a href="/pricing"
-			>pricing page</a
-		> shows the current prices.
+		members join and leave. Both plans have every feature, with unlimited users. The <a href="/pricing">
+			pricing page
+		</a> shows the current prices.
 	</p>
 	<p>
 		Prices are in US dollars. They do not include sales tax or VAT; where we must charge tax, it is added and
@@ -172,9 +172,9 @@
 	</p>
 	<p>
 		Payments are not refunded for part of a month, including when you cancel, remove members or shrink to the
-		free plan. If we charged you in error, we refund it. The <a href={REFUNDS_PATH}
-			>refunds and cancellation</a
-		> page sets this out in full.
+		free plan. If we charged you in error, we refund it. The <a href={REFUNDS_PATH}>
+			refunds and cancellation
+		</a> page sets this out in full.
 	</p>
 	<p>
 		Uninstalling the PrivateCrates GitHub Apps stops the registry but does not cancel the subscription: cancel
@@ -211,9 +211,9 @@
 		<li>resell the service or offer it to others as your own.</li>
 	</ul>
 	<p>
-		Security research in good faith is welcome under our <a href="/security"
-			>vulnerability disclosure policy</a
-		>.
+		Security research in good faith is welcome under our <a href="/security">
+			vulnerability disclosure policy
+		</a>.
 	</p>
 
 	<h2 id="service">10. The service and support</h2>
@@ -245,8 +245,10 @@
 		We are not responsible for these services: for their availability, performance, security or correctness,
 		for changes they make, or for anything they do or fail to do. When one of them is down, degraded or
 		changed, parts of PrivateCrates, or all of it, may stop working until it recovers. The <a
-			href={STATUS_URL}>status page</a
-		> shows when a problem is theirs.
+			href={STATUS_URL}
+		>
+			status page
+		</a> shows when a problem is theirs.
 	</p>
 	<p>
 		Your use of GitHub, including your storage repository, is under your own agreement with GitHub, not these

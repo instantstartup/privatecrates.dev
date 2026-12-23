@@ -111,28 +111,28 @@
 			<input type="radio" name="publishing-{org}" value="ci" bind:group={publishing} />
 			<span>
 				<strong>GitHub Actions only</strong> (recommended)
-				<span class="choice-hint"
-					>Developers publish by pushing a tag. Every version is built from a commit, with provenance signed
-					by GitHub.</span
-				>
+				<span class="choice-hint">
+					Developers publish by pushing a tag. Every version is built from a commit, with provenance signed by
+					GitHub.
+				</span>
 			</span>
 		</label>
 		<label class="choice">
 			<input type="radio" name="publishing-{org}" value="machines" bind:group={publishing} />
 			<span>
 				<strong>Also from developers’ machines</strong>
-				<span class="choice-hint"
-					>Anyone with write access to a crate’s repository can run <code>cargo publish</code> from a clean git
-					checkout, first versions included. Those versions have no provenance, and a stolen sign-in could publish.</span
-				>
+				<span class="choice-hint">
+					Anyone with write access to a crate’s repository can run <code>cargo publish</code> from a clean git checkout,
+					first versions included. Those versions have no provenance, and a stolen sign-in could publish.
+				</span>
 			</span>
 		</label>
 		<p class="hint">
 			Saved in <code>privatecrates.toml</code> as the default for every repository. Later, a pull request can
 			change it, or set it for one repository.
-			<a href="/docs/publishing#laptop" target="_blank" rel="noopener"
-				>More about publishing<span class="visually-hidden"> (opens in a new tab)</span></a
-			>
+			<a href="/docs/publishing#laptop" target="_blank" rel="noopener">
+				More about publishing<span class="visually-hidden"> (opens in a new tab)</span>
+			</a>
 		</p>
 	</fieldset>
 	{#if terms}

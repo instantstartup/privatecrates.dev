@@ -82,9 +82,9 @@
 				</h2>
 				<p class="price">
 					<span class="figure">$0</span>
-					<span class="per"
-						>for personal GitHub accounts, always, and for organisations with up to {FREE_MEMBER_LIMIT} members</span
-					>
+					<span class="per">
+						for personal GitHub accounts, always, and for organisations with up to {FREE_MEMBER_LIMIT} members
+					</span>
 				</p>
 				<a class="btn btn-quiet" href="/account">Set up a free registry</a>
 				<p class="small">No card, no time limit. Outside collaborators do not count as members.</p>
@@ -103,10 +103,10 @@
 				</h2>
 				<p class="price">
 					<span class="figure">${MEMBER_PRICE_USD}</span>
-					<span class="per"
-						>a month for each member past {FREE_MEMBER_LIMIT}, never more than ${PRICE_CAP_USD} a month per organisation.
-						Unlimited users.</span
-					>
+					<span class="per">
+						a month for each member past {FREE_MEMBER_LIMIT}, never more than ${PRICE_CAP_USD} a month per organisation.
+						Unlimited users.
+					</span>
 				</p>
 				{#if PREVIEW}
 					<a class="btn btn-primary" href="/account">Set up your registry</a>

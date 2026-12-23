@@ -119,9 +119,9 @@ four years after its release. We don't accept code contributions to the BSL part
 to them; bug reports are welcome.
 
 **Can I self-host?**
-Not today. The BSL would allow it for your own organisations, but the server depends on a crate we haven't
-published, so it can't be built from the public repository. We run it as a hosted service only. Your crates and
-index live in your own GitHub repository either way, and `cargo vendor` builds without us.
+Not today. The BSL would allow it for your own organisations, and the server builds from the public repository,
+but we run it as a hosted service only. Your crates and index live in your own GitHub repository either way, and
+`cargo vendor` builds without us.
 
 **How does pricing work?**
 Free for personal GitHub accounts, always, and for organisations with up to 5 members. Past 5, $10 a month for
@@ -176,7 +176,7 @@ Railway, US East (Virginia). Logs in Grafana Cloud. The full list of subprocesso
 | Laptops can't publish by default | website/src/lib/snippets.ts (`ownersToml`, `publishRefused`) |
 | No SOC 2 / ISO 27001 / pen test; on the roadmap | website/src/routes/trust/+page.svelte l.32–33, l.332–333 |
 | Licences, BSL grant, four years, no BSL contributions | README.md (Licences); SPEC.md §2.4 |
-| Not self-hostable today: server needs an unpublished crate | crates/privatecrates-server/Cargo.toml l.32 (`privatecrates-qos`, `registry = "instantstartup"`) |
+| Not offered self-hosted today; the server builds from the public repository | crates/privatecrates-server/Cargo.toml (crates.io dependencies only); deny.toml (`allow-registry`: crates.io alone) |
 | Pricing examples (12 → $70, 200 → $100), who counts, read grace 14 days, SSO | crates/privatecrates-server/src/billing.rs; website/src/routes/pricing/+page.svelte (paid FAQ, l.195, l.210); SPEC.md §2.2 |
 | GitHub.com only, no GHES, no mirror | SPEC.md l.50 and non-goals |
 | Fine-grained read-only token for Railway/Render | website/src/routes/docs/deploy/+page.svelte |
