@@ -215,7 +215,7 @@ Once the terms are recorded the request succeeds whatever the trial does: one st
 gets the one sent, and a trial Stripe refused is logged and left to the next refresh (the document's `plan` step
 shows it still `todo`). Returns the onboarding document.
 
-The `plan` step (formerly `subscription`) is `done` when the organisation is free or has an active, trialing or
+The `plan` step is `done` when the organisation is free or has an active, trialing or
 past-due subscription; otherwise `todo` with a `detail` saying which action applies. Without the terms accepted that
 is accepting them: "12 members: an admin must accept the PrivateCrates terms, version 2026-11-01, at
 https://privatecrates.dev/legal/terms, to start your 3-month free trial, no card needed." (or "…, before

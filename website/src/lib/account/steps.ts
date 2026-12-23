@@ -1,8 +1,7 @@
 import type { Plan, Step } from '$lib/api';
 
-/** The plan step, under its current id or `subscription`, the id older servers send. */
 export function isPlanStep(step: Pick<Step, 'id'>): boolean {
-	return step.id === 'plan' || step.id === 'subscription';
+	return step.id === 'plan';
 }
 
 /**
@@ -10,6 +9,10 @@ export function isPlanStep(step: Pick<Step, 'id'>): boolean {
  * preview, a trial or paid), so it is left out; past due asks for a card, so it stays. The agent prompt is given
  * every step, not these.
  */
-export function listedSteps<S extends Pick<Step, 'id' | 'status'>>(steps: S[], plan: Plan, preview: boolean): S[] {
+export function listedSteps<S extends Pick<Step, 'id' | 'status'>>(
+	steps: S[],
+	plan: Plan,
+	preview: boolean
+): S[] {
 	return steps.filter((s) => !(isPlanStep(s) && s.status === 'done' && (preview || plan !== 'past_due')));
 }

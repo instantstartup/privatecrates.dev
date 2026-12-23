@@ -299,8 +299,7 @@ const doneNames: Record<string, string> = {
 	storage_repo: 'the storage repository exists',
 	storage_app: 'the storage App is installed',
 	settings: 'the registry name is saved',
-	plan: 'the plan is settled',
-	subscription: 'the plan is settled'
+	plan: 'the plan is settled'
 };
 
 function numbered(items: string[]): string {
@@ -331,7 +330,7 @@ export function setupPrompt({
 	preview = false,
 	personal = false
 }: SetupPromptInput): string {
-	const step = (id: string) => steps.find((s) => s.id === id || (id === 'plan' && s.id === 'subscription'));
+	const step = (id: string) => steps.find((s) => s.id === id);
 	const todo = (id: string) => {
 		const s = step(id);
 		return !!s && s.status !== 'done';

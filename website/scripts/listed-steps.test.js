@@ -21,10 +21,12 @@ test('a done plan step is listed only while the organisation is past due, outsid
 		['inactive', false, 'blocked', true]
 	];
 	for (const [plan, preview, status, listed] of cases) {
-		for (const id of ['plan', 'subscription']) {
-			const step = { id, status };
-			const want = listed ? [...others, step] : others;
-			assert.deepEqual(listedSteps([...others, step], plan, preview), want, `${id} ${status}, ${plan}, preview ${preview}`);
-		}
+		const step = { id: 'plan', status };
+		const want = listed ? [...others, step] : others;
+		assert.deepEqual(
+			listedSteps([...others, step], plan, preview),
+			want,
+			`${status}, ${plan}, preview ${preview}`
+		);
 	}
 });
