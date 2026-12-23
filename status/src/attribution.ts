@@ -12,7 +12,8 @@
  *    - The other components on our server are in outage.
  *    - Starting up, or GitHub refusing one of our Apps (our configuration), is ours whatever GitHub says. A discovery
  *      failure is upstream when GitHub reports a problem with a dependency we call: one of the component's own, or for
- *      the website any the server calls for the others. GitHub's reason first, ours after it as evidence.
+ *      the website any the server calls for the others. GitHub's reason first, ours after it as evidence. Another
+ *      failure of ours beside it (the website's `/api/status`) keeps the component ours.
  *    - A 503 without a known reason is judged as any other failure.
  * 2. **Upstream reports a problem** with a dependency (the provider's Statuspage component is not operational):
  *    - a dependency we never call ourselves (GitHub Actions, where customers publish from): the component is
