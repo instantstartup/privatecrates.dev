@@ -133,38 +133,22 @@ const NOT_READY: Record<HealthzReason, string> = {
 
 interface OurFindings {
 	state: State;
-	cause: Cause;
 	reasons: Reason[];
-	/** The provider's dependencies already named in `reasons`, which {@link providerEffect} leaves out. */
-	attributed: string[];
+	/** The server could not discover its tenants: trouble at a dependency we call explains it ({@link providerEffect}). */
+	discoveryFailed: boolean;
 }
 
-/** The dependencies we call that the provider reports a problem with, each with its reason. */
-function observedTrouble(def: ComponentDefinition, upstreams: Upstreams): { dep: string; reason: Reason }[] {
-	const snap = def.provider ? upstreams[def.provider] : undefined;
-	if (!def.provider || !snap?.available) return [];
-	const provider = def.provider;
-	return def.dependencies.flatMap((dep) => {
-		const status = componentStatus(snap, dep.name);
-		if (!dep.observed || !status || status === 'operational') return [];
-		return [{ dep: dep.name, reason: upstreamReason(provider, snap, dep.name, status) }];
-	});
-}
-
-function ourReasons(def: ComponentDefinition, obs: Observation, upstreams: Upstreams): OurFindings {
+function ourReasons(def: ComponentDefinition, obs: Observation): OurFindings {
 	const reasons: Reason[] = [];
 	let state: State = 'operational';
 	const notReady = obs.healthz.status === 503 ? obs.healthzReason : undefined;
 	if (def.server && !obs.healthz.ok && notReady) {
 		const detail = `Health check: ${describeProbe(obs.healthz)}: ${HEALTHZ_BODIES[notReady]}`;
 		if (!def.statusEndpoint) {
-			const ours: Reason = { kind: 'ours', text: NOT_READY[notReady], detail };
-			const trouble = notReady === 'discovery-failed' ? observedTrouble(def, upstreams) : [];
 			return {
 				state: 'outage',
-				cause: trouble.length > 0 ? 'upstream' : 'ours',
-				reasons: [...trouble.map((t) => t.reason), ours],
-				attributed: trouble.map((t) => t.dep),
+				reasons: [{ kind: 'ours', text: NOT_READY[notReady], detail }],
+				discoveryFailed: notReady === 'discovery-failed',
 			};
 		}
 		state = 'degraded';
@@ -172,8 +156,7 @@ function ourReasons(def: ComponentDefinition, obs: Observation, upstreams: Upstr
 	} else if (def.server && !obs.healthz.ok) {
 		return {
 			state: 'outage',
-			cause: 'ours',
-			attributed: [],
+			discoveryFailed: false,
 			reasons: [
 				{
 					kind: 'ours',
@@ -199,7 +182,7 @@ function ourReasons(def: ComponentDefinition, obs: Observation, upstreams: Upstr
 			detail: `Status endpoint: ${describeProbe(obs.apiStatus)}`,
 		});
 	}
-	return { state, cause: 'ours', reasons, attributed: [] };
+	return { state, reasons, discoveryFailed: false };
 }
 
 function upstreamReason(provider: Provider, snap: UpstreamSnapshot, dep: string, status: UpstreamStatus): Reason {
@@ -224,9 +207,9 @@ function providerEffect(
 	def: ComponentDefinition,
 	obs: Observation,
 	upstreams: Upstreams,
-	attributed: readonly string[],
-): { state: State; cause: Cause; reasons: Reason[]; notes: Reason[] } {
-	const none = { state: 'operational' as State, cause: 'none' as Cause, reasons: [], notes: [] };
+	discoveryFailed: boolean,
+): { state: State; cause: Cause; reasons: Reason[]; notes: Reason[]; explainsDiscovery: boolean } {
+	const none = { state: 'operational' as State, cause: 'none' as Cause, reasons: [], notes: [], explainsDiscovery: false };
 	const provider = def.provider;
 	if (!provider) return none;
 	const name = PROVIDER_NAMES[provider];
@@ -239,14 +222,17 @@ function providerEffect(
 	const reasons: Reason[] = [];
 	const notes: Reason[] = [];
 	let observedImpaired = false;
+	// A dependency we call that is in trouble while the server cannot discover its tenants through it.
+	let explainsDiscovery = false;
 
 	if (snap?.available) {
 		for (const dep of def.dependencies) {
-			if (attributed.includes(dep.name)) continue;
 			const status = componentStatus(snap, dep.name);
 			if (!status || status === 'operational') continue;
 			const reason = upstreamReason(provider, snap, dep.name, status);
-			if (!dep.observed || level === undefined) {
+			const explains = discoveryFailed && dep.observed;
+			if (!dep.observed || level === undefined || explains) {
+				explainsDiscovery ||= explains;
 				state = worst(state, upstreamState(status));
 				reasons.push(reason);
 			} else if (level === 'none') {
@@ -267,7 +253,7 @@ function providerEffect(
 				detail: describeErrors(counts),
 			});
 		}
-		return { state: cap(state, def.upstreamCap), cause: 'upstream', reasons, notes };
+		return { state: cap(state, def.upstreamCap), cause: 'upstream', reasons, notes, explainsDiscovery };
 	}
 	if (counts && level && level !== 'none') {
 		return {
@@ -275,6 +261,7 @@ function providerEffect(
 			cause: 'api-errors',
 			reasons: [{ kind: 'api-errors', text: `Errors calling ${name}'s API`, detail: describeErrors(counts) }],
 			notes,
+			explainsDiscovery: false,
 		};
 	}
 	return { ...none, notes };
@@ -286,14 +273,17 @@ export function evaluateComponent(
 	upstreams: Upstreams,
 	incidents: readonly ActiveIncident[] = [],
 ): ComponentStatus {
-	const ours = ourReasons(def, obs, upstreams);
-	const up = providerEffect(def, obs, upstreams, ours.attributed);
+	const ours = ourReasons(def, obs);
+	const up = providerEffect(def, obs, upstreams, ours.discoveryFailed);
 
 	let state = worst(ours.state, up.state);
 	let cause: Cause;
 	let reasons: Reason[];
-	if (ours.reasons.length > 0) {
-		cause = ours.cause;
+	if (ours.reasons.length > 0 && up.explainsDiscovery) {
+		cause = 'upstream';
+		reasons = [...up.reasons, ...ours.reasons];
+	} else if (ours.reasons.length > 0) {
+		cause = 'ours';
 		reasons = [...ours.reasons, ...up.reasons];
 	} else {
 		cause = up.cause;

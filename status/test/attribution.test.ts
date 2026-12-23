@@ -138,6 +138,20 @@ describe('/healthz 503 with a known reason: the server is up but does not know i
 		for (const id of SERVER) expect(byId(ev)[id].reasons.map((r) => r.kind), id).toEqual(['upstream', 'ours']);
 	});
 
+	it('a discovery failure is GitHub’s even when our error rate is normal, its reason listed once', () => {
+		const obs = { ...notReady('discovery-failed'), server: server(counts(1000, 2)) };
+		const signin = byId(evaluate(obs, upstreams(githubApiIncident()))).signin;
+		expect(signin).toMatchObject({ state: 'outage', cause: 'upstream', notes: [] });
+		expect(signin.reasons.map((r) => r.kind)).toEqual(['upstream', 'ours']);
+	});
+
+	it('a discovery failure stays ours when only a dependency we never call is in trouble', () => {
+		const gh = snapshot('github', { Actions: 'degraded_performance' }, [{ name: 'Actions', components: ['Actions'] }]);
+		const publishing = byId(evaluate(notReady('discovery-failed'), upstreams(gh))).publishing;
+		expect(publishing).toMatchObject({ state: 'outage', cause: 'ours' });
+		expect(publishing.reasons.map((r) => r.kind)).toEqual(['ours', 'upstream']);
+	});
+
 	it('a discovery failure stays ours when GitHub’s page cannot be read', () => {
 		const gh = unavailable('github', 'https://www.githubstatus.com', '2026-09-27T14:30:00Z', 'timeout');
 		expect(byId(evaluate(notReady('discovery-failed'), upstreams(gh))).signin).toMatchObject({ state: 'outage', cause: 'ours' });
