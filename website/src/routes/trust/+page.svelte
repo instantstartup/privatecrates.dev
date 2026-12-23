@@ -426,9 +426,9 @@
 					{/if}
 				</li>
 				<li>
-					<strong>Limiting the damage:</strong> the only durable data is the terms acceptances and provenance
-					fingerprints, which hold no secrets. Your verifier reports any write we could not have made
-					honestly. Rotating the token signing key revokes every outstanding CI token at once.
+					<strong>Limiting the damage:</strong> the only durable data is the terms acceptances and provenance fingerprints,
+					which hold no secrets. Your verifier reports any write we could not have made honestly. Rotating the token
+					signing key revokes every outstanding CI token at once.
 				</li>
 			</ul>
 
