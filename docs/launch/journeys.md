@@ -51,10 +51,12 @@ What the walk found, one line each, with the code or page that shows it; each is
 10. **No per-OS guidance on the site:** where each OS keeps the token, the file fallback over SSH, in containers and
     WSL, `PRIVATECRATES_CREDENTIAL_STORE`, the config directories, and the targets with no prebuilt binary (Windows on
     ARM64, musl), which compile from source. Journey 3 has the table.
-11. **Accessibility:** a name or billing email missing on submit is shown but not announced and focus does not move
-    (`SlugForm.svelte`, `BillingEmailField.svelte`); the wide tables' `div.table-scroll` on `/trust` and
-    `/docs/errors` is not focusable; the **Sign out of every device** confirmation has no Escape. No keyboard trap and
-    no colour-only signal found.
+11. **Resolved: accessibility gaps in the markup** (listed under
+    [Accessibility, from the markup](#accessibility-from-the-markup)). A form refused for a missing or wrong name or
+    billing email now moves focus to that field, so a screen reader reads its problem; every wide table scrolls in a
+    focusable, named region (`TableScroll.svelte`), which `pnpm lint` enforces; Escape cancels the **Sign out of
+    every device** confirmation. No keyboard trap and no colour-only signal found. Contrast and screen-reader checks
+    are still a person's.
 
 ## 1. A visitor
 
@@ -434,14 +436,14 @@ Contrast and screen-reader checks need the captures and a person: pending. From 
   readers. The checklist's step markers are hidden from screen readers and each step's title carries its status in
   hidden text (`Checklist.svelte`).
 - **Keyboard:** no trap found. The registry tabs follow the tab pattern with arrow keys, Home and End
-  (`Tabs.svelte`); FAQs are `<details>`; confirming **Sign out of every device** moves focus to that button and
-  Cancel is the next control (there is no Escape).
-- **Announcements:** a name or billing email that is missing when the form is sent is shown under the field but not
-  announced and focus does not move to it (`SlugForm.svelte`, `BillingEmailField.svelte`); the server's own errors
-  are announced (`role="alert"`).
+  (`Tabs.svelte`); FAQs are `<details>`; confirming **Sign out of every device** moves focus to that button,
+  Cancel is the next control, and Escape on either cancels and returns focus to **Sign out everywhere…**.
+- **Announcements:** when a form is refused for its registry name or billing email, the problem is shown under the
+  field and focus moves to it, so a screen reader reads the field, its invalid state and the problem
+  (`SlugForm.svelte`, `BillingEmailField.svelte`); the server's own errors are announced (`role="alert"`).
 - **Colour alone:** none found; badges, callouts and step states all carry text.
-- **Wide tables** (`/trust`, `/docs/errors`) scroll inside a `div.table-scroll` that is not focusable, so a browser
-  that does not make scroll areas focusable by itself cannot scroll them from the keyboard.
+- **Wide tables** scroll inside `TableScroll.svelte`, a region named after the table that takes keyboard focus, so
+  every browser can scroll them from the keyboard; `pnpm lint` refuses a `table-scroll` used outside it.
 
 ## To check by hand
 
