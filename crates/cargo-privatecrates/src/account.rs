@@ -631,21 +631,19 @@ impl std::fmt::Display for TermsReport {
     }
 }
 
-/// Whether the storage repository has immutable releases on: `None` when that is unknown. The server's step is done
-/// once a publish has succeeded, which proves the setting on, so `gh` (`probe`) is asked only when it is not and the
-/// admin's login sees the repository.
+/// Whether the storage repository has immutable releases on: `None` when that is unknown. `gh` (`probe`) is asked
+/// whenever the admin's login sees the repository, since an admin can turn the setting off after a publish. Where gh
+/// cannot say, the server's step stands: done once a publish has succeeded, which proved the setting on then.
 fn immutable_answer(
     onboarding: &Onboarding,
     seen: &Seen,
     probe: impl FnOnce() -> Option<bool>,
 ) -> Option<bool> {
-    if onboarding.done("immutable_releases") {
-        return Some(true);
-    }
-    match seen {
+    let gh = match seen {
         Seen::Exists => probe(),
         Seen::Missing | Seen::NoGh | Seen::Unknown(_) => None,
-    }
+    };
+    gh.or_else(|| onboarding.done("immutable_releases").then_some(true))
 }
 
 /// Adds to each step what a person or an agent does about it. `seen` is what the admin's `gh` login sees of
@@ -703,28 +701,35 @@ fn describe(
                 "storage_repo" if todo || (step.done() && !storage_app_done) => {
                     step.commands.clone_from(&storage_lines);
                 }
-                // Our Apps cannot read the setting, so the server's step is `unchecked` until a publish succeeds; the
-                // admin's own gh login may say more.
-                "immutable_releases" if !step.done() => match gh_immutable {
+                // Our Apps cannot read the setting, so the server's step is `unchecked` until a publish succeeds and
+                // done from then on; the admin's own gh login says whether it is on now.
+                "immutable_releases" => match gh_immutable {
                     Some(Some(true)) => {
                         step.status = "done".into();
                         step.detail = None;
                     }
                     Some(Some(false)) => {
+                        step.detail = Some(if step.done() {
+                            format!(
+                                "{repository} has immutable releases off now, so the registry will refuse the next \
+                                 publish until an admin turns them back on with their own gh login."
+                            )
+                        } else {
+                            format!(
+                                "{repository} has immutable releases off, so the registry refuses to publish. An \
+                                 admin turns them on with their own gh login."
+                            )
+                        });
                         step.status = "todo".into();
-                        step.detail = Some(format!(
-                            "{repository} has immutable releases off, so the registry refuses to publish. An admin \
-                             turns them on with their own gh login."
-                        ));
                         step.commands.clone_from(&storage_lines);
                     }
-                    Some(None) => {
+                    Some(None) if !step.done() => {
                         step.commands = vec![
                             format!("gh api repos/{repository}/immutable-releases"),
                             gh_line(&protect_command(repository)),
                         ];
                     }
-                    None => {}
+                    Some(None) | None => {}
                 },
                 "settings" if todo => {
                     step.commands = vec![cli(format!(
@@ -1207,16 +1212,14 @@ mod tests {
     const SETTINGS_URL: &str = "https://github.com/acme/crates-store/settings";
 
     /// `setup` describing the server's checklist: the storage repository's and storage App's steps `storage_repo`,
-    /// the immutable releases step `immutable_step`, and what the admin's gh login saw.
-    fn described(
-        storage_repo: &str,
-        immutable_step: &str,
-        seen: Seen,
-        immutable: Option<bool>,
-    ) -> Setup {
+    /// the immutable releases step `immutable_step`, what the admin's gh login saw, and what gh answers of immutable
+    /// releases if asked.
+    fn described(storage_repo: &str, immutable_step: &str, seen: Seen, gh: Option<bool>) -> Setup {
+        let onboarding = onboarding(storage_repo, immutable_step);
+        let immutable = immutable_answer(&onboarding, &seen, || gh);
         describe(
             &Domain::default(),
-            onboarding(storage_repo, immutable_step),
+            onboarding,
             Vec::new(),
             "acme/crates-store",
             seen,
@@ -1267,7 +1270,10 @@ mod tests {
     fn immutable_answer_asks_gh_only_when_needed() {
         // (the server's step, what gh sees, gh's answer, gh asked, the answer)
         let cases = [
-            ("done", Seen::Exists, None, 0, Some(true)),
+            ("done", Seen::Exists, Some(true), 1, Some(true)),
+            ("done", Seen::Exists, Some(false), 1, Some(false)),
+            ("done", Seen::Exists, None, 1, Some(true)),
+            ("done", Seen::NoGh, Some(false), 0, Some(true)),
             ("unchecked", Seen::Exists, Some(false), 1, Some(false)),
             ("unchecked", Seen::Exists, None, 1, None),
             ("unchecked", Seen::NoGh, Some(true), 0, None),
@@ -1284,12 +1290,45 @@ mod tests {
     }
 
     #[test]
-    fn immutable_step_done_has_no_commands() {
+    fn immutable_step_done_on_server_and_on_stays_done() {
         let setup = described("done", "done", Seen::Exists, Some(true));
         let step = immutable_step(&setup);
         assert_eq!(step.status, "done");
         assert!(step.commands.is_empty());
         assert!(setup.storage.commands.is_empty());
+    }
+
+    #[test]
+    fn immutable_step_done_on_server_stays_done_without_gh() {
+        // gh unable to read the setting leaves the server's done, with nothing to run.
+        for seen in [Seen::Exists, Seen::NoGh, Seen::Unknown("HTTP 401".into())] {
+            let setup = described("done", "done", seen.clone(), None);
+            let step = immutable_step(&setup);
+            assert_eq!(step.status, "done", "{seen:?}");
+            assert_eq!(step.detail, None, "{seen:?}");
+            assert!(step.commands.is_empty(), "{seen:?}");
+        }
+        let setup = described("done", "done", Seen::Exists, None);
+        assert!(setup.storage.commands.is_empty());
+    }
+
+    #[test]
+    fn immutable_step_done_on_server_but_off_is_todo() {
+        let mut setup = described("done", "done", Seen::Exists, Some(false));
+        let step = immutable_step(&setup);
+        assert_eq!(step.status, "todo");
+        assert!(
+            step.detail.as_deref().is_some_and(|d| d.starts_with(
+                "acme/crates-store has immutable releases off now, so the registry will refuse the next publish"
+            )),
+            "{:?}",
+            step.detail
+        );
+        assert_eq!(step.commands, [PROTECT]);
+        setup.registry_url = Some("https://acme.privatecrates.dev".into());
+        let out = setup.to_string();
+        assert!(out.contains(PROTECT), "{out}");
+        assert!(!out.contains("The registry is live"), "{out}");
     }
 
     #[test]

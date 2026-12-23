@@ -102,7 +102,8 @@ it may never change it afterwards) and starting the subscription. Neither App ca
 (it needs repository administration, §6.1), so the checklist marks that step `unchecked`, links to the repository's
 settings, and ticks it once the index holds a version: a version's index line is written only after its release was
 confirmed immutable (§6). An `unchecked` step holds nothing back. `cargo privatecrates setup` checks the setting with
-the admin's own `gh` login where it can.
+the admin's own `gh` login whenever that login can read it, after the first publish too, so a setting turned off later
+shows as a step to do before the next publish is refused.
 
 ### 2.4 What is open source
 
