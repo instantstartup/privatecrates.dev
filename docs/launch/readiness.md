@@ -93,12 +93,12 @@ None holds work still worth keeping.
 | `lane/early-island-ember` | already on `dev`: #33 (`--space-price-note`) |
 | `lane/hollow-oak-river` | already on `dev`: #34 (paid legal pages) |
 | `lane/bold-cedar-willow` | already on `dev`: #32 (the audit, its founder steps and copy fixes) |
-| `lane/vivid-lagoon-falcon` | already on `dev`: #31 (launch kit), #32, #33 and #34, which it stacked |
+| `lane/vivid-lagoon-falcon` | already on `dev`: #31 (launch kit) |
 | `lane/amber-heron-badger` | already on `dev`: #30 (dependency updates) |
 | `lane/tidy-juniper-copper` | already on `dev`: #15 (account-area length tokens) |
 | `lane/noble-summit-falcon` | already on `dev`: #29 (configurable new-token limit) |
 | `lane/proud-pine-lagoon` | already on `dev`: #28 (local server-workspace gate) |
-| `lane/copper-quarry-badger` | already on `dev`: #25 (`deny.toml`, later changed by #65) and #16 (marketing-page length tokens) |
+| `lane/copper-quarry-badger` | already on `dev`: #25 (`deny.toml`, later changed by #65) |
 | `lane/lunar-glade-cedar` | already on `dev`: #16 |
 
 The branches' gate line for `pnpm install` is `scripts/pnpm.sh` on `dev` now.
