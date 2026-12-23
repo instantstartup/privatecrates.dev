@@ -573,12 +573,7 @@ impl Billing {
 
     /// Brings the subscription's quantity in line with the member count, when they differ: the new price applies
     /// from the next invoice. An unknown count changes nothing.
-    pub async fn sync_quantity(
-        &self,
-        org_id: u64,
-        org_login: &str,
-        members: Option<u64>,
-    ) -> Result<(), ApiError> {
+    pub async fn sync_quantity(&self, org_id: u64, members: Option<u64>) -> Result<(), ApiError> {
         let Some(stripe) = &self.stripe else {
             return Ok(());
         };
@@ -614,7 +609,7 @@ impl Billing {
                 None,
             )
             .await?;
-        log::info!(org:% = org_login, from = quantity, to = billed; "billed members changed");
+        log::info!(org_id = org_id, from = quantity, to = billed; "billed members changed");
         self.record(updated);
         Ok(())
     }
@@ -765,7 +760,7 @@ impl Billing {
                 Some(&key),
             )
             .await?;
-        log::info!(org:% = org_login, subscription:% = subscription.id; "grace period started");
+        log::info!(org_id:% = org_id, subscription:% = subscription.id; "grace period started");
         self.record(subscription);
         Ok(())
     }
@@ -869,7 +864,7 @@ impl Billing {
                 Some(&key),
             )
             .await?;
-        log::info!(org:% = org_login, subscription:% = subscription.id; "trial started");
+        log::info!(org_id:% = org_id, subscription:% = subscription.id; "trial started");
         self.record(subscription);
         Ok(())
     }

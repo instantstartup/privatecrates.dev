@@ -297,7 +297,7 @@ impl Tenant {
                     owners.insert(name, owner);
                 }
                 // One bad owners file must not take the whole tenant down; its crate becomes unreadable.
-                Err(e) => log::warn!(tenant:% = self.slug, error:% = e; "ignoring owners file"),
+                Err(e) => log::warn!(org_id = self.org_id, error:% = e; "ignoring owners file"),
             }
         }
         *self.snapshot.write().expect("snapshot lock") = Snapshot {
@@ -487,15 +487,14 @@ impl Tenants {
         for (storage, result) in loaded {
             match result {
                 Ok(tenant) => {
-                    if found.contains_key(&tenant.slug) {
-                        log::error!(slug:% = tenant.slug; "two organisations claim the same slug; serving neither");
-                        found.remove(&tenant.slug);
+                    if let Some(other) = found.remove(&tenant.slug) {
+                        log::error!(org_id = tenant.org_id, other_org_id = other.org_id; "two organisations claim the same slug; serving neither");
                         continue;
                     }
                     found.insert(tenant.slug.clone(), tenant);
                 }
                 Err(e) => {
-                    log::warn!(org:% = storage.account.login, error:% = e; "organisation is not a working tenant");
+                    log::warn!(org_id = storage.account.id, error:% = e; "organisation is not a working tenant");
                 }
             }
         }

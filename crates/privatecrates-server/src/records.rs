@@ -299,7 +299,7 @@ impl Terms {
     pub async fn accept(&self, acceptance: &Acceptance<'_>) -> Result<(), RecordsError> {
         let recorded = self.records.accept(acceptance).await?;
         self.accepted.invalidate(&acceptance.org_id).await;
-        log::info!(org:% = acceptance.org_login, by:% = acceptance.user_login, version:% = acceptance.version, via = acceptance.via.as_str(), recorded = recorded; "terms accepted");
+        log::info!(org_id = acceptance.org_id, user_id = acceptance.user_id, version:% = acceptance.version, via = acceptance.via.as_str(), recorded = recorded; "terms accepted");
         Ok(())
     }
 }
