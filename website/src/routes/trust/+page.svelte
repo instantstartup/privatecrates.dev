@@ -62,7 +62,7 @@
 
 <Seo
 	title="Trust centre"
-	description="What PrivateCrates holds (records of who accepted the terms), where it runs, who else touches your data, our security controls, certifications, incident response and vulnerability disclosure."
+	description="What PrivateCrates holds (records of who accepted the terms, and fingerprints of verified provenance), where it runs, who else touches your data, our security controls, certifications, incident response and vulnerability disclosure."
 	path="/trust"
 />
 
