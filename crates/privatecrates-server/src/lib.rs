@@ -118,9 +118,6 @@ pub struct AppState {
     pub terms: Terms,
     /// When the server started, in Unix seconds.
     pub started_at: u64,
-    /// Where tenant discovery stands, for `/healthz`. Written only by [`AppState::discover`]. Requests ask
-    /// [`Tenants`] itself, which refuses every lookup until a discovery succeeds.
-    pub readiness: tokio::sync::watch::Sender<discovery::Readiness>,
 }
 
 impl AppState {
@@ -164,26 +161,17 @@ impl AppState {
             compliance: compliance::Compliance::default(),
             terms: Terms::new(records),
             started_at: github::now_secs(),
-            readiness: tokio::sync::watch::Sender::new(discovery::Readiness::Discovering),
             config,
         })
     }
 
-    /// Discovers tenants and loads their storage repositories, and records the outcome in `readiness`.
+    /// Discovers tenants and loads their storage repositories; [`Tenants`] records the outcome.
     pub async fn discover(&self) -> Result<(), GitHubError> {
-        let outcome = self.tenants.discover(&self.gh, &self.blobs).await;
-        let mut became_ready = false;
-        self.readiness.send_if_modified(|readiness| {
-            let was = *readiness;
-            *readiness = discovery::next(was, outcome.as_ref().map(|_| ()));
-            became_ready =
-                was != discovery::Readiness::Ready && *readiness == discovery::Readiness::Ready;
-            was != *readiness
-        });
-        if let (true, Ok(tenants)) = (became_ready, &outcome) {
-            log::info!(tenants = *tenants; "tenants discovered");
+        let discovered = self.tenants.discover(&self.gh, &self.blobs).await?;
+        if discovered.first {
+            log::info!(tenants = discovered.tenants; "tenants discovered");
         }
-        outcome.map(|_| ())
+        Ok(())
     }
 
     /// An organisation's member count, or `None` when unknown (see [`members::Members::count`]).

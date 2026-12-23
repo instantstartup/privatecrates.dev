@@ -7,8 +7,8 @@ use common::{Harness, error_code};
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::{
     config::Config,
-    discovery::Readiness,
     github::{AppKind, GitHubError},
+    tenant::NotDiscovered,
 };
 use privatecrates_testkit::{FakeGitHub, READER_APP_ID, STORAGE_APP_ID};
 use serde_json::json;
@@ -39,8 +39,8 @@ async fn start(
 
 /// What a server that has not discovered its tenants answers: `/healthz` says why, the website serves, and every
 /// registry name, real or not, answers the same 503, even to a member's token.
-async fn assert_not_ready(h: &Harness, readiness: Readiness, health: &str) {
-    assert_eq!(*h.state.readiness.borrow(), readiness);
+async fn assert_not_ready(h: &Harness, reason: NotDiscovered, health: &str) {
+    assert_eq!(h.state.tenants.status(), Err(reason));
 
     let response = h.client.get(h.apex("/healthz")).send().await.unwrap();
     assert_eq!(response.status(), 503);
@@ -80,7 +80,7 @@ async fn refused_at_start(app_id: u64, app: AppKind) {
     );
     assert_not_ready(
         &h,
-        Readiness::Refused(app),
+        NotDiscovered::Refused(app),
         &format!("GitHub refused the {app} App"),
     )
     .await;
@@ -110,7 +110,7 @@ async fn github_unreachable_at_start() {
     );
     assert_not_ready(
         &h,
-        Readiness::Failed,
+        NotDiscovered::Failed,
         "tenant discovery failed; see the log",
     )
     .await;
@@ -125,7 +125,7 @@ async fn recovers_once_github_accepts_the_app() {
     h.fake.set_app_refused(READER_APP_ID, false);
     h.state.discover().await.unwrap();
 
-    assert_eq!(*h.state.readiness.borrow(), Readiness::Ready);
+    assert_eq!(h.state.tenants.status(), Ok(()));
     let response = h.client.get(h.apex("/healthz")).send().await.unwrap();
     assert_eq!(response.status(), 200);
     assert_eq!(response.text().await.unwrap(), "ok");

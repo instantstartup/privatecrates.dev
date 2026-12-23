@@ -168,9 +168,9 @@ fn github_client(state: &AppState) -> Json<serde_json::Value> {
     }))
 }
 
-/// 200 once tenants have been discovered, else 503 with why. Reads the recorded readiness: no GitHub call.
+/// 200 once tenants have been discovered, else 503 with why. Reads [`crate::tenant::Tenants`]: no GitHub call.
 pub async fn healthz(State(state): State<Arc<AppState>>) -> (StatusCode, &'static str) {
-    state.readiness.borrow().health()
+    crate::discovery::health(state.tenants.status())
 }
 
 pub async fn config_json(

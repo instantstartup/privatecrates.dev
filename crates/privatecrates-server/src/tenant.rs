@@ -336,14 +336,49 @@ fn parse_owner(path: &str, content: &[u8]) -> Result<Owner, TenantError> {
 }
 
 /// No discovery has succeeded since the server started, so nothing is known about any organisation or slug: not
-/// even that it has no registry. Callers refuse rather than read it as "no such tenant".
+/// even that it has no registry. Callers refuse rather than read it as "no such tenant"; only `/healthz` tells why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotDiscovered;
+pub enum NotDiscovered {
+    /// No discovery has finished yet.
+    Discovering,
+    /// No discovery has succeeded, and the last one failed because GitHub refused this App.
+    Refused(AppKind),
+    /// No discovery has succeeded, and the last one failed another way: GitHub did not answer in time, limited our
+    /// rate, or answered with an error. The log says which.
+    Failed,
+}
 
-/// All tenants, by slug: unknown until the first discovery succeeds, then the last successful discovery's.
-#[derive(Default)]
+impl From<&GitHubError> for NotDiscovered {
+    fn from(error: &GitHubError) -> Self {
+        match error {
+            GitHubError::AppRefused { app } => NotDiscovered::Refused(*app),
+            _ => NotDiscovered::Failed,
+        }
+    }
+}
+
+/// What a successful [`Tenants::discover`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Discovered {
+    /// How many tenants it found.
+    pub tenants: usize,
+    /// Whether tenants became known with it: no discovery had succeeded before.
+    pub first: bool,
+}
+
+/// All tenants, by slug, or why they are not known: unknown until the first discovery succeeds, then the last
+/// successful discovery's, also while later discoveries fail. The one record of whether tenants are known, for
+/// lookups and `/healthz` alike.
 pub struct Tenants {
-    by_slug: RwLock<Option<HashMap<String, Arc<Tenant>>>>,
+    by_slug: RwLock<Result<HashMap<String, Arc<Tenant>>, NotDiscovered>>,
+}
+
+impl Default for Tenants {
+    fn default() -> Self {
+        Self {
+            by_slug: RwLock::new(Err(NotDiscovered::Discovering)),
+        }
+    }
 }
 
 impl Tenants {
@@ -351,12 +386,15 @@ impl Tenants {
         &self,
         f: impl FnOnce(&HashMap<String, Arc<Tenant>>) -> T,
     ) -> Result<T, NotDiscovered> {
-        self.by_slug
-            .read()
-            .expect("tenants lock")
-            .as_ref()
-            .map(f)
-            .ok_or(NotDiscovered)
+        match &*self.by_slug.read().expect("tenants lock") {
+            Ok(by_slug) => Ok(f(by_slug)),
+            Err(reason) => Err(*reason),
+        }
+    }
+
+    /// `Ok` once tenants are known, else why not.
+    pub fn status(&self) -> Result<(), NotDiscovered> {
+        self.read(|_| ())
     }
 
     pub fn get(&self, slug: &str) -> Result<Option<Arc<Tenant>>, NotDiscovered> {
@@ -371,10 +409,46 @@ impl Tenants {
         self.read(|by_slug| by_slug.values().cloned().collect())
     }
 
-    /// Rebuilds the tenant list from our Apps' installations, and answers how many tenants it found. An
-    /// organisation is a tenant when it has installed both Apps, the storage App on exactly one repository with a
-    /// valid settings file.
-    pub async fn discover(&self, gh: &GitHub, blobs: &BlobCache) -> Result<usize, GitHubError> {
+    /// Rebuilds the tenant list from our Apps' installations and records the outcome: a failure keeps the last
+    /// known tenants, or before any success records why they are unknown.
+    pub async fn discover(
+        &self,
+        gh: &GitHub,
+        blobs: &BlobCache,
+    ) -> Result<Discovered, GitHubError> {
+        match self.find(gh, blobs).await {
+            Ok(found) => {
+                let tenants = found.len();
+                let first = self.record(Ok(found));
+                Ok(Discovered { tenants, first })
+            }
+            Err(error) => {
+                self.record(Err(&error));
+                Err(error)
+            }
+        }
+    }
+
+    /// Records a discovery's outcome, and answers whether tenants became known with it. A failure after a success
+    /// leaves the last known tenants serving.
+    fn record(&self, outcome: Result<HashMap<String, Arc<Tenant>>, &GitHubError>) -> bool {
+        let mut slot = self.by_slug.write().expect("tenants lock");
+        let was_known = slot.is_ok();
+        match outcome {
+            Ok(found) => *slot = Ok(found),
+            Err(error) if !was_known => *slot = Err(error.into()),
+            Err(_) => {}
+        }
+        !was_known && slot.is_ok()
+    }
+
+    /// The tenants our Apps' installations make. An organisation is a tenant when it has installed both Apps, the
+    /// storage App on exactly one repository with a valid settings file.
+    async fn find(
+        &self,
+        gh: &GitHub,
+        blobs: &BlobCache,
+    ) -> Result<HashMap<String, Arc<Tenant>>, GitHubError> {
         let readers: HashMap<u64, u64> = gh
             .installations(AppKind::Reader)
             .await?
@@ -425,18 +499,19 @@ impl Tenants {
                 }
             }
         }
-        let count = found.len();
-        *self.by_slug.write().expect("tenants lock") = Some(found);
-        Ok(count)
+        Ok(found)
     }
 
+    /// Adds a tenant, making tenants known if they were not.
     #[cfg(test)]
     pub fn insert(&self, tenant: Tenant) {
-        self.by_slug
-            .write()
-            .expect("tenants lock")
-            .get_or_insert_default()
-            .insert(tenant.slug.clone(), Arc::new(tenant));
+        let mut slot = self.by_slug.write().expect("tenants lock");
+        if slot.is_err() {
+            *slot = Ok(HashMap::new());
+        }
+        if let Ok(by_slug) = &mut *slot {
+            by_slug.insert(tenant.slug.clone(), Arc::new(tenant));
+        }
     }
 }
 
@@ -603,6 +678,72 @@ pub(crate) mod tests {
             parse_owner("owners/a.toml", rendered.as_bytes()).unwrap(),
             owner
         );
+    }
+
+    /// The four outcomes that matter: a success finding one tenant, a refusal of either App, and any other failure.
+    fn outcome(i: usize) -> Option<GitHubError> {
+        match i {
+            0 => None,
+            1 => Some(GitHubError::AppRefused {
+                app: AppKind::Reader,
+            }),
+            2 => Some(GitHubError::AppRefused {
+                app: AppKind::Storage,
+            }),
+            _ => Some(GitHubError::NotFound),
+        }
+    }
+
+    /// Every sequence of up to four discoveries, each of the four outcomes.
+    #[test]
+    fn discovery_state_after_every_sequence_of_outcomes() {
+        for len in 0..=4u32 {
+            for sequence in 0..4usize.pow(len) {
+                let tenants = Tenants::default();
+                let mut succeeded = false;
+                let mut rest = sequence;
+                for _ in 0..len {
+                    let error = outcome(rest % 4);
+                    rest /= 4;
+                    let first = tenants.record(match &error {
+                        None => Ok(HashMap::from([(
+                            "acme".to_owned(),
+                            Arc::new(tenant("acme")),
+                        )])),
+                        Some(error) => Err(error),
+                    });
+                    let context = format!("sequence {sequence} of length {len}");
+                    assert_eq!(first, error.is_none() && !succeeded, "{context}");
+                    succeeded |= error.is_none();
+                    let expected = match (succeeded, &error) {
+                        (true, _) => Ok(()),
+                        (false, Some(GitHubError::AppRefused { app })) => {
+                            Err(NotDiscovered::Refused(*app))
+                        }
+                        (false, _) => Err(NotDiscovered::Failed),
+                    };
+                    assert_eq!(tenants.status(), expected, "{context}");
+                    if succeeded {
+                        let found = tenants.get("acme").unwrap().map(|t| t.slug.clone());
+                        assert_eq!(found.as_deref(), Some("acme"), "{context}");
+                    }
+                }
+                if len == 0 {
+                    assert_eq!(tenants.status(), Err(NotDiscovered::Discovering));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inserting_a_tenant_makes_tenants_known() {
+        let tenants = Tenants::default();
+        assert_eq!(tenants.status(), Err(NotDiscovered::Discovering));
+        assert!(tenants.get("acme").is_err());
+        tenants.insert(tenant("acme"));
+        assert_eq!(tenants.status(), Ok(()));
+        let found = tenants.get("acme").unwrap().map(|t| t.slug.clone());
+        assert_eq!(found.as_deref(), Some("acme"));
     }
 
     #[tokio::test]

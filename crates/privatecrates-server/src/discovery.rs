@@ -1,50 +1,32 @@
 //! Whether tenants are known yet, and how tenant discovery retries until they are.
 //!
 //! The server starts without asking GitHub anything. Until a discovery succeeds `Tenants` refuses every lookup, so
-//! registry hosts and the account API answer 503 and `/healthz` says why; after that, a failed discovery keeps the
-//! last known tenants serving.
+//! registry hosts and the account API answer 503, and `/healthz`, derived from `Tenants`, says why; after that, a
+//! failed discovery keeps the last known tenants serving.
 
 use std::{future::Future, time::Duration};
 
 use axum::http::StatusCode;
 
-use crate::github::{AppKind, GitHub, GitHubError};
+use crate::{
+    github::{AppKind, GitHub, GitHubError},
+    tenant::NotDiscovered,
+};
 
-/// Where tenant discovery stands. `AppState::discover` is its one writer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Readiness {
-    /// No discovery has finished yet.
-    Discovering,
-    /// No discovery has succeeded, and the last one failed because GitHub refused this App.
-    Refused(AppKind),
-    /// No discovery has succeeded, and the last one failed another way: GitHub did not answer in time, limited our
-    /// rate, or answered with an error. The log says which.
-    Failed,
-    /// A discovery has succeeded. Its tenants serve, also while later discoveries fail.
-    Ready,
-}
-
-impl Readiness {
-    /// What `/healthz` answers. Deploys wait for its 200, so a server that has never known its tenants never
-    /// replaces one that does.
-    pub fn health(self) -> (StatusCode, &'static str) {
-        let unavailable = StatusCode::SERVICE_UNAVAILABLE;
-        match self {
-            Readiness::Ready => (StatusCode::OK, "ok"),
-            Readiness::Discovering => (unavailable, "discovering tenants"),
-            Readiness::Refused(AppKind::Reader) => (unavailable, "GitHub refused the Reader App"),
-            Readiness::Refused(AppKind::Storage) => (unavailable, "GitHub refused the Storage App"),
-            Readiness::Failed => (unavailable, "tenant discovery failed; see the log"),
+/// What `/healthz` answers for `Tenants::status`. Deploys wait for its 200, so a server that has never known its
+/// tenants never replaces one that does.
+pub fn health(status: Result<(), NotDiscovered>) -> (StatusCode, &'static str) {
+    let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+    match status {
+        Ok(()) => (StatusCode::OK, "ok"),
+        Err(NotDiscovered::Discovering) => (unavailable, "discovering tenants"),
+        Err(NotDiscovered::Refused(AppKind::Reader)) => {
+            (unavailable, "GitHub refused the Reader App")
         }
-    }
-}
-
-/// The readiness after a discovery with this outcome.
-pub fn next(current: Readiness, outcome: Result<(), &GitHubError>) -> Readiness {
-    match (current, outcome) {
-        (Readiness::Ready, _) | (_, Ok(())) => Readiness::Ready,
-        (_, Err(GitHubError::AppRefused { app })) => Readiness::Refused(*app),
-        (_, Err(_)) => Readiness::Failed,
+        Err(NotDiscovered::Refused(AppKind::Storage)) => {
+            (unavailable, "GitHub refused the Storage App")
+        }
+        Err(NotDiscovered::Failed) => (unavailable, "tenant discovery failed; see the log"),
     }
 }
 
@@ -125,44 +107,29 @@ mod tests {
 
     use super::*;
 
-    /// The four outcomes that matter to readiness: a success, a refusal of either App, and any other failure.
-    fn outcome(i: usize) -> Option<GitHubError> {
-        match i {
-            0 => None,
-            1 => Some(GitHubError::AppRefused {
-                app: AppKind::Reader,
-            }),
-            2 => Some(GitHubError::AppRefused {
-                app: AppKind::Storage,
-            }),
-            _ => Some(GitHubError::NotFound),
-        }
-    }
-
-    /// Every sequence of up to four discoveries, each of the four outcomes.
     #[test]
-    fn readiness_is_ready_after_any_success_and_stays_ready() {
-        for len in 0..=4u32 {
-            for sequence in 0..4usize.pow(len) {
-                let mut readiness = Readiness::Discovering;
-                let mut succeeded = false;
-                let mut rest = sequence;
-                for _ in 0..len {
-                    let error = outcome(rest % 4);
-                    rest /= 4;
-                    readiness = next(readiness, error.as_ref().map_or(Ok(()), Err));
-                    succeeded |= error.is_none();
-                    let expected = match (succeeded, &error) {
-                        (true, _) => Readiness::Ready,
-                        (false, Some(GitHubError::AppRefused { app })) => Readiness::Refused(*app),
-                        (false, _) => Readiness::Failed,
-                    };
-                    assert_eq!(readiness, expected, "sequence {sequence} of length {len}");
-                }
-                if len == 0 {
-                    assert_eq!(readiness, Readiness::Discovering);
-                }
-            }
+    fn health_answers_each_state() {
+        let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+        for (status, answer) in [
+            (Ok(()), (StatusCode::OK, "ok")),
+            (
+                Err(NotDiscovered::Discovering),
+                (unavailable, "discovering tenants"),
+            ),
+            (
+                Err(NotDiscovered::Refused(AppKind::Reader)),
+                (unavailable, "GitHub refused the Reader App"),
+            ),
+            (
+                Err(NotDiscovered::Refused(AppKind::Storage)),
+                (unavailable, "GitHub refused the Storage App"),
+            ),
+            (
+                Err(NotDiscovered::Failed),
+                (unavailable, "tenant discovery failed; see the log"),
+            ),
+        ] {
+            assert_eq!(health(status), answer, "{status:?}");
         }
     }
 
