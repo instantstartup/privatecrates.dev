@@ -1164,6 +1164,20 @@ async fn portal(
     Ok(Json(json!({ "url": url })))
 }
 
+/// Every error the registry and the account API can return, for the documentation's error reference.
+async fn errors() -> Json<Vec<Value>> {
+    Json(
+        apollo_errors::error_catalog()
+            .into_iter()
+            .filter(|e| e.type_name == "ApiError")
+            .flat_map(|e| e.variants)
+            .map(|v| {
+                json!({ "code": v.code.default, "message": v.message, "http_status": v.http_status.as_u16() })
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1198,7 +1212,14 @@ mod tests {
     fn immutable_releases_step_is_unchecked_until_published() {
         let suggested = repo("crates-store");
         // (case, the registry's repository, the storage App, the reader App's find, the repository named)
-        let cases: [(&str, Option<&str>, StorageApp, Option<&Repo>, Option<&str>); 6] = [
+        type Case<'a> = (
+            &'a str,
+            Option<&'a str>,
+            StorageApp,
+            Option<&'a Repo>,
+            Option<&'a str>,
+        );
+        let cases: [Case; 6] = [
             (
                 "the registry's",
                 Some("acme/store"),
@@ -1268,18 +1289,4 @@ mod tests {
             assert_eq!(step.detail, None, "{case}");
         }
     }
-}
-
-/// Every error the registry and the account API can return, for the documentation's error reference.
-async fn errors() -> Json<Vec<Value>> {
-    Json(
-        apollo_errors::error_catalog()
-            .into_iter()
-            .filter(|e| e.type_name == "ApiError")
-            .flat_map(|e| e.variants)
-            .map(|v| {
-                json!({ "code": v.code.default, "message": v.message, "http_status": v.http_status.as_u16() })
-            })
-            .collect(),
-    )
 }

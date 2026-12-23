@@ -77,7 +77,13 @@ async fn a_personal_account_has_a_free_registry() {
         .await
         .unwrap();
     for step in onboarding["steps"].as_array().unwrap() {
-        assert_eq!(step["status"], "done", "{step}");
+        // Nothing is published yet, so the setting PrivateCrates can't read is still unchecked.
+        let want = if step["id"] == "immutable_releases" {
+            "unchecked"
+        } else {
+            "done"
+        };
+        assert_eq!(step["status"], want, "{step}");
     }
 
     // Nothing to pay, ever.
