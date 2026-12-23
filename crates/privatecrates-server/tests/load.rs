@@ -13,7 +13,7 @@ use std::{
 
 use common::{Crate, Harness};
 use privatecrates_common::{
-    index::{self, IndexLine},
+    index::{self, IndexFile, IndexLine},
     sha256_hex,
     storage::{crate_asset_name, index_path, owner_path, release_tag},
 };
@@ -130,8 +130,9 @@ fn seed(fake: &FakeGitHub, org: &Org, size: &Size) -> Vec<u64> {
             features2: None,
             rust_version: None,
         };
-        let line = serde_json::to_string(&line).unwrap();
-        fake.write_file(org.storage_repo, &index_path(&name), &format!("{line}\n"));
+        let mut file = IndexFile::default();
+        file.append(&line);
+        fake.write_file(org.storage_repo, &index_path(&name), &file.render());
         fake.write_file(org.storage_repo, &owner_path(&name), &owner);
         fake.add_release(
             org.storage_repo,
