@@ -266,7 +266,13 @@ fn the_install_action_runs_the_same_check_as_the_shell_step() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../actions/install/action.yml"),
     )
     .unwrap();
-    assert!(action.contains("using: composite"));
+    assert!(
+        action
+            .lines()
+            .map(str::trim)
+            .any(|line| line == "using: composite"),
+        "actions/install/action.yml must be a composite action"
+    );
     for line in action.lines().map(str::trim) {
         assert!(
             !line.starts_with("uses:") && !line.starts_with("- uses:"),
