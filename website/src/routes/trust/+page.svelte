@@ -72,9 +72,8 @@
 			<h1>Trust centre</h1>
 			<p class="lede">
 				What we hold, who else touches it, and how you can check us. The short answer: your crates live in
-				your own GitHub organisation. We store only a record of who accepted our terms{PREVIEW
-					? ', and requests to join the preview'
-					: ''}.
+				your own GitHub organisation. We store only a record of who accepted our terms, and fingerprints
+				of the provenance we have verified.
 			</p>
 		</div>
 		<Lighthouse class="hero-art" />
@@ -87,8 +86,9 @@
 			<div class="row nothing">
 				<dt>Stored durably</dt>
 				<dd>
-					<strong>Only terms acceptances</strong><br />Which organisation, which GitHub user, which terms
-					version, when. No registry data, no code, no tokens.
+					<strong>Terms acceptances and provenance fingerprints</strong><br />Which organisation, which
+					GitHub user, which terms version, when; and a SHA-256 fingerprint of each version whose provenance we
+					verified. No registry data, no code, no tokens.
 				</dd>
 			</div>
 			<div class="row">
@@ -105,7 +105,8 @@
 			<div class="row">
 				<dt>In logs</dt>
 				<dd>
-					GitHub logins, organisation and registry names, crate names and versions, errors. Never tokens.
+					GitHub organisation and user ids, crate versions, how each was published, and errors. No names of
+					organisations, registries or crates, and never tokens.
 				</dd>
 			</div>
 		</dl>
@@ -164,11 +165,11 @@
 			</p>
 			<h3>Logged</h3>
 			<p>
-				The service writes structured logs: GitHub logins of people who set up or publish, organisation and
-				registry names, crate names and versions, the workflow that published them, and error codes and
-				messages. Tokens and crate contents are never logged.
+				The service writes structured logs: the GitHub ids of the organisation and of the person who set up,
+				accepted terms or published, crate versions and how they were published, and error codes and
+				messages. Names of organisations, registries and crates, tokens and crate contents are never logged.
 			</p>
-			<p>Logs are kept for 30 days, Railway’s retention period, then deleted.</p>
+			<p>Logs are kept at Railway and at Grafana Cloud for 30 days at the most, then deleted.</p>
 
 			<h2 id="where-it-runs">Where it runs</h2>
 			<div class="table-scroll">
@@ -199,7 +200,7 @@
 							</td>
 						</tr>
 						<tr>
-							<th scope="row">Terms acceptances</th>
+							<th scope="row">Terms acceptances and provenance fingerprints</th>
 							<td>
 								A Postgres database at Railway, in the same project and region as the service, with Railway’s
 								backups.
@@ -425,9 +426,9 @@
 					{/if}
 				</li>
 				<li>
-					<strong>Limiting the damage:</strong> the only durable data is the terms acceptance record, which holds
-					no secrets. Your verifier reports any write we could not have made honestly. Rotating the token signing
-					key revokes every outstanding CI token at once.
+					<strong>Limiting the damage:</strong> the only durable data is the terms acceptances and provenance
+					fingerprints, which hold no secrets. Your verifier reports any write we could not have made honestly.
+					Rotating the token signing key revokes every outstanding CI token at once.
 				</li>
 			</ul>
 

@@ -177,7 +177,7 @@
 			<ul>
 				<li>
 					No durable storage of registry data or code; in-memory caches keyed by token hashes. The only
-					durable record is terms acceptances.
+					durable records are terms acceptances and fingerprints of verified provenance.
 				</li>
 				<li>Tokens never logged, stored or sent anywhere but GitHub’s API.</li>
 				<li>Least-privilege GitHub Apps; no repository administration permission.</li>
@@ -209,7 +209,8 @@
 					<strong>Caches</strong> are in memory only and are lost on restart; access caches expire within 5 minutes.
 				</li>
 				<li>
-					<strong>Logs</strong> are deleted by the hosting provider after 30 days.
+					<strong>Logs</strong> are deleted after 30 days at the latest, at the hosting provider and at Grafana
+					Cloud.
 				</li>
 				<li>
 					<strong>Terms acceptances</strong> are kept for as long as the customer uses the service, then for 6 years,
