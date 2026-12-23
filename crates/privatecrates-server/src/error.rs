@@ -12,8 +12,11 @@ use axum::{
 use miette::Diagnostic;
 
 use crate::{
-    billing::BillingError, github::GitHubError, oidc::OidcError, records::RecordsError,
-    tenant::TenantError,
+    billing::BillingError,
+    github::GitHubError,
+    oidc::OidcError,
+    records::RecordsError,
+    tenant::{NotDiscovered, TenantError},
 };
 
 #[derive(Debug, Error, Diagnostic)]
@@ -664,6 +667,13 @@ pub enum ApiError {
         source: GitHubError,
     },
 
+    /// GitHub refuses one of our Apps, or tenants are not discovered yet. Never says which App: that is for the
+    /// log, not the caller.
+    #[error("PrivateCrates can't reach GitHub with its App right now; try again in a few minutes")]
+    #[diagnostic(code(github::app_unavailable))]
+    #[http_status(503)]
+    GitHubAppUnavailable,
+
     #[error("our records are unavailable, so nothing was changed; please try again")]
     #[diagnostic(code(records::unavailable))]
     #[http_status(503)]
@@ -699,12 +709,21 @@ impl From<GitHubError> for ApiError {
         match e {
             GitHubError::Sso { url } => Self::SsoRequired { url },
             GitHubError::Unauthorized => Self::TokenRejected,
+            GitHubError::AppRefused { .. } => Self::GitHubAppUnavailable,
             GitHubError::RateLimited { retry_after } => Self::GitHubRateLimited {
                 seconds: retry_after,
                 retry_after: HeaderValue::from(retry_after),
             },
             source => Self::GitHub { source },
         }
+    }
+}
+
+/// Before tenants are discovered no answer about an organisation or a registry can be trusted, and every name
+/// answers the same, so none can be probed.
+impl From<NotDiscovered> for ApiError {
+    fn from(_: NotDiscovered) -> Self {
+        Self::GitHubAppUnavailable
     }
 }
 

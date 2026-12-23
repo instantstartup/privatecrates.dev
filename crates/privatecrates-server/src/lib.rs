@@ -7,6 +7,7 @@ pub mod compliance;
 pub mod config;
 pub mod crate_file;
 pub mod crates_io;
+pub mod discovery;
 pub mod error;
 pub mod github;
 pub mod members;
@@ -117,6 +118,9 @@ pub struct AppState {
     pub terms: Terms,
     /// When the server started, in Unix seconds.
     pub started_at: u64,
+    /// Where tenant discovery stands, for `/healthz`. Written only by [`AppState::discover`]. Requests ask
+    /// [`Tenants`] itself, which refuses every lookup until a discovery succeeds.
+    pub readiness: tokio::sync::watch::Sender<discovery::Readiness>,
 }
 
 impl AppState {
@@ -160,18 +164,37 @@ impl AppState {
             compliance: compliance::Compliance::default(),
             terms: Terms::new(records),
             started_at: github::now_secs(),
+            readiness: tokio::sync::watch::Sender::new(discovery::Readiness::Discovering),
             config,
         })
     }
 
-    /// Discovers tenants and loads their storage repositories.
+    /// Discovers tenants and loads their storage repositories, and records the outcome in `readiness`.
     pub async fn discover(&self) -> Result<(), GitHubError> {
-        self.tenants.discover(&self.gh, &self.blobs).await
+        let outcome = self.tenants.discover(&self.gh, &self.blobs).await;
+        let mut became_ready = false;
+        self.readiness.send_if_modified(|readiness| {
+            let was = *readiness;
+            *readiness = discovery::next(was, outcome.as_ref().map(|_| ()));
+            became_ready =
+                was != discovery::Readiness::Ready && *readiness == discovery::Readiness::Ready;
+            was != *readiness
+        });
+        if let (true, Ok(tenants)) = (became_ready, &outcome) {
+            log::info!(tenants = *tenants; "tenants discovered");
+        }
+        outcome.map(|_| ())
     }
 
     /// An organisation's member count, or `None` when unknown (see [`members::Members::count`]).
     pub async fn members(&self, org_id: u64, org_login: &str) -> Option<u64> {
-        let installation = self.tenants.by_org(org_id).map(|t| t.reader_installation);
+        // Only a shortcut: before discovery, `count` finds the installation itself.
+        let installation = self
+            .tenants
+            .by_org(org_id)
+            .ok()
+            .flatten()
+            .map(|t| t.reader_installation);
         self.members
             .count(&self.gh, org_id, org_login, installation)
             .await
@@ -256,9 +279,11 @@ impl AppState {
     /// Refreshes every tenant's storage snapshot, several at a time; cheap when nothing changed.
     pub async fn refresh_storage(&self) {
         use futures_util::StreamExt;
-        let refreshes: Vec<_> = self
-            .tenants
-            .all()
+        // Before the first discovery there is nothing to refresh.
+        let Ok(tenants) = self.tenants.all() else {
+            return;
+        };
+        let refreshes: Vec<_> = tenants
             .into_iter()
             .map(|tenant| async move {
                 if let Err(e) = tenant.refresh(&self.gh, &self.blobs).await {
@@ -319,6 +344,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         u64::try_from(state.config.max_crate_bytes).unwrap_or(u64::MAX) + PUBLISH_OVERHEAD;
     Router::new()
         .route("/healthz", get(routes::healthz))
+        .with_state(state.clone())
         .fallback(move |request: Request| {
             let (apex, tenant, state) = (apex.clone(), tenant.clone(), state.clone());
             async move {
@@ -483,9 +509,10 @@ fn tenant_router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-/// Keeps tenants, their storage snapshots, subscriptions and member counts fresh, and starts the trials of tenants
-/// that grew past the free member limit. Webhooks (SPEC §7, and Stripe's) make most of this unnecessary; the timers
-/// remain as the backstop, for instance for a webhook that reached an instance being replaced by a deploy.
+/// Discovers tenants, at once and then retrying until it succeeds (see [`discovery::keep_discovering`]), and keeps
+/// them, their storage snapshots, subscriptions and member counts fresh, and starts the trials of tenants that grew
+/// past the free member limit. Webhooks (SPEC §7, and Stripe's) make most of this unnecessary; the timers remain as
+/// the backstop, for instance for a webhook that reached an instance being replaced by a deploy.
 pub fn spawn_refresh(state: Arc<AppState>) {
     let subscriptions = state.clone();
     tokio::spawn(async move {
@@ -499,7 +526,11 @@ pub fn spawn_refresh(state: Arc<AppState>) {
                 continue;
             }
             // Recounts each organisation's members once their count expires.
-            for tenant in subscriptions.tenants.all() {
+            // Before the first discovery there is no tenant to keep in step; a later tick does it.
+            let Ok(tenants) = subscriptions.tenants.all() else {
+                continue;
+            };
+            for tenant in tenants {
                 subscriptions.keep_billing_in_step(&tenant).await;
             }
         }
@@ -513,16 +544,16 @@ pub fn spawn_refresh(state: Arc<AppState>) {
             storage.refresh_storage().await;
         }
     });
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(state.config.tenant_refresh);
-        tick.tick().await;
-        loop {
-            tick.tick().await;
-            if let Err(e) = state.discover().await {
-                log::warn!(error:% = e; "tenant discovery failed");
-            }
-        }
-    });
+    let every = state.config.tenant_refresh;
+    let logged = state.clone();
+    tokio::spawn(discovery::keep_discovering(
+        move || {
+            let state = state.clone();
+            async move { state.discover().await }
+        },
+        move |error, retry_in| discovery::log_failure(&logged.gh, error, retry_in),
+        every,
+    ));
 }
 
 #[cfg(test)]

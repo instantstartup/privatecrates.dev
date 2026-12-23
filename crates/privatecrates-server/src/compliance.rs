@@ -326,7 +326,7 @@ async fn report(
     let membership = member(state, session, org).await?;
     let tenant = state
         .tenants
-        .by_org(membership.organization.id)
+        .by_org(membership.organization.id)?
         .ok_or_else(|| ApiError::ComplianceNotSetUp {
             org: membership.organization.login.clone(),
             account_url: state.config.account_url(&membership.organization.login),

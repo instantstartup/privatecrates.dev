@@ -11,7 +11,9 @@ we are down. DNS is already on Cloudflare.
 
 - **Probes** (Cron Trigger, every minute), from outside, against production (`privatecrates.dev`), and dev on a
   separate page `status.privatecrates.dev/dev`:
-  - `GET https://{apex}/healthz` (the service is up);
+  - `GET https://{apex}/healthz` (`200 ok` once the server has discovered its tenants; before that `503` with a
+    one-line reason: `discovering tenants`, `GitHub refused the Reader App` (or `Storage`), or
+    `tenant discovery failed; see the log`);
   - `GET https://{apex}/api/status` (the server's own view, below);
   - `GET https://{canary}.{apex}/index/config.json` expecting `401` with the `WWW-Authenticate` header (the registry
     answers Cargo); `canary` is configurable.

@@ -335,42 +335,46 @@ fn parse_owner(path: &str, content: &[u8]) -> Result<Owner, TenantError> {
     })
 }
 
-/// All tenants, by slug.
+/// No discovery has succeeded since the server started, so nothing is known about any organisation or slug: not
+/// even that it has no registry. Callers refuse rather than read it as "no such tenant".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotDiscovered;
+
+/// All tenants, by slug: unknown until the first discovery succeeds, then the last successful discovery's.
 #[derive(Default)]
 pub struct Tenants {
-    by_slug: RwLock<HashMap<String, Arc<Tenant>>>,
+    by_slug: RwLock<Option<HashMap<String, Arc<Tenant>>>>,
 }
 
 impl Tenants {
-    pub fn get(&self, slug: &str) -> Option<Arc<Tenant>> {
+    fn read<T>(
+        &self,
+        f: impl FnOnce(&HashMap<String, Arc<Tenant>>) -> T,
+    ) -> Result<T, NotDiscovered> {
         self.by_slug
             .read()
             .expect("tenants lock")
-            .get(slug)
-            .cloned()
+            .as_ref()
+            .map(f)
+            .ok_or(NotDiscovered)
     }
 
-    pub fn by_org(&self, org_id: u64) -> Option<Arc<Tenant>> {
-        self.by_slug
-            .read()
-            .expect("tenants lock")
-            .values()
-            .find(|t| t.org_id == org_id)
-            .cloned()
+    pub fn get(&self, slug: &str) -> Result<Option<Arc<Tenant>>, NotDiscovered> {
+        self.read(|by_slug| by_slug.get(slug).cloned())
     }
 
-    pub fn all(&self) -> Vec<Arc<Tenant>> {
-        self.by_slug
-            .read()
-            .expect("tenants lock")
-            .values()
-            .cloned()
-            .collect()
+    pub fn by_org(&self, org_id: u64) -> Result<Option<Arc<Tenant>>, NotDiscovered> {
+        self.read(|by_slug| by_slug.values().find(|t| t.org_id == org_id).cloned())
     }
 
-    /// Rebuilds the tenant list from our Apps' installations. An organisation is a tenant when it has installed
-    /// both Apps, the storage App on exactly one repository with a valid settings file.
-    pub async fn discover(&self, gh: &GitHub, blobs: &BlobCache) -> Result<(), GitHubError> {
+    pub fn all(&self) -> Result<Vec<Arc<Tenant>>, NotDiscovered> {
+        self.read(|by_slug| by_slug.values().cloned().collect())
+    }
+
+    /// Rebuilds the tenant list from our Apps' installations, and answers how many tenants it found. An
+    /// organisation is a tenant when it has installed both Apps, the storage App on exactly one repository with a
+    /// valid settings file.
+    pub async fn discover(&self, gh: &GitHub, blobs: &BlobCache) -> Result<usize, GitHubError> {
         let readers: HashMap<u64, u64> = gh
             .installations(AppKind::Reader)
             .await?
@@ -383,15 +387,17 @@ impl Tenants {
             .into_iter()
             .filter_map(|storage| Some((*readers.get(&storage.account.id)?, storage)))
             .collect();
+        // Before the first discovery there is no earlier tenant to reuse.
+        let earlier = self.all().unwrap_or_default();
         // Several organisations load at once: start-up takes a few GitHub calls per organisation, plus one per
         // crate, and one after another that grows with every customer.
         let loads: Vec<_> = candidates
             .into_iter()
             .map(|(reader, storage)| {
-                let existing = self
-                    .all()
-                    .into_iter()
-                    .find(|t| t.org_id == storage.account.id);
+                let existing = earlier
+                    .iter()
+                    .find(|t| t.org_id == storage.account.id)
+                    .cloned();
                 async move {
                     let result =
                         load(gh, blobs, reader, storage.id, &storage.account, existing).await;
@@ -419,8 +425,9 @@ impl Tenants {
                 }
             }
         }
-        *self.by_slug.write().expect("tenants lock") = found;
-        Ok(())
+        let count = found.len();
+        *self.by_slug.write().expect("tenants lock") = Some(found);
+        Ok(count)
     }
 
     #[cfg(test)]
@@ -428,6 +435,7 @@ impl Tenants {
         self.by_slug
             .write()
             .expect("tenants lock")
+            .get_or_insert_default()
             .insert(tenant.slug.clone(), Arc::new(tenant));
     }
 }

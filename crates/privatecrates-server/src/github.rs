@@ -32,9 +32,15 @@ pub enum GitHubError {
     #[error("the token is not authorised for SAML single sign-on")]
     #[diagnostic(code(github::sso_required))]
     Sso { url: String },
+    /// GitHub refused a caller's own token, or an installation token.
     #[error("GitHub rejected the token")]
     #[diagnostic(code(github::unauthorized))]
     Unauthorized,
+    /// GitHub refused the JWT of one of our own Apps: its ID or private key in this environment is wrong, or the
+    /// App was deleted. Nothing a caller did.
+    #[error("GitHub refused the {app} App's credentials")]
+    #[diagnostic(code(github::app_refused))]
+    AppRefused { app: AppKind },
     #[error("not found")]
     #[diagnostic(code(github::not_found))]
     NotFound,
@@ -70,6 +76,26 @@ pub enum GitHubError {
 pub enum AppKind {
     Reader,
     Storage,
+}
+
+impl AppKind {
+    /// What starts the names of the environment variables that configure the App: `READER_APP_ID`,
+    /// `READER_APP_PRIVATE_KEY`.
+    pub fn env_prefix(self) -> &'static str {
+        match self {
+            AppKind::Reader => "READER_APP",
+            AppKind::Storage => "STORAGE_APP",
+        }
+    }
+}
+
+impl std::fmt::Display for AppKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            AppKind::Reader => "Reader",
+            AppKind::Storage => "Storage",
+        })
+    }
 }
 
 struct App {
@@ -487,13 +513,19 @@ impl GitHub {
         }
     }
 
+    /// The configured ID of one of our Apps, for logs that say which App to check.
+    pub fn app_id(&self, kind: AppKind) -> u64 {
+        self.app(kind).id
+    }
+
     // --- App and installation authentication ---
 
     pub async fn installations(&self, kind: AppKind) -> Result<Vec<Installation>, GitHubError> {
         let jwt = self.app(kind).jwt()?;
         let mut all = Vec::new();
         for page in 1.. {
-            let batch: Vec<Installation> = json(
+            let batch: Vec<Installation> = app_json(
+                kind,
                 self.request(Method::GET, "/app/installations", &jwt)
                     .query(&[("per_page", PER_PAGE), ("page", page)])
                     .send_via(self)
@@ -540,7 +572,8 @@ impl GitHub {
             token: String,
         }
         let jwt = self.app(kind).jwt()?;
-        let response: TokenResponse = json(
+        let response: TokenResponse = app_json(
+            kind,
             self.request(
                 Method::POST,
                 &format!("/app/installations/{installation_id}/access_tokens"),
@@ -596,7 +629,12 @@ impl GitHub {
         path: &str,
     ) -> Result<Option<Installation>, GitHubError> {
         let jwt = self.app(kind).jwt()?;
-        match json(self.request(Method::GET, path, &jwt).send_via(self).await?).await {
+        match app_json(
+            kind,
+            self.request(Method::GET, path, &jwt).send_via(self).await?,
+        )
+        .await
+        {
             Ok(installation) => Ok(Some(installation)),
             Err(GitHubError::NotFound) => Ok(None),
             Err(e) => Err(e),
@@ -1374,6 +1412,19 @@ async fn json<T: DeserializeOwned>(response: Response) -> Result<T, GitHubError>
     Ok(check(response).await?.json().await?)
 }
 
+/// [`json`] for a call made with one of our Apps' JWTs, where a 401 is GitHub refusing the App itself, never a
+/// caller's token. Every call signed by `App::jwt` reads its answer through this.
+async fn app_json<T: DeserializeOwned>(app: AppKind, response: Response) -> Result<T, GitHubError> {
+    json(response).await.map_err(|e| app_error(app, e))
+}
+
+fn app_error(app: AppKind, e: GitHubError) -> GitHubError {
+    match e {
+        GitHubError::Unauthorized => GitHubError::AppRefused { app },
+        other => other,
+    }
+}
+
 fn decode_base64(content: &str) -> Result<Vec<u8>, GitHubError> {
     // GitHub wraps base64 content at 60 characters.
     let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
@@ -1394,6 +1445,27 @@ pub fn now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_401_to_an_apps_jwt_is_that_app_refused() {
+        for app in [AppKind::Reader, AppKind::Storage] {
+            assert!(matches!(
+                app_error(app, GitHubError::Unauthorized),
+                GitHubError::AppRefused { app: refused } if refused == app
+            ));
+            assert!(matches!(
+                app_error(app, GitHubError::NotFound),
+                GitHubError::NotFound
+            ));
+        }
+        assert_eq!(
+            GitHubError::AppRefused {
+                app: AppKind::Storage
+            }
+            .to_string(),
+            "GitHub refused the Storage App's credentials"
+        );
+    }
 
     #[test]
     fn base64_with_line_breaks() {
