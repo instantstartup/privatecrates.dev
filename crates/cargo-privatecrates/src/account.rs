@@ -255,6 +255,9 @@ pub struct Org {
 pub struct Step {
     pub id: String,
     pub status: String,
+    /// Something set up wrongly that the admin must change, shown above `detail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -566,6 +569,7 @@ fn describe(
             Some(true) => Step {
                 id: "immutable_releases".into(),
                 status: "done".into(),
+                warning: None,
                 detail: None,
                 action_url: None,
                 needs_person: false,
@@ -574,6 +578,7 @@ fn describe(
             Some(false) => Step {
                 id: "immutable_releases".into(),
                 status: "todo".into(),
+                warning: None,
                 detail: Some(format!(
                     "{repository} has immutable releases off, so the registry refuses to publish. An admin turns \
                      them on with their own gh login."
@@ -585,6 +590,7 @@ fn describe(
             None => Step {
                 id: "immutable_releases".into(),
                 status: "todo".into(),
+                warning: None,
                 detail: Some(format!(
                     "Could not check {repository} with gh (it needs an admin's gh login). The registry refuses to \
                      publish until immutable releases are on."
@@ -660,6 +666,9 @@ impl std::fmt::Display for Setup {
                 other => other,
             };
             writeln!(f, "\n  [{status}] {}", step.title())?;
+            if let Some(warning) = step.warning.as_ref().filter(|_| !step.done()) {
+                writeln!(f, "    Warning: {warning}")?;
+            }
             if let Some(detail) = &step.detail {
                 writeln!(f, "    {detail}")?;
             }
@@ -846,6 +855,78 @@ mod tests {
             "acme/x?y=1",
         ] {
             assert!(!repository_in(bad, "acme"), "{bad}");
+        }
+    }
+
+    fn setup_with(steps: Vec<Step>) -> Setup {
+        Setup {
+            apex: "https://privatecrates.dev".into(),
+            org: Org {
+                id: 1,
+                login: "acme".into(),
+            },
+            steps,
+            suggested_slug: "acme".into(),
+            registry_url: None,
+            terms: Terms {
+                version: "1".into(),
+                url: "https://privatecrates.dev/terms".into(),
+                accepted: false,
+            },
+            performed: Vec::new(),
+            notes: Vec::new(),
+            domain_flag: String::new(),
+        }
+    }
+
+    fn storage_app(status: &str, warning: Option<&str>) -> Step {
+        Step {
+            id: "storage_app".into(),
+            status: status.into(),
+            warning: warning.map(str::to_owned),
+            detail: Some("Choose Only select repositories.".into()),
+            action_url: None,
+            needs_person: false,
+            commands: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_step_warning_survives_the_json_round_trip() {
+        let warning = "The storage App can see 3 repositories.";
+        let step: Step = serde_json::from_value(serde_json::json!({
+            "id": "storage_app", "status": "todo", "warning": warning,
+        }))
+        .unwrap();
+        let json = serde_json::to_value(&step).unwrap();
+        assert_eq!(json["warning"], warning);
+
+        let step: Step =
+            serde_json::from_value(serde_json::json!({"id": "storage_app", "status": "todo"}))
+                .unwrap();
+        let json = serde_json::to_value(&step).unwrap();
+        assert!(json.get("warning").is_none(), "{json}");
+    }
+
+    #[test]
+    fn the_human_output_shows_a_warning_above_the_detail() {
+        let out =
+            setup_with(vec![storage_app("todo", Some("It sees 3 repositories."))]).to_string();
+        let warning = out
+            .find("    Warning: It sees 3 repositories.\n")
+            .expect(&out);
+        let detail = out.find("Choose Only select repositories.").expect(&out);
+        assert!(warning < detail, "{out}");
+    }
+
+    #[test]
+    fn the_human_output_hides_a_warning_once_the_step_is_done() {
+        for step in [
+            storage_app("done", Some("It sees 3 repositories.")),
+            storage_app("todo", None),
+        ] {
+            let out = setup_with(vec![step]).to_string();
+            assert!(!out.contains("Warning:"), "{out}");
         }
     }
 }
