@@ -31,9 +31,10 @@ What the walk found, one line each, with the code or page that shows it; each is
    it now points at that step instead and claims nothing about what works (`terms_pending` in
    `crates/cargo-privatecrates/src/account.rs`). The step's detail does not yet say what the registry can still do
    (billing off, inside the read grace period, or lapsed).
-4. **`cargo privatecrates doctor` reads only the project's `.cargo/config.toml`** (`run` in `doctor.rs`), while
-   `/docs/setup` also offers `~/.cargo/config.toml`, which doctor then reports as "configures no registry".
-5. **`doctor` without `--crate` fails a project that only consumes crates**, on "no workflow runs cargo publish".
+4. **Resolved: `cargo privatecrates doctor` read only the project's `.cargo/config.toml`**, while `/docs/setup` also
+   offers `~/.cargo/config.toml`. It now reads Cargo's configuration files as Cargo does (`cargo_config.rs`).
+5. **Resolved: `doctor` without `--crate` failed a project that only consumes crates**, on "no workflow runs cargo
+   publish". The publishing checks now run only for a registry the project publishes to.
 6. **The account page after Checkout** says "contact support" with no address to contact (`waitingForStripe` in
    `website/src/routes/account/+page.svelte`).
 7. **Resolved: server errors that did not say what to do** (listed under
@@ -233,16 +234,15 @@ polling every few seconds (`device.rs` `finish`); every request to PrivateCrates
 `PRIVATECRATES_CREDENTIAL_STORE=file` forces the file store, and every keyring failure says so. None of this table
 is on the website: `/docs/setup` says only "your operating system's keyring".
 
-**`cargo privatecrates doctor`** (`doctor.rs` `run`) checks the project's `.cargo/config.toml`, the provider on
-`PATH`, that the registry answers and the sign-in can read it, and, unless `--crate` is given, the publishing set-up:
-the workflow, `package.repository`, `publish`, the lockfile and packaging. `doctor --crate <name>` looks one
-dependency up as its user would (`/docs/joining`, "A crate is not found").
+**`cargo privatecrates doctor`** (`doctor.rs` `run`) checks the registries in Cargo's configuration files, read as
+Cargo reads them (the project's `.cargo/config.toml`, its ancestors' and `$CARGO_HOME/config.toml`), the provider on
+`PATH`, that the registry answers and the sign-in can read it, and, unless `--crate` is given, the publishing set-up
+of each registry the project publishes to (a package lists it in `publish`, or a workflow publishes there): the
+workflow, `package.repository`, `publish`, the lockfile and packaging. `doctor --crate <name>` looks one dependency
+up as its user would (`/docs/joining`, "A crate is not found").
 
-**Gaps found:**
-- `doctor` reads `.cargo/config.toml` in the project only, so a developer who followed `/docs/setup` and put the
-  registry in `~/.cargo/config.toml` is told "configures no registry".
-- `doctor` without `--crate`, in a project that only depends on private crates, fails on "no workflow … runs
-  `cargo publish --registry`": the publishing checks run for every configured registry.
+**Gaps found:** none open; reading only the project's configuration, and failing a project that only consumes
+crates on its missing publish workflow, are resolved.
 
 **Could go:** the `.cargo/config.toml` copy in every repository, for teams that put it in `~/.cargo/config.toml`;
 the cargo-binstall prerequisite, if the page offered a direct download. The sign-in itself cannot: it is what makes

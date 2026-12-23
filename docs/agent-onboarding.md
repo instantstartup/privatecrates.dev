@@ -65,9 +65,11 @@ URL), and exits non-zero on failure.
   `.github/workflows/publish.yml` (unless `--no-workflow`); idempotent. It prints the plan and asks before writing (the
   workflow separately); without a terminal it prints the plan and exits 1. `--dry-run` shows the plan, `--yes`
   applies it without asking: an agent shows the person the dry run first.
-- `doctor [--registry S …] [--json]`: checks the provider is installed and configured, the registry answers (401
-  without a token, 200 with the stored one), `package.repository` matches the git remote, `publish` is restricted to
-  the registry, the workflow exists with `id-token: write`, and that the current version is in the index. Whether
+- `doctor [--registry S …] [--json]`: checks the provider is installed and configured (in Cargo's configuration
+  files, read as Cargo reads them, `~/.cargo/config.toml` included), the registry answers (401 without a token, 200
+  with the stored one), and, for a registry the project publishes to (a package lists it in `publish`, or a workflow
+  publishes there), that `package.repository` matches the git remote, `publish` is restricted to the registry, the
+  workflow exists with `id-token: write`, and that the current version is in the index. Whether
   the release is immutable and has provenance is `privatecrates-verify`'s job: it needs the storage repository,
   which a developer's token cannot read.
 

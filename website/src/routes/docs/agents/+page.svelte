@@ -207,11 +207,12 @@
 
 <h3 id="cli-doctor">doctor</h3>
 <p>
-	Checks that the credential provider is installed and configured, the registry answers,
-	<code>package.repository</code> matches the git remote, and the publish workflow has
-	<code>id-token: write</code>, and that <code>publish</code> is restricted to the registry. Once a version is
-	published, it checks that it is in the registry’s index. Immutable releases and provenance are checked by
-	<a href="/docs/verify">the verifier</a>, which runs on the storage repository.
+	Checks that the credential provider is installed and configured, in your project’s
+	<code>.cargo/config.toml</code> or your own <code>~/.cargo/config.toml</code>, and that the registry answers.
+	For a registry the project publishes to, it also checks that <code>package.repository</code> matches the git
+	remote, the publish workflow has <code>id-token: write</code>, and <code>publish</code> is restricted to the
+	registry. Once a version is published, it checks that it is in the registry’s index. Immutable releases and
+	provenance are checked by <a href="/docs/verify">the verifier</a>, which runs on the storage repository.
 </p>
 <CodeBlock caption="shell" code={doctorCommands()} />
 
