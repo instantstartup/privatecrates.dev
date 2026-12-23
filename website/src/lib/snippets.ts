@@ -33,9 +33,23 @@ cargo install cargo-credential-privatecrates --locked`;
 export const RELEASE_VERSION = '0.2.10';
 const RELEASE_REPO = 'instantstartup/privatecrates.dev';
 
+/** The commit our install action is pinned to: privatecrates-common's `install::INSTALL_ACTION_SHA`. */
+export const INSTALL_ACTION_SHA = 'cb8da98f2535ef715b2d714981020741d498484c';
+
 /**
- * The same step as privatecrates-common's \`install::ci_step\`: the prebuilt binary from the release, checked
- * against its checksums and GitHub's build attestation, with no third-party action.
+ * The same step as privatecrates-common's `install::ci_action_step`: our composite action, pinned by commit, which
+ * installs the prebuilt binary from the release after checking its checksums and GitHub's build attestation.
+ */
+export function ciInstallAction(binary: string): string {
+	return `      - name: Install ${binary} ${RELEASE_VERSION} (checksummed and attested)
+        uses: ${RELEASE_REPO}/actions/install@${INSTALL_ACTION_SHA} # actions/install, 2026-12-23
+        with: { tool: ${binary}, version: "${RELEASE_VERSION}" }
+`;
+}
+
+/**
+ * The same step as privatecrates-common's `install::ci_step`: the action's check as plain shell, for organisations
+ * that allow no third-party actions, and for the verifier, which takes nothing of ours beyond the binary.
  */
 export function ciInstall(binary: string): string {
 	return `      - name: Install ${binary} ${RELEASE_VERSION} (checksummed and attested)
@@ -53,7 +67,7 @@ export function ciInstall(binary: string): string {
 `;
 }
 
-const PROVIDER_STEP = ciInstall('cargo-credential-privatecrates');
+const PROVIDER_STEP = ciInstallAction('cargo-credential-privatecrates');
 
 /** Publishing is tag-triggered (see ciPublish). */
 export const pushTag = `git tag v0.2.0
