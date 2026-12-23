@@ -143,12 +143,65 @@ pub enum TenantError {
     #[error("privatecrates.toml is missing from the storage repository")]
     #[diagnostic(code(tenant::no_settings))]
     NoSettings,
-    #[error("{path} is invalid: {reason}")]
+    /// Names the file by its kind and the line, never its path or text: an owners file's path names its crate, and
+    /// a parser's message quotes the file.
+    #[error("{file} is invalid {line}")]
     #[diagnostic(code(tenant::invalid_file))]
-    Invalid { path: String, reason: String },
+    Invalid { file: StorageFile, line: Line },
+    #[error("{file} is not UTF-8 at line {line}")]
+    #[diagnostic(code(tenant::file_not_utf8))]
+    NotUtf8 { file: StorageFile, line: usize },
+    #[error("privatecrates.toml is invalid: {reason}")]
+    #[diagnostic(code(tenant::invalid_settings))]
+    InvalidSettings { reason: &'static str },
     #[error("the storage repository's tree is too large to list")]
     #[diagnostic(code(tenant::tree_truncated))]
     Truncated,
+}
+
+/// A file in the storage repository, as errors name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageFile {
+    Settings,
+    Owners,
+}
+
+impl std::fmt::Display for StorageFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Settings => SETTINGS_PATH,
+            Self::Owners => "an owners file",
+        })
+    }
+}
+
+/// The 1-based line a parser's error points at, when it points at one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Line(Option<usize>);
+
+impl std::fmt::Display for Line {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(line) => write!(f, "at line {line}"),
+            None => f.write_str("at an unknown line"),
+        }
+    }
+}
+
+/// Reads a storage file as TOML, its errors naming only `file` and a line.
+fn parse_toml<T: serde::de::DeserializeOwned>(
+    file: StorageFile,
+    content: &[u8],
+) -> Result<T, TenantError> {
+    let line_at = |bytes: &[u8]| bytes.iter().filter(|b| **b == b'\n').count() + 1;
+    let text = std::str::from_utf8(content).map_err(|e| TenantError::NotUtf8 {
+        file,
+        line: line_at(&content[..e.valid_up_to()]),
+    })?;
+    toml::from_str(text).map_err(|e: toml::de::Error| TenantError::Invalid {
+        file,
+        line: Line(e.span().map(|span| line_at(&content[..span.start]))),
+    })
 }
 
 impl Tenant {
@@ -243,7 +296,7 @@ impl Tenant {
     /// Records a write we made, so reads see it without waiting for the next refresh.
     pub async fn record_write(&self, blobs: &BlobCache, path: &str, sha: String, content: Bytes) {
         if let Some(name) = owner_name(path)
-            && let Ok(owner) = parse_owner(path, &content)
+            && let Ok(owner) = parse_owner(&content)
         {
             self.snapshot
                 .write()
@@ -281,18 +334,18 @@ impl Tenant {
         // Fetched several at a time: a registry with many crates has as many owners files.
         let fetches: Vec<_> = files
             .iter()
-            .filter_map(|(path, sha)| Some((owner_name(path)?, path, sha)))
-            .map(|(name, path, sha)| async move {
-                Ok::<_, GitHubError>((name, path, blob(self, gh, blobs, sha).await?))
+            .filter_map(|(path, sha)| Some((owner_name(path)?, sha)))
+            .map(|(name, sha)| async move {
+                Ok::<_, GitHubError>((name, blob(self, gh, blobs, sha).await?))
             })
             .collect();
-        let contents: Vec<(String, &String, Bytes)> = futures_util::stream::iter(fetches)
+        let contents: Vec<(String, Bytes)> = futures_util::stream::iter(fetches)
             .buffer_unordered(BLOB_CONCURRENCY)
             .try_collect()
             .await?;
         let mut owners = HashMap::new();
-        for (name, path, content) in contents {
-            match parse_owner(path, &content) {
+        for (name, content) in contents {
+            match parse_owner(&content) {
                 Ok(owner) => {
                     owners.insert(name, owner);
                 }
@@ -324,15 +377,8 @@ async fn blob(
     Ok(content)
 }
 
-fn parse_owner(path: &str, content: &[u8]) -> Result<Owner, TenantError> {
-    let text = std::str::from_utf8(content).map_err(|e| TenantError::Invalid {
-        path: path.into(),
-        reason: e.to_string(),
-    })?;
-    toml::from_str(text).map_err(|e| TenantError::Invalid {
-        path: path.into(),
-        reason: e.to_string(),
-    })
+fn parse_owner(content: &[u8]) -> Result<Owner, TenantError> {
+    parse_toml(StorageFile::Owners, content)
 }
 
 /// No discovery has succeeded since the server started, so nothing is known about any organisation or slug: not
@@ -574,19 +620,16 @@ async fn load(
 }
 
 pub fn parse_settings(content: &[u8]) -> Result<Settings, TenantError> {
-    let invalid = |reason: String| TenantError::Invalid {
-        path: SETTINGS_PATH.into(),
-        reason,
-    };
-    let text = std::str::from_utf8(content).map_err(|e| invalid(e.to_string()))?;
-    let settings: Settings = toml::from_str(text).map_err(|e| invalid(e.to_string()))?;
+    let settings: Settings = parse_toml(StorageFile::Settings, content)?;
     if !slug_is_valid(&settings.slug) {
-        return Err(invalid(
-            "slug must be 1 to 63 lowercase letters, digits or hyphens".into(),
-        ));
+        return Err(TenantError::InvalidSettings {
+            reason: "slug must be 1 to 63 lowercase letters, digits or hyphens",
+        });
     }
     if is_reserved(&settings.slug) {
-        return Err(invalid(format!("the slug {} is reserved", settings.slug)));
+        return Err(TenantError::InvalidSettings {
+            reason: "the slug is reserved",
+        });
     }
     Ok(settings)
 }
@@ -666,17 +709,43 @@ pub(crate) mod tests {
         assert_eq!(owner_name("owners/x/y.toml"), None);
         assert_eq!(owner_name("index/st/or/story_engine"), None);
         let owner = parse_owner(
-            "owners/a.toml",
             b"repository_id = 5\nrepository = \"acme/a\"\npublish_workflows = [\"release.yml\"]\n",
         )
         .unwrap();
         assert_eq!(owner.repository_id, 5);
         assert!(!owner.allow_manual_publish);
         let rendered = toml::to_string(&owner).unwrap();
-        assert_eq!(
-            parse_owner("owners/a.toml", rendered.as_bytes()).unwrap(),
-            owner
-        );
+        assert_eq!(parse_owner(rendered.as_bytes()).unwrap(), owner);
+    }
+
+    #[test]
+    fn an_invalid_storage_file_is_named_by_its_kind_and_line() {
+        for (error, shown) in [
+            (
+                parse_owner(b"repository = \"sentinel-org/x\"\nbad =").unwrap_err(),
+                "an owners file is invalid at line 2",
+            ),
+            (
+                parse_owner(b"repository = \"sentinel-org/x\"\nrepository_id = \"sentinel\"\n")
+                    .unwrap_err(),
+                "an owners file is invalid at line 2",
+            ),
+            (
+                parse_owner(b"repository = \"sentinel-org/x\"\n\n\xff").unwrap_err(),
+                "an owners file is not UTF-8 at line 3",
+            ),
+            (
+                parse_settings(b"slug = \"sentinel\"\nunknown = \"sentinel\"\n").unwrap_err(),
+                "privatecrates.toml is invalid at line 2",
+            ),
+            (
+                parse_settings(b"slug = \"www\"").unwrap_err(),
+                "privatecrates.toml is invalid: the slug is reserved",
+            ),
+        ] {
+            assert_eq!(error.to_string(), shown);
+            assert!(!format!("{error:?}").contains("sentinel"), "{error:?}");
+        }
     }
 
     /// The four outcomes that matter: a success finding one tenant, a refusal of either App, and any other failure.
