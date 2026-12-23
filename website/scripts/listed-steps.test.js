@@ -1,7 +1,25 @@
-// The checklist's rule for which setup steps it lists (src/lib/account/steps.ts), run by Node's type stripping.
+// The checklist's rules for its setup steps (src/lib/account/steps.ts), run by Node's type stripping.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { listedSteps } from '../src/lib/account/steps.ts';
+import { allDone, listedSteps } from '../src/lib/account/steps.ts';
+
+test('a step PrivateCrates cannot check holds nothing back', () => {
+	const cases = [
+		// [the immutable releases step's status, all done]
+		['done', true],
+		['unchecked', true],
+		['todo', false],
+		['blocked', false]
+	];
+	for (const [status, want] of cases) {
+		const steps = [
+			{ id: 'storage_repo', status: 'done' },
+			{ id: 'immutable_releases', status },
+			{ id: 'plan', status: 'done' }
+		];
+		assert.equal(allDone({ steps }), want, status);
+	}
+});
 
 const others = [
 	{ id: 'reader_app', status: 'done' },

@@ -104,7 +104,7 @@ async fn plan_step(h: &Harness, session: &str) -> Value {
         .json()
         .await
         .unwrap();
-    let step = doc["steps"][4].clone();
+    let step = doc["steps"][5].clone();
     assert_eq!(step["id"], "plan");
     step
 }
@@ -269,7 +269,7 @@ async fn billing_needs_the_terms() {
         .unwrap();
     assert_eq!(response.status(), 200);
     let doc: Value = response.json().await.unwrap();
-    assert_eq!(doc["steps"][4]["status"], "done");
+    assert_eq!(doc["steps"][5]["status"], "done");
     let [subscription]: [Value; 1] = stripe.subscriptions(h.org.id).try_into().unwrap();
     assert_eq!(subscription["status"], "trialing");
     assert_eq!(session_org(&h, &session).await["plan"], "trial");
@@ -304,7 +304,7 @@ async fn the_terms_take_the_trials_billing_email() {
     let response = accept(json!(BILLING_EMAIL)).await.unwrap();
     assert_eq!(response.status(), 200);
     let doc: Value = response.json().await.unwrap();
-    assert_eq!(doc["steps"][4]["status"], "done");
+    assert_eq!(doc["steps"][5]["status"], "done");
     let [customer]: [Value; 1] = stripe.customers().try_into().unwrap();
     assert_eq!(customer["email"], BILLING_EMAIL);
     let [subscription]: [Value; 1] = stripe.subscriptions(h.org.id).try_into().unwrap();
@@ -361,7 +361,7 @@ async fn the_terms_stay_accepted_whatever_the_trial_does() {
     assert_eq!(response.status(), 200);
     let doc: Value = response.json().await.unwrap();
     assert_eq!(doc["terms"]["accepted"], true);
-    assert_eq!(doc["steps"][4]["status"], "done");
+    assert_eq!(doc["steps"][5]["status"], "done");
     one_customer_with_the_email(&stripe);
     assert_eq!(stripe.subscriptions(h.org.id).len(), 1);
     assert_eq!(
@@ -378,7 +378,7 @@ async fn the_terms_stay_accepted_whatever_the_trial_does() {
     let response = accept(&h, &session).await.unwrap();
     assert_eq!(response.status(), 200);
     let doc: Value = response.json().await.unwrap();
-    assert_eq!(doc["steps"][4]["status"], "todo");
+    assert_eq!(doc["steps"][5]["status"], "todo");
     assert!(stripe.subscriptions(h.org.id).is_empty());
     stripe.forget_idempotency_keys();
     let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
@@ -396,7 +396,7 @@ async fn the_terms_stay_accepted_whatever_the_trial_does() {
     assert_eq!(response.status(), 200);
     let doc: Value = response.json().await.unwrap();
     assert_eq!(doc["terms"]["accepted"], true);
-    assert_eq!(doc["steps"][4]["status"], "todo");
+    assert_eq!(doc["steps"][5]["status"], "todo");
     assert!(h.state.terms.accepted(h.org.id).await);
     assert!(stripe.customers().is_empty());
 }
@@ -450,8 +450,8 @@ async fn the_trial_starts_without_a_card() {
     assert_eq!(response.status(), 200);
     let doc: Value = response.json().await.unwrap();
     assert_eq!(doc["org"]["login"], "acme");
-    assert_eq!(doc["steps"][4]["id"], "plan");
-    assert_eq!(doc["steps"][4]["status"], "done");
+    assert_eq!(doc["steps"][5]["id"], "plan");
+    assert_eq!(doc["steps"][5]["status"], "done");
 
     let org_id = h.org.id.to_string();
     let [customer]: [Value; 1] = stripe.customers().try_into().unwrap();

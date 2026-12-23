@@ -18,7 +18,7 @@ use axum::{
 };
 use bytes::Bytes;
 use futures_util::future::try_join_all;
-use privatecrates_common::TERMS_VERSION;
+use privatecrates_common::{TERMS_VERSION, storage::INDEX_DIR};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -341,12 +341,15 @@ async fn storage_seen(state: &AppState, storage: Storage) -> Result<StorageSeen,
     })
 }
 
-#[derive(Serialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 enum Status {
     Done,
     Todo,
     Blocked,
+    /// PrivateCrates cannot check this step, so the admin does it without being told it is done; it turns `Done` once
+    /// PrivateCrates has seen it hold. It holds nothing back.
+    Unchecked,
 }
 
 #[derive(Serialize)]
@@ -511,6 +514,18 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         tenant = state.tenants.by_org(org.id)?;
     }
     let storage_ready = storage_app.ready();
+    // An index file is written only once its version's release was confirmed immutable (SPEC §6), so it proves the
+    // setting was on.
+    let published = tenant.as_ref().is_some_and(|t| t.has_path(INDEX_DIR));
+    let immutable_releases = immutable_releases_step(
+        github,
+        known_storage_repo(
+            tenant.as_ref().map(|t| t.storage_repo.as_str()),
+            &storage_app,
+            suggested_repo.as_ref(),
+        ),
+        published,
+    );
     let settings = match &tenant {
         Some(_) => Step::new("settings", true, ""),
         None if !(reader && storage_ready) => {
@@ -538,7 +553,8 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             "Install the reader App on the organisation.",
         )
         .action(install_url(config, &config.reader_app_slug)),
-        storage_repo_step(config, org, storage_ready, suggested_repo.as_ref()),
+        storage_repo_step(config, org, storage_ready || suggested_repo.is_some()),
+        immutable_releases,
         storage_app_step(
             &Links {
                 github,
@@ -557,8 +573,8 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         steps = steps
             .into_iter()
             .map(|step| match step.status {
-                Status::Done => step,
-                _ => step.blocked(ask.clone()),
+                Status::Done | Status::Unchecked => step,
+                Status::Todo | Status::Blocked => step.blocked(ask.clone()),
             })
             .collect();
     }
@@ -680,45 +696,74 @@ fn plan_step(state: &AppState, plan: &OrgPlan, personal: bool, terms_accepted: b
 const STORAGE_REPO_NAME: &str = "crates-store";
 
 /// Creating the storage repository. Our Apps cannot create repositories (that needs administration rights, which
-/// could also turn immutable releases off), so the step links to GitHub's create page, pre-filled.
-fn storage_repo_step(
-    config: &crate::config::Config,
-    org: &Organization,
-    storage_ready: bool,
-    suggested: Option<&Repo>,
-) -> Step {
+/// could also turn immutable releases off), so the step links to GitHub's create page, pre-filled. It is done once
+/// the storage App sees its one repository, or the reader App sees one by the conventional name.
+fn storage_repo_step(config: &crate::config::Config, org: &Organization, done: bool) -> Step {
     let github = config.github_web.as_str().trim_end_matches('/');
-    let immutable = "Enable immutable releases in its Settings → General → Releases, so published versions can never \
-                     change.";
-    match suggested {
-        Some(repo) if !storage_ready => Step::new(
-            "storage_repo",
-            true,
-            format!("{} exists. {immutable}", repo.full_name),
-        )
-        .action(format!("{github}/{}/settings", repo.full_name)),
-        _ => {
-            let mut create = url::Url::parse(&format!("{github}/new")).expect("a valid URL");
-            create
-                .query_pairs_mut()
-                .append_pair("owner", &org.login)
-                .append_pair("name", STORAGE_REPO_NAME)
-                .append_pair("visibility", "private")
-                .append_pair(
-                    "description",
-                    "PrivateCrates registry storage: the index and crate releases",
-                );
-            Step::new(
-                "storage_repo",
-                storage_ready,
-                format!(
-                    "Create {}/{STORAGE_REPO_NAME} (the link fills in the form), or use an existing empty repository: \
-                     it must hold nothing but PrivateCrates' index and releases. {immutable}",
-                    org.login
-                ),
-            )
-            .action(create.to_string())
+    let mut create = url::Url::parse(&format!("{github}/new")).expect("a valid URL");
+    create
+        .query_pairs_mut()
+        .append_pair("owner", &org.login)
+        .append_pair("name", STORAGE_REPO_NAME)
+        .append_pair("visibility", "private")
+        .append_pair(
+            "description",
+            "PrivateCrates registry storage: the index and crate releases",
+        );
+    Step::new(
+        "storage_repo",
+        done,
+        format!(
+            "Create {}/{STORAGE_REPO_NAME} (the link fills in the form), or use an existing empty repository: it \
+             must hold nothing but PrivateCrates' index and releases.",
+            org.login
+        ),
+    )
+    .action(create.to_string())
+}
+
+/// The storage repository's `owner/name`, as far as the checklist knows it: the registry's own, else the one
+/// repository the storage App sees, else the one the reader App found by the conventional name.
+fn known_storage_repo<'a>(
+    registered: Option<&'a str>,
+    app: &'a StorageApp,
+    suggested: Option<&'a Repo>,
+) -> Option<&'a str> {
+    let seen = match app {
+        StorageApp::Installed(seen) if seen.repos.len() == 1 => {
+            Some(seen.repos[0].full_name.as_str())
         }
+        _ => None,
+    };
+    registered
+        .or(seen)
+        .or_else(|| suggested.map(|repo| repo.full_name.as_str()))
+}
+
+/// Turning on immutable releases in the storage repository. Neither App can read the setting (it needs
+/// administration rights), so the step is `Unchecked` until a publish, which is refused while it is off, has
+/// succeeded. `github` is GitHub's web root without a trailing slash.
+fn immutable_releases_step(github: &str, repo: Option<&str>, published: bool) -> Step {
+    let whose = repo.map_or_else(
+        || "the storage repository's".to_owned(),
+        |repo| format!("{repo}'s"),
+    );
+    Step {
+        id: "immutable_releases",
+        status: if published {
+            Status::Done
+        } else {
+            Status::Unchecked
+        },
+        warning: None,
+        detail: (!published).then(|| {
+            format!(
+                "Turn on immutable releases in {whose} Settings → General → Releases, so published versions can \
+                 never change. PrivateCrates can't read this setting, so this step is ticked after your first \
+                 successful publish; until then, a publish with it off is refused and nothing is published."
+            )
+        }),
+        action_url: repo.map(|repo| format!("{github}/{repo}/settings")),
     }
 }
 
@@ -1131,4 +1176,117 @@ async fn errors() -> Json<Vec<Value>> {
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::Account;
+
+    const GITHUB: &str = "https://github.example";
+
+    fn repo(name: &str) -> Repo {
+        Repo {
+            id: 1,
+            name: name.into(),
+            full_name: format!("acme/{name}"),
+            owner: Account {
+                login: "acme".into(),
+                id: 7,
+                kind: None,
+            },
+            default_branch: "main".into(),
+            permissions: None,
+        }
+    }
+
+    fn installed(names: &[&str]) -> StorageApp {
+        StorageApp::Installed(StorageSeen {
+            installation_id: 42,
+            repos: names.iter().map(|name| repo(name)).collect(),
+            lookalike: None,
+        })
+    }
+
+    #[test]
+    fn immutable_releases_step_is_unchecked_until_published() {
+        let suggested = repo("crates-store");
+        // (case, the registry's repository, the storage App, the reader App's find, the repository named)
+        type Case<'a> = (
+            &'a str,
+            Option<&'a str>,
+            StorageApp,
+            Option<&'a Repo>,
+            Option<&'a str>,
+        );
+        let cases: [Case; 6] = [
+            (
+                "the registry's",
+                Some("acme/store"),
+                StorageApp::Registered,
+                None,
+                Some("acme/store"),
+            ),
+            (
+                "the storage App's one repository, before the reader App's find",
+                None,
+                installed(&["own-store"]),
+                Some(&suggested),
+                Some("acme/own-store"),
+            ),
+            (
+                "the storage App sees several: the reader App's find",
+                None,
+                installed(&["a", "b"]),
+                Some(&suggested),
+                Some("acme/crates-store"),
+            ),
+            (
+                "the reader App's find",
+                None,
+                StorageApp::NotInstalled,
+                Some(&suggested),
+                Some("acme/crates-store"),
+            ),
+            (
+                "the storage App sees none",
+                None,
+                installed(&[]),
+                None,
+                None,
+            ),
+            ("nothing known", None, StorageApp::NotInstalled, None, None),
+        ];
+        for (case, registered, app, suggested, want) in cases {
+            let known = known_storage_repo(registered, &app, suggested);
+            assert_eq!(known, want, "{case}");
+
+            let step = immutable_releases_step(GITHUB, known, false);
+            assert_eq!(step.id, "immutable_releases");
+            assert_eq!(step.status, Status::Unchecked, "{case}");
+            let whose = want.map_or("the storage repository's".to_owned(), |r| format!("{r}'s"));
+            assert_eq!(
+                step.detail.as_deref(),
+                Some(
+                    format!(
+                        "Turn on immutable releases in {whose} Settings → General → Releases, so published \
+                         versions can never change. PrivateCrates can't read this setting, so this step is ticked \
+                         after your first successful publish; until then, a publish with it off is refused and \
+                         nothing is published."
+                    )
+                    .as_str()
+                ),
+                "{case}"
+            );
+            assert_eq!(
+                step.action_url,
+                want.map(|r| format!("{GITHUB}/{r}/settings")),
+                "{case}"
+            );
+
+            let step = immutable_releases_step(GITHUB, known, true);
+            assert_eq!(step.status, Status::Done, "{case}");
+            assert_eq!(step.detail, None, "{case}");
+        }
+    }
 }

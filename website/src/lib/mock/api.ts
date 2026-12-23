@@ -444,8 +444,20 @@ function onboarding(o: OrgModel): Onboarding {
 		steps: [
 			gh('reader_app'),
 			gh('storage_repo', {
-				detail: `Create a private repository, e.g. ${o.login}/crates-store, and enable immutable releases in Settings → General → Releases.`
+				detail: `Create a private repository, e.g. ${o.login}/crates-store.`
 			}),
+			// As the server sends it: unchecked until the registry has crates, which the mock's has once configured. It asks
+			// nothing of a member, so it is never blocked.
+			{
+				id: 'immutable_releases',
+				status: o.slug !== null ? 'done' : 'unchecked',
+				...(o.slug !== null
+					? {}
+					: {
+							detail: `Turn on immutable releases in ${o.login}/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.`
+						}),
+				action_url: `https://github.com/${o.login}/crates-store/settings`
+			},
 			gh(
 				'storage_app',
 				o.storageRepos === undefined

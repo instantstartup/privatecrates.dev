@@ -18,7 +18,7 @@
 	import ErrorNotice from './ErrorNotice.svelte';
 	import { baseDomain, plural } from './format';
 	import SlugForm from './SlugForm.svelte';
-	import { isPlanStep, listedSteps } from './steps';
+	import { isPlanStep, listedSteps, stepComplete } from './steps';
 	import TrialForm from './TrialForm.svelte';
 
 	interface Props {
@@ -64,8 +64,13 @@
 		},
 		storage_repo: {
 			title: 'Choose a storage repository',
-			body: 'A private repository that holds your registry: the index, and every crate file as an immutable release. Create a new one, or use an existing empty one; it must hold nothing but PrivateCrates’ data. Enable immutable releases in Settings → General → Releases, so published versions can never change. You pick it in the next step, when you install the storage App.',
+			body: 'A private repository that holds your registry: the index, and every crate file as an immutable release. Create a new one, or use an existing empty one; it must hold nothing but PrivateCrates’ data. You pick it in the next step, when you install the storage App.',
 			action: 'Create a new repository on GitHub'
+		},
+		immutable_releases: {
+			title: 'Turn on immutable releases',
+			body: 'Turn on immutable releases in the storage repository’s Settings → General → Releases, so published versions can never change. PrivateCrates can’t read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.',
+			action: 'Open the repository’s settings on GitHub'
 		},
 		storage_app: {
 			title: 'Install the storage App on that repository',
@@ -170,6 +175,8 @@
 
 	const current = $derived(shown.find((s) => s.status === 'todo')?.id ?? null);
 	const doneCount = $derived(shown.filter((s) => s.status === 'done').length);
+	// Steps PrivateCrates cannot check hold nothing back, so the registry opens with them still unticked.
+	const complete = $derived(shown.every(stepComplete));
 
 	// GitHub steps open in a new tab; when the user comes back to this one, check what they did there.
 	let awaitingGitHub = $state(false);
@@ -237,6 +244,8 @@
 						<svg viewBox="0 0 20 20">
 							<rect x="4.5" y="9" width="11" height="8" rx="1.5" /><path d="M7 9V6.5a3 3 0 0 1 6 0V9" />
 						</svg>
+					{:else if step.status === 'unchecked'}
+						?
 					{:else}
 						{i + 1}
 					{/if}
@@ -244,9 +253,13 @@
 				<div class="step-body">
 					<h4>
 						{c.title}
-						<span class="visually-hidden">
-							({step.status === 'done' ? 'done' : step.status === 'blocked' ? 'needs an admin' : 'to do'})
-						</span>
+						{#if step.status === 'unchecked'}
+							<span class="unchecked-note">(we can’t check this)</span>
+						{:else}
+							<span class="visually-hidden">
+								({step.status === 'done' ? 'done' : step.status === 'blocked' ? 'needs an admin' : 'to do'})
+							</span>
+						{/if}
 					</h4>
 					{#if isPlanStep(step)}
 						<!-- Built from the server's detail where there is one (see planCopy). -->
@@ -315,6 +328,19 @@
 								</div>
 							{/if}
 						</div>
+					{:else if step.status === 'unchecked' && admin && step.action_url}
+						<!-- Never the current step, as it holds nothing back; checking again would not tick it. -->
+						<div class="action">
+							<div class="row">
+								<a class="btn btn-quiet" href={step.action_url} target="_blank" rel="noopener noreferrer">
+									{c.action ?? 'Continue on GitHub'}<span class="new-tab" aria-hidden="true">↗</span><span
+										class="visually-hidden"
+									>
+										(opens in a new tab)
+									</span>
+								</a>
+							</div>
+						</div>
 					{/if}
 				</div>
 			</li>
@@ -334,9 +360,9 @@
 		</AgentPrompt>
 	{/if}
 
-	{#if doneCount === shown.length}
+	{#if complete}
 		<p class="all-done" role="status">
-			Every step is done. Opening your registry…
+			{doneCount === shown.length ? 'Every step is done.' : 'Every step we can check is done.'} Opening your registry…
 			<button class="btn btn-quiet" type="button" onclick={onrefresh} disabled={refreshing}>
 				{refreshing ? 'Checking…' : 'Check again'}
 			</button>
@@ -407,6 +433,14 @@
 	.blocked .marker {
 		border-style: dashed;
 		color: var(--ink-muted);
+	}
+	.unchecked .marker {
+		border-style: dotted;
+		color: var(--ink-muted);
+	}
+	.unchecked-note {
+		color: var(--ink-muted);
+		font-weight: 400;
 	}
 	.marker svg {
 		width: var(--size-icon-small);

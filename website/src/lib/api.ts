@@ -93,10 +93,11 @@ export interface Session {
 	terms?: Terms;
 }
 
-export type StepStatus = 'done' | 'todo' | 'blocked';
+/** `unchecked`: PrivateCrates cannot check the step, so the admin does it without being told; it holds nothing back. */
+export type StepStatus = 'done' | 'todo' | 'blocked' | 'unchecked';
 
 export interface Step {
-	id: 'reader_app' | 'storage_repo' | 'storage_app' | 'settings' | 'plan' | string;
+	id: 'reader_app' | 'storage_repo' | 'immutable_releases' | 'storage_app' | 'settings' | 'plan' | string;
 	status: StepStatus;
 	action_url?: string;
 	/** Something set up wrongly that the admin must change, shown prominently above the detail. */
@@ -371,9 +372,4 @@ export function planOf(org: Org): Plan {
 /** Whether the organisation has, or had, a Stripe subscription: then it has a billing portal. */
 export function hasSubscription(org: Org): boolean {
 	return org.tenant?.status != null || !!org.trial_ends_at || !!org.current_period_end;
-}
-
-/** Whether every onboarding step is done. */
-export function allDone(doc: Onboarding): boolean {
-	return doc.steps.every((s) => s.status === 'done');
 }

@@ -6,8 +6,8 @@
 	import ErrorNotice from '$lib/account/ErrorNotice.svelte';
 	import OrgList from '$lib/account/OrgList.svelte';
 	import RegistryPanel from '$lib/account/RegistryPanel.svelte';
+	import { allDone } from '$lib/account/steps';
 	import {
-		allDone,
 		api,
 		ApiError,
 		isActive,

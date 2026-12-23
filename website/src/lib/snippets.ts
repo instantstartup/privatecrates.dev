@@ -270,7 +270,7 @@ ${cli('doctor --json', apex)}`;
 /** One onboarding step, as the account API returns it. */
 export interface PromptStep {
 	id: string;
-	status: 'done' | 'todo' | 'blocked';
+	status: 'done' | 'todo' | 'blocked' | 'unchecked';
 	action_url?: string;
 	/** Set when something already set up is wrong: then `action_url` changes it rather than installing. */
 	warning?: string;
@@ -297,6 +297,7 @@ export interface SetupPromptInput {
 const doneNames: Record<string, string> = {
 	reader_app: 'the reader App is installed',
 	storage_repo: 'the storage repository exists',
+	immutable_releases: 'immutable releases are on',
 	storage_app: 'the storage App is installed',
 	settings: 'the registry name is saved',
 	plan: 'the plan is settled'
@@ -352,6 +353,10 @@ export function setupPrompt({
 		items.push(
 			`Create the storage repository with my gh login, and turn on immutable releases:\n   ${storageRepoCommands(org).replace(/\n/g, '\n   ')}`
 		);
+	else if (todo('immutable_releases'))
+		items.push(
+			`Turn on immutable releases in the storage repository with my gh login: run the gh commands ${cli(`setup ${org}`, apex)} lists under that step. PrivateCrates can't read this setting, so it reports the step as unchecked until the first publish; gh can: check it with the first of those commands`
+		);
 	if (todo('storage_app') && step('storage_app')?.warning)
 		items.push(
 			`Stop and ask me to change the PrivateCrates storage App's repository access to the storage repository only (Repository access → Only select repositories): ${link('storage_app')}`
@@ -371,7 +376,7 @@ export function setupPrompt({
 	if (!preview && todo('plan') && plan === 'subscribe')
 		items.push(`Stop and ask me to subscribe at ${account}: it needs a card, so only I can do it.`);
 	items.push(
-		`Confirm: ${cli(`setup ${org} --json`, apex)} must report every step as done. Then tell me the registry URL.`
+		`Confirm: ${cli(`setup ${org} --json`, apex)} must report every step as done, or immutable_releases as unchecked where my gh login cannot read the setting. Then tell me the registry URL.`
 	);
 
 	return `Set up PrivateCrates, ${personal ? 'a private Cargo registry' : 'our private Cargo registry'}, for ${personal ? 'my personal GitHub account' : 'the GitHub organisation'} ${org}.

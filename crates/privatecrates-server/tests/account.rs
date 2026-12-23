@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Harness, cookie, error_code};
+use common::{Crate, Harness, cookie, error_code};
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::{github::AppKind, records::Accepted};
 use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID, StorageSelection};
@@ -363,12 +363,13 @@ async fn onboarding_checklist() {
         [
             ("reader_app".to_owned(), "todo".to_owned()),
             ("storage_repo".into(), "todo".into()),
+            ("immutable_releases".into(), "unchecked".into()),
             ("storage_app".into(), "todo".into()),
             ("settings".into(), "blocked".into()),
             ("plan".into(), "done".into()),
         ]
     );
-    assert_eq!(doc["steps"][4]["detail"], "Free during the preview.");
+    assert_eq!(doc["steps"][5]["detail"], "Free during the preview.");
     assert_eq!(
         doc["terms"],
         json!({ "version": TERMS_VERSION, "url": h.apex("/legal/terms"), "accepted": false })
@@ -391,25 +392,36 @@ async fn onboarding_checklist() {
             .unwrap()
             .contains("globex/crates-store")
     );
+    // Neither App can read the setting, and no repository is known yet: no link.
+    assert_eq!(doc["steps"][2].get("action_url"), None);
+    assert!(
+        doc["steps"][2]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("the storage repository's Settings")
+    );
     assert_eq!(
-        doc["steps"][2]["action_url"],
+        doc["steps"][3]["action_url"],
         format!(
             "{}/apps/privatecrates-storage/installations/new",
             h.fake.url
         )
     );
 
-    // Once the reader App is installed it can see the new repository: the step is done, and the storage App's install
-    // link pre-selects it.
+    // Once the reader App is installed it can see the new repository: the step is done, the immutable releases step
+    // links to its settings, and the storage App's install link pre-selects it.
     h.fake.install_app(&globex, READER_APP_ID);
     let doc = onboarding().await;
-    assert_eq!(statuses(&doc), ["done", "done", "todo", "blocked", "done"]);
     assert_eq!(
-        doc["steps"][1]["action_url"],
-        format!("{}/globex/crates-store/settings", h.fake.url)
+        statuses(&doc),
+        ["done", "done", "unchecked", "todo", "blocked", "done"]
     );
     assert_eq!(
         doc["steps"][2]["action_url"],
+        format!("{}/globex/crates-store/settings", h.fake.url)
+    );
+    assert_eq!(
+        doc["steps"][3]["action_url"],
         format!(
             "{}/apps/privatecrates-storage/installations/new/permissions?suggested_target_id={}&repository_ids[]={}",
             h.fake.url, globex.id, globex.storage_repo
@@ -418,14 +430,18 @@ async fn onboarding_checklist() {
     h.fake.install_app(&globex, STORAGE_APP_ID);
     assert_eq!(
         statuses(&onboarding().await),
-        ["done", "done", "done", "todo", "done"]
+        ["done", "done", "unchecked", "done", "todo", "done"]
     );
 
-    // A member sees the same checklist, with what is left blocked.
+    // A member sees the same checklist, with what is left blocked. A step PrivateCrates can't check asks nothing.
     let response = h.api_get("/api/orgs/globex/onboarding", &member).await;
     let doc: Value = response.json().await.unwrap();
-    assert_eq!(statuses(&doc), ["done", "done", "done", "blocked", "done"]);
-    assert!(doc["steps"][3]["detail"].as_str().unwrap().contains("ask"));
+    assert_eq!(
+        statuses(&doc),
+        ["done", "done", "unchecked", "done", "blocked", "done"]
+    );
+    assert!(doc["steps"][4]["detail"].as_str().unwrap().contains("ask"));
+    assert!(!doc["steps"][2]["detail"].as_str().unwrap().contains("ask"));
 
     // Not a member.
     let response = h.api_get("/api/orgs/acme/onboarding", &admin).await;
@@ -435,6 +451,36 @@ async fn onboarding_checklist() {
     assert_eq!(response.status(), 404);
     let response = h.api_get("/api/orgs/globex/onboarding", "").await;
     assert_eq!(response.status(), 401);
+}
+
+#[tokio::test]
+async fn onboarding_ticks_immutable_releases_after_the_first_publish() {
+    let h = Harness::start().await;
+    let (_, session) = admin(&h).await;
+    let immutable = || async {
+        let doc: Value = h
+            .api_get("/api/orgs/acme/onboarding", &session)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(doc["steps"][2]["id"], "immutable_releases");
+        doc["steps"][2].clone()
+    };
+
+    let step = immutable().await;
+    assert_eq!(step["status"], "unchecked");
+    assert_eq!(
+        step["action_url"],
+        format!("{}/acme/crates-store/settings", h.fake.url)
+    );
+
+    let repo = h.repo("story-engine");
+    let krate = Crate::new("story_engine", "0.1.0", "acme/story-engine");
+    h.publish_from_ci("acme/story-engine", repo, &krate).await;
+    let step = immutable().await;
+    assert_eq!(step["status"], "done");
+    assert_eq!(step.get("detail"), None);
 }
 
 #[tokio::test]
@@ -452,8 +498,8 @@ async fn onboarding_storage_app_sees_wrong_repositories() {
         let response = h.api_get("/api/orgs/globex/onboarding", &admin).await;
         assert_eq!(response.status(), 200);
         let doc = response.json::<Value>().await.unwrap();
-        assert_eq!(doc["steps"][2]["id"], "storage_app");
-        doc["steps"][2].clone()
+        assert_eq!(doc["steps"][3]["id"], "storage_app");
+        doc["steps"][3].clone()
     };
     let settings = format!(
         "{}/organizations/globex/settings/installations/{}",
@@ -587,7 +633,10 @@ async fn settings_create_the_registry() {
         .unwrap();
     assert_eq!(response.status(), 200);
     let doc: Value = response.json().await.unwrap();
-    assert_eq!(statuses(&doc), ["done", "done", "done", "done", "done"]);
+    assert_eq!(
+        statuses(&doc),
+        ["done", "done", "unchecked", "done", "done", "done"]
+    );
     let file = h
         .fake
         .file(globex.storage_repo, "privatecrates.toml")
@@ -668,7 +717,7 @@ async fn settings_are_never_overwritten() {
         .json()
         .await
         .unwrap();
-    assert_eq!(statuses(&doc)[3], "done");
+    assert_eq!(statuses(&doc)[4], "done");
     assert_eq!(doc["suggested_slug"], "initech");
 }
 
@@ -703,7 +752,7 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
         let response = h.api_get("/api/orgs/globex/onboarding", &session).await;
         assert_eq!(response.status(), 200, "{content}");
         let doc: Value = response.json().await.unwrap();
-        let step = &doc["steps"][3];
+        let step = &doc["steps"][4];
         assert_eq!(step["id"], "settings", "{content}");
         assert_eq!(step["status"], "todo", "{content}");
         assert_eq!(step["warning"], warning, "{content}");
@@ -714,7 +763,7 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
             .json()
             .await
             .unwrap();
-        assert_eq!(doc["steps"][3]["warning"], warning, "{content}");
+        assert_eq!(doc["steps"][4]["warning"], warning, "{content}");
         let acme = h.state.tenants.get("acme").unwrap().unwrap();
         assert_eq!(acme.org_id, h.org.id, "{content}");
     }
@@ -749,7 +798,7 @@ async fn onboarding_names_settings_that_made_no_registry() {
             .json()
             .await
             .unwrap();
-        let step = &doc["steps"][3];
+        let step = &doc["steps"][4];
         assert_eq!(step["id"], "settings");
         assert_eq!(step["status"], "todo");
         assert_eq!(step["warning"], warning);
@@ -777,7 +826,7 @@ async fn onboarding_serves_existing_settings_with_a_free_name() {
         .json()
         .await
         .unwrap();
-    let step = &doc["steps"][3];
+    let step = &doc["steps"][4];
     assert_eq!(step["id"], "settings");
     assert_eq!(step["status"], "done");
     assert_eq!(step.get("warning"), None);
@@ -870,7 +919,10 @@ async fn tools_use_a_bearer_token_without_the_csrf_check() {
     assert_eq!(response.headers()["cache-control"], "no-store");
     assert!(response.headers().get("set-cookie").is_none());
     let doc: Value = response.json().await.unwrap();
-    assert_eq!(statuses(&doc), ["done", "done", "done", "done", "done"]);
+    assert_eq!(
+        statuses(&doc),
+        ["done", "done", "unchecked", "done", "done", "done"]
+    );
     // Accepted through a tool.
     assert_eq!(acceptance(&h, globex.id).await.unwrap().via, "cli");
 

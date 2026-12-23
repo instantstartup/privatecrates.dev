@@ -287,6 +287,16 @@ impl Tenant {
         paths
     }
 
+    /// Whether the storage repository holds any file whose path starts with `prefix`. It stops at the first.
+    pub fn has_path(&self, prefix: &str) -> bool {
+        self.snapshot
+            .read()
+            .expect("snapshot lock")
+            .files
+            .keys()
+            .any(|p| p.starts_with(prefix))
+    }
+
     /// The blob sha of a file in the storage repository, if it exists.
     pub fn file_sha(&self, path: &str) -> Option<String> {
         self.snapshot

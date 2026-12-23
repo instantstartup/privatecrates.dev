@@ -486,14 +486,22 @@ async fn setup_create_storage_runs_nothing_when_gh_cannot_see_a_repository_our_a
     .await;
     let setup = json(&output);
     assert_eq!(step(&setup, "storage_repo")["status"], "done", "{setup}");
+    // gh cannot say, and neither can our Apps: the server's step, with the commands to check and turn it on.
     let immutable = step(&setup, "immutable_releases");
-    assert_eq!(immutable["status"], "todo");
+    assert_eq!(immutable["status"], "unchecked");
     assert!(
         immutable["detail"]
             .as_str()
             .unwrap()
-            .starts_with("Could not check globex/crates-store"),
+            .starts_with("Turn on immutable releases in globex/crates-store's Settings"),
         "{immutable}"
+    );
+    assert_eq!(
+        immutable["commands"],
+        serde_json::json!([
+            "gh api repos/globex/crates-store/immutable-releases",
+            "gh api -X PUT repos/globex/crates-store/immutable-releases",
+        ])
     );
 
     let args = [
