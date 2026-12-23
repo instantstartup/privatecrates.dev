@@ -34,9 +34,9 @@ What the walk found, one line each, with the code or page that shows it; each is
 5. **`doctor` without `--crate` fails a project that only consumes crates**, on "no workflow runs cargo publish".
 6. **The account page after Checkout** says "contact support" with no address to contact (`waitingForStripe` in
    `website/src/routes/account/+page.svelte`).
-7. **Server errors that do not say what to do** (listed under [The server's error codes](#the-servers-error-codes)),
-   while `/docs/errors` says every one names what to do next. `account::org_not_found` leaves out its likeliest cause,
-   the reader App not installed, and can stall an admin.
+7. **Resolved: server errors that did not say what to do** (listed under
+   [The server's error codes](#the-servers-error-codes)). Each now names a next step, `account::org_not_found` its
+   likeliest cause, the reader App not installed, so `/docs/errors`'s "every one names what to do next" holds.
 8. **Credential-provider and `cargo privatecrates` messages that do not say what to do** (listed under
    [The credential provider](#the-credential-provider-cargo-credential-privatecrates-privatecrates-auth) and
    [`cargo privatecrates`](#cargo-privatecrates-cratescargo-privatecratessrcerrorrs)).
@@ -334,7 +334,8 @@ Stripe (test `billing::the_preview_is_free_and_never_calls_stripe`).
 
 Errors a builder meets: `billing::publishing_paused` on publish and `billing::subscription_inactive` after the 14
 days, both naming the account page; `billing::terms_not_accepted` for an organisation over the limit whose admin has
-not accepted the terms. Members who are not admins see the state and "Ask an admin …" in place of the buttons.
+not accepted the terms, and `billing::trial_not_started` for one whose terms are accepted but whose trial has not
+started yet. Members who are not admins see the state and "Ask an admin …" in place of the buttons.
 
 **Could go:** the billing email step, if Stripe's portal collected it with the card; it is asked first so that the
 trial-ending reminder reaches someone (`account.rs` `trial`).
@@ -352,9 +353,9 @@ not listed below says all three, or all that applies.
 `account::the_error_catalog_is_published`). The `webhook::*` and `billing::webhook_invalid` codes answer GitHub's and
 Stripe's deliveries, not a person.
 
-Every other code's message now says what happened and then what to do, and the server's test
+Every other code's message now names what to do next, and the server's test
 `error::tests::every_error_names_a_next_step` refuses a new code without a next step. The walk found these missing one;
-each has it now:
+each has it now, and only `registry::internal` still lacks part of what it was missing:
 
 | Code | Message at the walk | Was missing |
 |---|---|---|
@@ -381,7 +382,7 @@ each has it now:
 | `account::cross_site_request` | this request must come from the PrivateCrates website | what to do |
 | `account::org_not_found` | you are not a member of a GitHub organisation called {org} | the other cause (the reader App not installed or not approved), what to do |
 | `request::body_too_large` | the request body is larger than the limit of {limit} bytes | what to do |
-| `registry::internal` | internal error; please try again | what happened; it also covers a `privatecrates.toml` that does not parse |
+| `registry::internal` | internal error; please try again | what happened, still open: it also covers a `privatecrates.toml` that does not parse (Found item 2); where to look if it keeps failing, now given |
 
 ### `cargo privatecrates` (`crates/cargo-privatecrates/src/error.rs`)
 
