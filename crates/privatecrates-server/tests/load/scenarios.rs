@@ -1,6 +1,7 @@
-//! Scenarios beyond growth, each printing a markdown table: a large company's CI burst on one organisation, and one
-//! organisation's storm beside another's ordinary use. The small sizes run with the suite and assert GitHub calls and
-//! statuses, never a time; the larger ones are ignored and run on demand (docs/load-test.md).
+//! Scenarios beyond growth, each printing a markdown table: a large company's CI burst on one organisation, one
+//! organisation's storm beside another's ordinary use, and GitHub down, rate limited or slow. The small sizes run with
+//! the suite and assert GitHub calls and statuses, never a time; the larger ones are ignored and run on demand
+//! (docs/load-test.md).
 
 use std::{
     collections::BTreeMap,
@@ -21,7 +22,7 @@ use tokio::task::JoinSet;
 
 use crate::{
     common::Harness,
-    world::{SMALL, Size, VERSION, crate_name, p50_p99, seed, statuses},
+    world::{SMALL, Size, VERSION, crate_name, ms, p50_p99, seed, statuses},
 };
 
 /// One organisation of [`SMALL`]'s shape.
@@ -41,6 +42,8 @@ const STORMER: &str = "other";
 const STORM_ROUNDS: usize = 200;
 /// Org B's reads of one cached index file, alone and during the storm each.
 const CACHED_READS: usize = 20;
+/// How much later a slow GitHub answers in the suite: enough to show, short enough to keep the suite fast.
+const SLOW: Duration = Duration::from_millis(300);
 
 /// One request's answer.
 struct Answer {
@@ -60,6 +63,24 @@ async fn send(request: RequestBuilder) -> Answer {
         took: began.elapsed(),
         retry_after,
     }
+}
+
+/// Sends every request at once, one task each, and answers their answers in the order given.
+async fn at_once(requests: Vec<RequestBuilder>) -> Vec<Answer> {
+    let count = requests.len();
+    let mut tasks = JoinSet::new();
+    for (i, request) in requests.into_iter().enumerate() {
+        tasks.spawn(async move { (i, send(request).await) });
+    }
+    let mut answers: Vec<Option<Answer>> = (0..count).map(|_| None).collect();
+    while let Some(joined) = tasks.join_next().await {
+        let (i, answer) = joined.unwrap();
+        answers[i] = Some(answer);
+    }
+    answers
+        .into_iter()
+        .map(|a| a.expect("every request answered"))
+        .collect()
 }
 
 /// Answers of one kind of request.
@@ -567,4 +588,208 @@ async fn one_org_storm() {
 #[ignore = "on demand: see docs/load-test.md"]
 async fn one_org_storm_large() {
     storm(1_000).await;
+}
+
+/// How GitHub misbehaves in one phase of `github_degraded`.
+#[derive(Clone, Copy)]
+enum Degraded {
+    /// Every call answered 503.
+    Down,
+    /// No calls left this hour, for every installation and user token.
+    RateLimited,
+    /// Every call answered this much later.
+    Slow(Duration),
+}
+
+impl Degraded {
+    fn name(self) -> String {
+        match self {
+            Self::Down => "down".into(),
+            Self::RateLimited => "rate limited".into(),
+            Self::Slow(by) => format!("slow by {}", ms(by)),
+        }
+    }
+
+    fn apply(self, fake: &FakeGitHub) {
+        match self {
+            Self::Down => fake.fail_every("", 503, &[], r#"{"message":"Service Unavailable"}"#),
+            Self::RateLimited => fake.set_allowance(0, 5_000),
+            Self::Slow(by) => fake.slow_down("", by),
+        }
+    }
+}
+
+/// What one phase answered, each kind of request apart.
+struct Phase {
+    degraded: Degraded,
+    warmed_index: Answers,
+    warmed_download: Answers,
+    /// GitHub calls made while the warmed requests were answered.
+    warmed_calls: usize,
+    unwarmed_index: Answers,
+    unwarmed_download: Answers,
+    newcomer: Answers,
+    exchange: Answers,
+}
+
+const DEGRADED_HEADER: &str = "| GitHub | warmed index reads | warmed downloads | GitHub calls by warmed requests | unwarmed index reads | unwarmed downloads | a new user's first read | a CI job's exchange | refusals with Retry-After |\n|---|---|---|---|---|---|---|---|---|";
+
+impl Phase {
+    /// The requests that needed GitHub: none of them was answered from a cache.
+    fn unwarmed(&self) -> [&Answers; 4] {
+        [
+            &self.unwarmed_index,
+            &self.unwarmed_download,
+            &self.newcomer,
+            &self.exchange,
+        ]
+    }
+
+    fn row(&self, out: &mut String) {
+        let refused: usize = self.unwarmed().iter().map(|a| a.refused).sum();
+        let retry_after: usize = self.unwarmed().iter().map(|a| a.retry_after).sum();
+        writeln!(
+            out,
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {retry_after} of {refused} |",
+            self.degraded.name(),
+            self.warmed_index.cell(),
+            self.warmed_download.cell(),
+            self.warmed_calls,
+            self.unwarmed_index.cell(),
+            self.unwarmed_download.cell(),
+            self.newcomer.cell(),
+            self.exchange.cell(),
+        )
+        .unwrap();
+    }
+
+    /// What was cached answers as before, with no GitHub call; everything else is refused with a 503 and a
+    /// `Retry-After`, which Cargo waits out and retries (SPEC §8).
+    fn assert_cached_or_refused(&self, table: &str) {
+        let half = self.warmed_index.times.len();
+        assert_eq!(
+            self.warmed_index.statuses,
+            BTreeMap::from([(200, half)]),
+            "{table}"
+        );
+        assert_eq!(
+            self.warmed_download.statuses,
+            BTreeMap::from([(302, half)]),
+            "{table}"
+        );
+        assert_eq!(self.warmed_calls, 0, "{table}");
+        for answers in self.unwarmed() {
+            let count = answers.times.len();
+            assert_eq!(answers.statuses, BTreeMap::from([(503, count)]), "{table}");
+            assert_eq!(answers.retry_after, count, "{table}");
+        }
+    }
+
+    /// Every request answered as when GitHub is well, only later.
+    fn assert_served(&self, table: &str) {
+        for (answers, status) in [
+            (&self.warmed_index, 200),
+            (&self.warmed_download, 302),
+            (&self.unwarmed_index, 200),
+            (&self.unwarmed_download, 302),
+            (&self.newcomer, 200),
+            (&self.exchange, 200),
+        ] {
+            let count = answers.times.len();
+            assert_eq!(
+                answers.statuses,
+                BTreeMap::from([(status, count)]),
+                "{table}"
+            );
+        }
+    }
+}
+
+/// Starts one organisation of [`ONE_ORG`]'s shape and warms it: its reader's permissions, half its crates' index files
+/// and half their downloads. Then GitHub is `degraded`, and the warmed requests are sent again at once; then, at
+/// once, those that need GitHub: the other index files and downloads, a new user's first read and a CI job's
+/// exchange.
+async fn degraded(degraded: Degraded) -> Phase {
+    let h = Harness::start_undiscovered(|_, _| {}).await;
+    let repos = seed(&h.fake, &h.org, &ONE_ORG);
+    h.state.discover().await.unwrap();
+    let base = h.base();
+    let crates = ONE_ORG.crates_per_org;
+    let half = crates / 2;
+    let reader = h.fake.add_user("reader", "ghu_", &readable(&repos));
+    let warming = std::iter::once("/index/config.json".to_owned())
+        .chain((0..half).flat_map(|n| [index_path(n), download_path(n)]));
+    for path in warming {
+        let answer = send(get(&h.client, &base, &path, &reader)).await;
+        assert!(
+            matches!(answer.status, 200 | 302),
+            "warming {path}: {}",
+            answer.status
+        );
+    }
+    let newcomer = h.fake.add_user("newcomer", "ghu_", &readable(&repos));
+    let oidc = ci_oidc(&h, &repos, 0);
+    degraded.apply(&h.fake);
+
+    let (client, base, reader) = (&h.client, &base, &reader);
+    let read = |paths: Range<usize>, path: fn(usize) -> String| {
+        paths.map(move |n| get(client, base, &path(n), reader))
+    };
+    let calls = h.fake.calls().len();
+    let warmed = at_once(
+        read(0..half, index_path)
+            .chain(read(0..half, download_path))
+            .collect(),
+    )
+    .await;
+    let warmed_calls = h.fake.calls().len() - calls;
+    let mut unwarmed: Vec<RequestBuilder> = read(half..crates, index_path)
+        .chain(read(half..crates, download_path))
+        .collect();
+    unwarmed.push(get(client, base, &index_path(0), &newcomer));
+    unwarmed.push(exchange(client, base, &oidc));
+    let unwarmed = at_once(unwarmed).await;
+    let cold = crates - half;
+    Phase {
+        degraded,
+        warmed_index: Answers::of(&warmed[..half]),
+        warmed_download: Answers::of(&warmed[half..]),
+        warmed_calls,
+        unwarmed_index: Answers::of(&unwarmed[..cold]),
+        unwarmed_download: Answers::of(&unwarmed[cold..2 * cold]),
+        newcomer: Answers::of(&unwarmed[2 * cold..2 * cold + 1]),
+        exchange: Answers::of(&unwarmed[2 * cold + 1..]),
+    }
+}
+
+/// Runs each phase on a server of its own, prints their table and answers the phases and the table.
+async fn degraded_phases(phases: &[Degraded]) -> (Vec<Phase>, String) {
+    let mut table = format!("{DEGRADED_HEADER}\n");
+    let mut done = Vec::with_capacity(phases.len());
+    for phase in phases {
+        let phase = degraded(*phase).await;
+        phase.row(&mut table);
+        done.push(phase);
+    }
+    println!("{table}");
+    (done, table)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn github_degraded() {
+    let (phases, table) =
+        degraded_phases(&[Degraded::Down, Degraded::RateLimited, Degraded::Slow(SLOW)]).await;
+    for phase in &phases {
+        match phase.degraded {
+            Degraded::Down | Degraded::RateLimited => phase.assert_cached_or_refused(&table),
+            Degraded::Slow(_) => phase.assert_served(&table),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "on demand: see docs/load-test.md"]
+async fn github_slow_large() {
+    let (phases, table) = degraded_phases(&[Degraded::Slow(Duration::from_secs(5))]).await;
+    phases[0].assert_served(&table);
 }
