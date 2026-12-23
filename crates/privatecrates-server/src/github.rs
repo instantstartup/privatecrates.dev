@@ -37,7 +37,7 @@ const PER_PAGE: usize = 100;
 const PAGE_CONCURRENCY: usize = 4;
 /// How many calls made with our Apps' JWTs are in flight at once. They all spend the App's own allowance, whatever
 /// organisation they are about, so they share this bound however many organisations load at once.
-pub const APP_CALL_CONCURRENCY: usize = 4;
+pub const APP_CALL_CONCURRENCY: usize = 8;
 
 /// Clone, so that every request waiting on one cache fill gets its error: the sources that are not Clone are shared.
 #[derive(Debug, Clone, Error, Diagnostic)]
