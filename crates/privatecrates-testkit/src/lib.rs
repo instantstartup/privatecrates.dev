@@ -1567,6 +1567,11 @@ fn router(fake: FakeGitHub) -> Router {
         .route("/repos/{owner}/{repo}", get(repository_by_name))
         .route("/repos/{owner}/{repo}/git/trees/{branch}", get(tree))
         .route("/repos/{owner}/{repo}/git/blobs/{sha}", get(blob))
+        .route("/repos/{owner}/{repo}/tarball/{branch}", get(tarball))
+        .route(
+            "/codeload/{owner}/{repo}/legacy.tar.gz/{branch}",
+            get(codeload),
+        )
         .route("/repos/{owner}/{repo}/contents/{*path}", put(put_contents))
         .route("/repos/{owner}/{repo}/commits", get(list_commits))
         .route(
@@ -1938,6 +1943,93 @@ async fn blob(
         .into_response(),
         None => error(StatusCode::NOT_FOUND, "Not Found"),
     }
+}
+
+/// A branch's archive: like GitHub, a redirect to a download that the URL itself authorises.
+async fn tarball(
+    State(fake): State<FakeGitHub>,
+    headers: HeaderMap,
+    Path((owner, name, branch)): Path<(String, String, String)>,
+) -> Response {
+    let w = fake.world();
+    if let Err(e) = storage_access(&w, &headers, &owner, &name) {
+        return e;
+    }
+    (
+        StatusCode::FOUND,
+        [(
+            header::LOCATION,
+            format!(
+                "{}/codeload/{owner}/{name}/legacy.tar.gz/{branch}?token=fake",
+                fake.url
+            ),
+        )],
+    )
+        .into_response()
+}
+
+/// The download [`tarball`] redirects to, as GitHub's codeload serves it: the repository's files in a tar.gz under
+/// one top directory, `{owner}-{repo}-{short commit sha}/`. Uncounted, as on GitHub: the rate limits count the API
+/// call that redirected here.
+async fn codeload(
+    State(fake): State<FakeGitHub>,
+    Path((owner, name, _branch)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if headers.contains_key(header::AUTHORIZATION) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "unexpected Authorization header on a signed URL",
+        );
+    }
+    let w = fake.world();
+    let Some(repo) = find_repo(&w, &owner, &name).map(|id| &w.repos[&id]) else {
+        return error(StatusCode::NOT_FOUND, "Not Found");
+    };
+    let Some(commit) = repo.commits.last() else {
+        return error(StatusCode::NOT_FOUND, "Not Found");
+    };
+    let top = format!("{owner}-{name}-{}", &commit.sha[..7]);
+    let files = repo
+        .files
+        .iter()
+        .map(|(path, sha)| (path.as_str(), w.blobs[sha].as_bytes()));
+    let archive = tar_gz(&top, &commit.sha, files).expect("an archive is written in memory");
+    ([(header::CONTENT_TYPE, "application/x-gzip")], archive).into_response()
+}
+
+/// A tar.gz of `files` under `top`, laid out as GitHub's: a pax global header naming the commit, the top directory,
+/// then each file.
+fn tar_gz<'f>(
+    top: &str,
+    commit: &str,
+    files: impl Iterator<Item = (&'f str, &'f [u8])>,
+) -> std::io::Result<Vec<u8>> {
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    let comment = format!("comment={commit}\n");
+    // A pax record is `{length} {key}={value}\n`, its length counting itself: two digits for a 40-character sha.
+    let record = format!("{} {comment}", comment.len() + 3);
+    let mut global = tar::Header::new_ustar();
+    global.set_entry_type(tar::EntryType::XGlobalHeader);
+    global.set_size(record.len() as u64);
+    global.set_mode(0o644);
+    tar.append_data(&mut global, "pax_global_header", record.as_bytes())?;
+    let mut dir = tar::Header::new_gnu();
+    dir.set_entry_type(tar::EntryType::Directory);
+    dir.set_size(0);
+    dir.set_mode(0o755);
+    tar.append_data(&mut dir, format!("{top}/"), std::io::empty())?;
+    for (path, content) in files {
+        let mut file = tar::Header::new_gnu();
+        file.set_entry_type(tar::EntryType::Regular);
+        file.set_size(content.len() as u64);
+        file.set_mode(0o644);
+        tar.append_data(&mut file, format!("{top}/{path}"), content)?;
+    }
+    tar.into_inner()?.finish()
 }
 
 #[derive(Deserialize)]

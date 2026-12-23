@@ -1,6 +1,6 @@
 //! The fake answered through its HTTP routes, as the services under test call it.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, io::Read, time::Duration};
 
 use base64::Engine;
 use serde_json::{Value, json};
@@ -148,6 +148,81 @@ async fn a_release_takes_an_asset_larger_than_two_megabytes() {
     let asset: Value = upload.json().await.expect("a JSON answer");
     assert_eq!(asset["name"], "big-1.0.0.crate");
     assert_eq!(asset["size"], 5_000_000);
+}
+
+#[tokio::test]
+async fn tarball_holds_the_branch_files() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    fake.write_file(
+        org.storage_repo,
+        "owners/engine.toml",
+        "repository_id = 1\n",
+    );
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    let redirect = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("a client")
+        .get(format!("{}/repos/acme/crates-store/tarball/main", fake.url))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .expect("the fake answers");
+    assert_eq!(redirect.status(), 302);
+    let location = header(&redirect, "location").to_owned();
+    let download = reqwest::get(&location).await.expect("the fake answers");
+    assert_eq!(download.status(), 200);
+    let archive = download.bytes().await.expect("the archive");
+    assert_eq!(
+        fake.calls_by(&Principal::Installation(org.storage_installation)),
+        1,
+        "the API call is counted, the download not"
+    );
+    assert_eq!(
+        get(&fake, &location[fake.url.len()..], &token)
+            .await
+            .status(),
+        400,
+        "the download refuses credentials"
+    );
+
+    let mut files = BTreeMap::new();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&archive[..]));
+    for entry in archive.entries().expect("a tar.gz") {
+        let mut entry = entry.expect("an entry");
+        if entry.header().entry_type().is_file() {
+            let path = entry
+                .path()
+                .expect("a path")
+                .to_str()
+                .expect("UTF-8")
+                .to_owned();
+            let mut content = String::new();
+            entry.read_to_string(&mut content).expect("text");
+            files.insert(path, content);
+        }
+    }
+    let commit = fake
+        .commits(org.storage_repo)
+        .last()
+        .expect("a commit")
+        .sha
+        .clone();
+    let top = format!("acme-crates-store-{}", &commit[..7]);
+    assert_eq!(
+        files,
+        BTreeMap::from([
+            (
+                format!("{top}/owners/engine.toml"),
+                "repository_id = 1\n".to_owned()
+            ),
+            (
+                format!("{top}/privatecrates.toml"),
+                "slug = \"acme\"\n".to_owned()
+            ),
+        ])
+    );
 }
 
 async fn repository_ids(fake: &FakeGitHub, token: &str) -> Vec<u64> {
