@@ -7,15 +7,15 @@ use bytes::{Buf, Bytes};
 
 /// A download past its cap: the caller's error type takes it in through `From`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TooLarge {
-    pub max_bytes: u64,
+pub(crate) struct TooLarge {
+    pub(crate) max_bytes: u64,
 }
 
 /// The next chunk of a download, `None` at its end.
 type NextChunk<E> = Box<dyn FnMut() -> Result<Option<Bytes>, E> + Send>;
 
 /// A capped download whose chunks fail with `E`, the cap among its failures through `E: From<TooLarge>`.
-pub struct CappedDownload<E> {
+pub(crate) struct CappedDownload<E> {
     next_chunk: NextChunk<E>,
     max_bytes: u64,
     received: u64,

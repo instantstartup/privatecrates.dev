@@ -26,8 +26,7 @@ use crate::{
     metrics::{Metrics, Outcome},
 };
 
-pub use crate::capped_download::CappedDownload;
-use crate::capped_download::TooLarge;
+use crate::capped_download::{CappedDownload, TooLarge};
 
 const USER_AGENT: &str = "privatecrates (https://privatecrates.dev)";
 /// The largest repository archive read. A storage repository holds small text files; one past this is refused rather
@@ -1356,7 +1355,7 @@ impl GitHub {
     /// A branch's files as one tar.gz, as GitHub archives it: under one top directory, and possibly of a newer commit
     /// than a tree read just before. GitHub redirects to a signed download, fetched like [`Self::download`] and read
     /// on a blocking thread; one past [`MAX_ARCHIVE_BYTES`] is refused with [`GitHubError::TooLarge`].
-    pub async fn archive(
+    pub(crate) async fn archive(
         &self,
         token: &str,
         repo: &str,
