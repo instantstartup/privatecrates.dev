@@ -35,6 +35,9 @@ pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 const PER_PAGE: usize = 100;
 /// How many pages of one listing are fetched at once.
 const PAGE_CONCURRENCY: usize = 4;
+/// How many calls made with our Apps' JWTs are in flight at once. They all spend the App's own allowance, whatever
+/// organisation they are about, so they share this bound however many organisations load at once.
+pub const APP_CALL_CONCURRENCY: usize = 4;
 
 /// Clone, so that every request waiting on one cache fill gets its error: the sources that are not Clone are shared.
 #[derive(Debug, Clone, Error, Diagnostic)]
@@ -210,6 +213,8 @@ pub struct GitHub {
     paused: moka::future::Cache<[u8; 32], u64>,
     /// The hourly allowance each token had left at its latest answer, by the token's hash.
     allowances: moka::future::Cache<[u8; 32], Allowance>,
+    /// [`APP_CALL_CONCURRENCY`]'s permits, taken by [`GitHub::app_call`].
+    app_calls: tokio::sync::Semaphore,
     metrics: Metrics,
 }
 
@@ -476,6 +481,7 @@ impl GitHub {
                 .max_capacity(100_000)
                 .time_to_live(Duration::from_secs(60 * 60))
                 .build(),
+            app_calls: tokio::sync::Semaphore::new(APP_CALL_CONCURRENCY),
             metrics: Metrics::default(),
         })
     }
@@ -586,18 +592,37 @@ impl GitHub {
 
     // --- App and installation authentication ---
 
-    pub async fn installations(&self, kind: AppKind) -> Result<Vec<Installation>, GitHubError> {
+    /// Calls GitHub as one of our Apps, the only way a call is signed with an App's JWT, under
+    /// [`APP_CALL_CONCURRENCY`]. The permit is held for this one request, its answer read included, and never while
+    /// awaiting another call, so callers holding other bounds can't deadlock on it.
+    async fn app_call<T: DeserializeOwned>(
+        &self,
+        kind: AppKind,
+        method: Method,
+        path: &str,
+        query: &[(&str, usize)],
+    ) -> Result<T, GitHubError> {
+        let _permit = self
+            .app_calls
+            .acquire()
+            .await
+            .expect("the App-call bound is never closed");
         let jwt = self.app(kind).jwt()?;
+        let request = self.request(method, path, &jwt).query(query);
+        app_json(kind, request.send_via(self).await?).await
+    }
+
+    pub async fn installations(&self, kind: AppKind) -> Result<Vec<Installation>, GitHubError> {
         let mut all = Vec::new();
         for page in 1.. {
-            let batch: Vec<Installation> = app_json(
-                kind,
-                self.request(Method::GET, "/app/installations", &jwt)
-                    .query(&[("per_page", PER_PAGE), ("page", page)])
-                    .send_via(self)
-                    .await?,
-            )
-            .await?;
+            let batch: Vec<Installation> = self
+                .app_call(
+                    kind,
+                    Method::GET,
+                    "/app/installations",
+                    &[("per_page", PER_PAGE), ("page", page)],
+                )
+                .await?;
             let done = batch.len() < PER_PAGE;
             all.extend(batch);
             if done {
@@ -636,18 +661,14 @@ impl GitHub {
         }
         self.installation_tokens
             .try_get_with((kind, installation_id), async {
-                let jwt = self.app(kind).jwt()?;
-                let response: TokenResponse = app_json(
-                    kind,
-                    self.request(
+                let response: TokenResponse = self
+                    .app_call(
+                        kind,
                         Method::POST,
                         &format!("/app/installations/{installation_id}/access_tokens"),
-                        &jwt,
+                        &[],
                     )
-                    .send_via(self)
-                    .await?,
-                )
-                .await?;
+                    .await?;
                 Ok::<_, GitHubError>(response.token)
             })
             .await
@@ -693,13 +714,7 @@ impl GitHub {
         kind: AppKind,
         path: &str,
     ) -> Result<Option<Installation>, GitHubError> {
-        let jwt = self.app(kind).jwt()?;
-        match app_json(
-            kind,
-            self.request(Method::GET, path, &jwt).send_via(self).await?,
-        )
-        .await
-        {
+        match self.app_call(kind, Method::GET, path, &[]).await {
             Ok(installation) => Ok(Some(installation)),
             Err(GitHubError::NotFound) => Ok(None),
             Err(e) => Err(e),
