@@ -7,12 +7,14 @@ use std::{future::Future, time::Duration};
 
 use common::{Crate, Harness};
 use futures_util::future::join_all;
+use privatecrates_common::storage::release_tag;
 use privatecrates_server::github::AppKind;
 
 const REQUESTS: usize = 16;
 /// Holds each fetch open, so that the requests overlap it. The counts asserted hold whether they overlap or not.
 const SLOW: Duration = Duration::from_millis(50);
 const INDEX: &str = "/index/st/or/story_engine";
+const STORE: &str = "/repos/acme/crates-store";
 
 /// The calls made to GitHub whose path contains `part`, sorted.
 fn calls_to(h: &Harness, part: &str) -> Vec<String> {
@@ -26,13 +28,23 @@ fn calls_to(h: &Harness, part: &str) -> Vec<String> {
     calls
 }
 
-/// Asserts GitHub was asked for a path containing `part`, and never twice for the same path.
-fn assert_each_once(h: &Harness, part: &str) {
-    let calls = calls_to(h, part);
-    let mut distinct = calls.clone();
-    distinct.dedup();
-    assert!(!calls.is_empty(), "no call to {part}");
-    assert_eq!(calls, distinct, "a call to {part} made more than once");
+/// Asserts that the calls made to GitHub whose path contains `part` are exactly `expected`, in any order.
+fn assert_calls(h: &Harness, part: &str, expected: &[String]) {
+    let mut expected = expected.to_vec();
+    expected.sort();
+    assert_eq!(calls_to(h, part), expected, "calls to {part}");
+}
+
+/// The call that signs a download link for the published version's `.crate`, its asset ID as the server cached it.
+async fn asset_call(h: &Harness) -> String {
+    let tag = release_tag("story_engine", "0.2.0");
+    let id = h
+        .state
+        .asset_ids
+        .get(&(h.org.storage_repo, tag))
+        .await
+        .expect("the asset ID is cached");
+    format!("GET {STORE}/releases/assets/{id}")
 }
 
 /// A registry with one published crate, and the repository that owns it.
@@ -91,16 +103,19 @@ async fn concurrent_token_misses_fetch_once() {
     }))
     .await;
     assert!(tokens.iter().all(Result::is_ok), "{tokens:?}");
-    assert_eq!(calls_to(&h, &path), [format!("POST {path}")]);
+    assert_calls(&h, &path, &[format!("POST {path}")]);
 }
 
 #[tokio::test]
 async fn concurrent_blob_misses_fetch_once() {
     let (h, reader) = registry_with_reader().await;
+    let read = h.get(INDEX, Some(&reader)).await;
+    let sha = read.headers()["etag"].to_str().unwrap().trim_matches('"');
+    let expected = [format!("GET {STORE}/git/blobs/{sha}")];
     h.state.blobs.invalidate_all();
     let statuses = burst(&h, &["/git/blobs/"], || h.get(INDEX, Some(&reader))).await;
     assert_eq!(statuses, [200; REQUESTS]);
-    assert_each_once(&h, "/git/blobs/");
+    assert_calls(&h, "/git/blobs/", &expected);
 }
 
 /// An App user token's repository set.
@@ -110,7 +125,15 @@ async fn concurrent_user_misses_fetch_once() {
     let reader = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
     let statuses = burst(&h, &["/user"], || h.get(INDEX, Some(&reader))).await;
     assert_eq!(statuses, [200; REQUESTS]);
-    assert_each_once(&h, "/user");
+    let installation = h.org.reader_installation;
+    assert_calls(
+        &h,
+        "/user",
+        &[
+            "GET /user".into(),
+            format!("GET /user/installations/{installation}/repositories"),
+        ],
+    );
 }
 
 /// Another GitHub token's access to each repository.
@@ -120,7 +143,7 @@ async fn concurrent_repository_access_misses_fetch_once() {
     let token = h.fake.add_user("bob", "gho_", &[(repo, false)]);
     let statuses = burst(&h, &["/repositories/"], || h.get(INDEX, Some(&token))).await;
     assert_eq!(statuses, [200; REQUESTS]);
-    assert_each_once(&h, "/repositories/");
+    assert_calls(&h, "/repositories/", &[format!("GET /repositories/{repo}")]);
 }
 
 /// Whether the owning repository still exists, and whether the caller owns the organisation.
@@ -135,9 +158,16 @@ async fn concurrent_owner_check_misses_fetch_once() {
     let parts = ["/installation/repositories", "/memberships/"];
     let statuses = burst(&h, &parts, || h.get(INDEX, Some(&owner))).await;
     assert_eq!(statuses, [200; REQUESTS]);
-    for part in parts {
-        assert_each_once(&h, part);
-    }
+    assert_calls(
+        &h,
+        "/installation/repositories",
+        &["GET /installation/repositories".into()],
+    );
+    assert_calls(
+        &h,
+        "/memberships/",
+        &["GET /user/memberships/orgs/acme".into()],
+    );
 }
 
 /// Another GitHub token's login, for the audit trail.
@@ -155,7 +185,7 @@ async fn concurrent_login_misses_fetch_once() {
     };
     let statuses = burst(&h, &["/user"], yank).await;
     assert_eq!(statuses, [200; REQUESTS]);
-    assert_each_once(&h, "/user");
+    assert_calls(&h, "/user", &["GET /user".into()]);
 }
 
 /// A version's `.crate` asset ID and its signed download URL.
@@ -170,9 +200,13 @@ async fn concurrent_download_misses_fetch_once() {
     })
     .await;
     assert_eq!(statuses, [302; REQUESTS]);
-    for part in parts {
-        assert_each_once(&h, part);
-    }
+    let tag = release_tag("story_engine", "0.2.0");
+    assert_calls(
+        &h,
+        "/releases/tags/",
+        &[format!("GET {STORE}/releases/tags/{tag}")],
+    );
+    assert_calls(&h, "/releases/assets/", &[asset_call(&h).await]);
 }
 
 /// A version's description and keywords, for search.
@@ -184,7 +218,7 @@ async fn concurrent_search_metadata_misses_fetch_once() {
     })
     .await;
     assert_eq!(statuses, [200; REQUESTS]);
-    assert_each_once(&h, "/releases/assets/");
+    assert_calls(&h, "/releases/assets/", &[asset_call(&h).await]);
 }
 
 /// The compliance report, built from the storage repository's releases.
@@ -202,5 +236,9 @@ async fn concurrent_report_misses_build_once() {
     })
     .await;
     assert_eq!(statuses, [200; REQUESTS]);
-    assert_each_once(&h, "/crates-store/releases");
+    assert_calls(
+        &h,
+        "/crates-store/releases",
+        &[format!("GET {STORE}/releases")],
+    );
 }
