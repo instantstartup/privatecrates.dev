@@ -664,7 +664,10 @@ this need already).
 - **Index cache:** index files by path with their GitHub blob sha as the ETag. Updated directly on publish, yank and
   unyank, and on storage-repository `push` webhooks, so steady-state reads cost no GitHub calls.
 - **Owners and settings:** loaded at start and updated by `push` webhooks, with a conditional refresh every 10
-  minutes as a backstop.
+  minutes as a backstop. A load missing many of them reads them from one archive of the storage repository, so a
+  cold start costs the same few calls for any number of crates; a file from the archive is kept only when its git
+  blob sha is the one the repository's tree names, and any other is fetched as its own blob. A load missing a few,
+  as after a push, fetches each as its own blob.
 - **Signed download URLs:** cached per asset for 60 seconds (§4.3).
 - **Budgets:**
   - a developer: one to three calls on their own rate limit per cache period;
