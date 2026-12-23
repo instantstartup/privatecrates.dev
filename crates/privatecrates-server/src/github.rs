@@ -27,6 +27,7 @@ use crate::{
 };
 
 pub use crate::capped_download::CappedDownload;
+use crate::capped_download::TooLarge;
 
 const USER_AGENT: &str = "privatecrates (https://privatecrates.dev)";
 /// The largest repository archive read. A storage repository holds small text files; one past this is refused rather
@@ -95,6 +96,12 @@ impl From<reqwest::Error> for GitHubError {
         Self::Http {
             source: Arc::new(source.into()),
         }
+    }
+}
+
+impl From<TooLarge> for GitHubError {
+    fn from(TooLarge { max_bytes }: TooLarge) -> Self {
+        Self::TooLarge { max_bytes }
     }
 }
 
@@ -1354,7 +1361,7 @@ impl GitHub {
         token: &str,
         repo: &str,
         branch: &str,
-    ) -> Result<CappedDownload, GitHubError> {
+    ) -> Result<CappedDownload<GitHubError>, GitHubError> {
         let response = with_headers(
             self.no_redirect
                 .get(self.url(&format!("/repos/{repo}/tarball/{branch}"))),

@@ -5,30 +5,35 @@ use std::io::{self, Read};
 
 use bytes::{Buf, Bytes};
 
-use crate::github::GitHubError;
+/// A download past its cap: the caller's error type takes it in through `From`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooLarge {
+    pub max_bytes: u64,
+}
 
 /// The next chunk of a download, `None` at its end.
-type NextChunk = Box<dyn FnMut() -> Result<Option<Bytes>, GitHubError> + Send>;
+type NextChunk<E> = Box<dyn FnMut() -> Result<Option<Bytes>, E> + Send>;
 
-pub struct CappedDownload {
-    next_chunk: NextChunk,
+/// A capped download whose chunks fail with `E`, the cap among its failures through `E: From<TooLarge>`.
+pub struct CappedDownload<E> {
+    next_chunk: NextChunk<E>,
     max_bytes: u64,
     received: u64,
     pending: Bytes,
     /// Why the download stopped: [`Read`] answers only an `io::Error`, so the typed one waits here for
     /// [`Self::into_error`].
-    error: Option<GitHubError>,
+    error: Option<E>,
 }
 
-impl CappedDownload {
+impl<E: From<TooLarge>> CappedDownload<E> {
     /// A download of `declared` bytes, when its response said, refused at once when that is past `max_bytes`.
     pub(crate) fn new(
         declared: Option<u64>,
         max_bytes: u64,
-        next_chunk: impl FnMut() -> Result<Option<Bytes>, GitHubError> + Send + 'static,
-    ) -> Result<Self, GitHubError> {
+        next_chunk: impl FnMut() -> Result<Option<Bytes>, E> + Send + 'static,
+    ) -> Result<Self, E> {
         if declared.is_some_and(|n| n > max_bytes) {
-            return Err(GitHubError::TooLarge { max_bytes });
+            return Err(TooLarge { max_bytes }.into());
         }
         Ok(Self {
             next_chunk: Box::new(next_chunk),
@@ -40,12 +45,12 @@ impl CappedDownload {
     }
 
     /// Why a read failed, when the download failed rather than what read it: the call, or the cap.
-    pub(crate) fn into_error(self) -> Option<GitHubError> {
+    pub(crate) fn into_error(self) -> Option<E> {
         self.error
     }
 }
 
-impl Read for CappedDownload {
+impl<E: From<TooLarge>> Read for CappedDownload<E> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         while self.pending.is_empty() {
             if self.error.is_some() {
@@ -55,9 +60,12 @@ impl Read for CappedDownload {
                 Ok(Some(chunk)) => {
                     self.received += chunk.len() as u64;
                     if self.received > self.max_bytes {
-                        self.error = Some(GitHubError::TooLarge {
-                            max_bytes: self.max_bytes,
-                        });
+                        self.error = Some(
+                            TooLarge {
+                                max_bytes: self.max_bytes,
+                            }
+                            .into(),
+                        );
                     } else {
                         self.pending = chunk;
                     }
@@ -79,11 +87,24 @@ mod tests {
 
     const CAP: u64 = 10;
 
+    /// The chunks' own failures, beside the cap.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Failed {
+        Cap(TooLarge),
+        Chunk,
+    }
+
+    impl From<TooLarge> for Failed {
+        fn from(e: TooLarge) -> Self {
+            Self::Cap(e)
+        }
+    }
+
     /// A download of `chunks`, its length declared or not.
     fn download(
         declared: Option<u64>,
         chunks: &[&'static [u8]],
-    ) -> Result<CappedDownload, GitHubError> {
+    ) -> Result<CappedDownload<Failed>, Failed> {
         let mut chunks = chunks
             .iter()
             .map(|c| Bytes::from_static(c))
@@ -93,7 +114,7 @@ mod tests {
     }
 
     /// Reads it whole: its bytes, or the typed error that stopped it.
-    fn read_all(download: Result<CappedDownload, GitHubError>) -> Result<Vec<u8>, GitHubError> {
+    fn read_all(download: Result<CappedDownload<Failed>, Failed>) -> Result<Vec<u8>, Failed> {
         let mut download = download?;
         let mut out = Vec::new();
         match download.read_to_end(&mut out) {
@@ -126,11 +147,8 @@ mod tests {
                     assert_eq!(bytes, chunks.concat(), "{case}");
                 }
                 Err(e) => {
-                    assert!(!accepted, "{case}: refused: {e}");
-                    assert!(
-                        matches!(e, GitHubError::TooLarge { max_bytes: CAP }),
-                        "{case}: {e:?}"
-                    );
+                    assert!(!accepted, "{case}: refused: {e:?}");
+                    assert_eq!(e, Failed::Cap(TooLarge { max_bytes: CAP }), "{case}");
                 }
             }
         }
@@ -138,12 +156,8 @@ mod tests {
 
     #[test]
     fn a_failed_chunk_is_its_typed_error() {
-        let mut chunks = vec![
-            Ok(Some(Bytes::from_static(b"01"))),
-            Err(GitHubError::NotFound),
-        ]
-        .into_iter();
+        let mut chunks = vec![Ok(Some(Bytes::from_static(b"01"))), Err(Failed::Chunk)].into_iter();
         let download = CappedDownload::new(None, CAP, move || chunks.next().unwrap_or(Ok(None)));
-        assert!(matches!(read_all(download), Err(GitHubError::NotFound)));
+        assert_eq!(read_all(download), Err(Failed::Chunk));
     }
 }
