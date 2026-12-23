@@ -1254,27 +1254,58 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .and_then(|v| v.strip_prefix("Bearer "))
 }
 
-fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
-    let token = bearer(headers)
-        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Requires authentication"))?;
+/// Who a request's token names, borrowed from the world.
+enum Caller<'w> {
+    App(u64),
+    Installation(u64),
+    User(&'w User),
+}
+
+/// Why the fake refuses a request's token, as GitHub would.
+enum Refused {
+    Missing,
+    SsoBlocked,
+    BadJwt,
+    BadCredentials,
+}
+
+impl Refused {
+    fn response(self) -> Response {
+        match self {
+            Refused::Missing => error(StatusCode::UNAUTHORIZED, "Requires authentication"),
+            Refused::SsoBlocked => {
+                let mut response = error(
+                    StatusCode::FORBIDDEN,
+                    "Resource protected by organization SAML enforcement.",
+                );
+                response.headers_mut().insert(
+                    "x-github-sso",
+                    "required; url=https://github.com/orgs/acme/sso?authorization_request=abc"
+                        .parse()
+                        .expect("header"),
+                );
+                response
+            }
+            Refused::BadJwt => error(
+                StatusCode::UNAUTHORIZED,
+                "A JSON web token could not be decoded",
+            ),
+            Refused::BadCredentials => error(StatusCode::UNAUTHORIZED, "Bad credentials"),
+        }
+    }
+}
+
+fn caller<'w>(w: &'w World, headers: &HeaderMap) -> Result<Caller<'w>, Refused> {
+    let token = bearer(headers).ok_or(Refused::Missing)?;
     if let Some(&installation) = w.installation_tokens.get(token) {
-        return Ok(Principal::Installation(installation));
+        return Ok(Caller::Installation(installation));
     }
     if let Some(user) = w.users.get(token) {
-        if user.sso_blocked {
-            let mut response = error(
-                StatusCode::FORBIDDEN,
-                "Resource protected by organization SAML enforcement.",
-            );
-            response.headers_mut().insert(
-                "x-github-sso",
-                "required; url=https://github.com/orgs/acme/sso?authorization_request=abc"
-                    .parse()
-                    .expect("header"),
-            );
-            return Err(response);
-        }
-        return Ok(Principal::User(user.clone()));
+        return if user.sso_blocked {
+            Err(Refused::SsoBlocked)
+        } else {
+            Ok(Caller::User(user))
+        };
     }
     if token.starts_with("eyJ") {
         // An App JWT. The fake trusts the `iss` claim without checking the signature.
@@ -1286,15 +1317,20 @@ fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
             .unwrap_or_default();
         if let Some(app) = claims["iss"].as_str().and_then(|s| s.parse::<u64>().ok()) {
             if w.refused_apps.contains(&app) {
-                return Err(error(
-                    StatusCode::UNAUTHORIZED,
-                    "A JSON web token could not be decoded",
-                ));
+                return Err(Refused::BadJwt);
             }
-            return Ok(Principal::App(app));
+            return Ok(Caller::App(app));
         }
     }
-    Err(error(StatusCode::UNAUTHORIZED, "Bad credentials"))
+    Err(Refused::BadCredentials)
+}
+
+fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
+    Ok(match caller(w, headers).map_err(Refused::response)? {
+        Caller::App(app) => Principal::App(app),
+        Caller::Installation(installation) => Principal::Installation(installation),
+        Caller::User(user) => Principal::User(user.clone()),
+    })
 }
 
 /// A request GitHub counts against a principal's rate limits.
@@ -1309,8 +1345,8 @@ struct Counted {
 /// against nothing, as on GitHub; a token the fake refuses is answered by its handler, uncounted.
 fn counted(w: &World, headers: &HeaderMap) -> Option<Counted> {
     let token = bearer(headers)?;
-    match principal(w, headers).ok()? {
-        Principal::Installation(i) => {
+    match caller(w, headers).ok()? {
+        Caller::Installation(i) => {
             let users = installation_app(w, i).map_or(0, |(_, org)| {
                 let added = w.web.members.get(&org.id).map_or(0, HashSet::len) as u64;
                 added
@@ -1322,16 +1358,16 @@ fn counted(w: &World, headers: &HeaderMap) -> Option<Counted> {
             });
             Some(Counted {
                 principal: ratelimit::Principal::Installation(i),
-                hourly: ratelimit::installation_limit(installation_repos(w, i).len() as u64, users),
+                hourly: ratelimit::installation_limit(installation_repos(w, i).len(), users),
                 account: ("installation", i),
             })
         }
-        Principal::User(user) => Some(Counted {
+        Caller::User(user) => Some(Counted {
             principal: ratelimit::Principal::UserToken(token.to_owned()),
             hourly: ratelimit::USER_TOKEN_LIMIT,
             account: ("user", user.id),
         }),
-        Principal::App(_) => None,
+        Caller::App(_) => None,
     }
 }
 
@@ -1383,10 +1419,41 @@ fn installation_app(w: &World, installation: u64) -> Option<(u64, &Org)> {
         .map(|&(app, at)| (app, &w.orgs[at]))
 }
 
+/// The repositories an installation covers, borrowed from the world: the owner's, or the one its selection names.
+enum Covered<'w> {
+    Owned(Option<&'w BTreeSet<u64>>),
+    Selected(Option<u64>),
+}
+
+impl Covered<'_> {
+    fn len(&self) -> u64 {
+        match self {
+            Covered::Owned(ids) => ids.map_or(0, |ids| ids.len() as u64),
+            Covered::Selected(id) => u64::from(id.is_some()),
+        }
+    }
+
+    fn contains(&self, repo: u64) -> bool {
+        match self {
+            Covered::Owned(ids) => ids.is_some_and(|ids| ids.contains(&repo)),
+            Covered::Selected(id) => *id == Some(repo),
+        }
+    }
+
+    /// In ID order.
+    fn iter(&self) -> impl Iterator<Item = u64> + '_ {
+        let (owned, selected) = match *self {
+            Covered::Owned(ids) => (ids, None),
+            Covered::Selected(id) => (None, id),
+        };
+        owned.into_iter().flatten().copied().chain(selected)
+    }
+}
+
 /// The repositories an installation covers: the storage App those of its [`StorageSelection`]; the reader App all.
-fn installation_repos(w: &World, installation: u64) -> Vec<u64> {
+fn installation_repos(w: &World, installation: u64) -> Covered<'_> {
     let Some((app, org)) = installation_app(w, installation) else {
-        return Vec::new();
+        return Covered::Selected(None);
     };
     if app == STORAGE_APP_ID {
         match w
@@ -1396,12 +1463,12 @@ fn installation_repos(w: &World, installation: u64) -> Vec<u64> {
             .copied()
             .unwrap_or_default()
         {
-            StorageSelection::StorageRepo => return vec![org.storage_repo],
-            StorageSelection::NoRepository => return Vec::new(),
+            StorageSelection::StorageRepo => return Covered::Selected(Some(org.storage_repo)),
+            StorageSelection::NoRepository => return Covered::Selected(None),
             StorageSelection::AllRepositories => {}
         }
     }
-    w.owned_repos(org.id)
+    Covered::Owned(w.repos_by_owner.get(&org.id))
 }
 
 fn repo_json(repo: &Repo, permissions: Option<(bool, bool)>) -> Value {
@@ -1434,7 +1501,7 @@ fn storage_access(
     let repo =
         find_repo(w, owner, name).ok_or_else(|| error(StatusCode::NOT_FOUND, "Not Found"))?;
     match principal(w, headers)? {
-        Principal::Installation(i) if installation_repos(w, i).contains(&repo) => Ok((repo, i)),
+        Principal::Installation(i) if installation_repos(w, i).contains(repo) => Ok((repo, i)),
         _ => Err(error(StatusCode::NOT_FOUND, "Not Found")),
     }
 }
@@ -1666,7 +1733,7 @@ async fn installation_repositories(
     };
     let repos: Vec<Value> = installation_repos(&w, installation)
         .iter()
-        .map(|id| repo_json(&w.repos[id], None))
+        .map(|id| repo_json(&w.repos[&id], None))
         .collect();
     Json(json!({ "total_count": repos.len(), "repositories": paginate(&repos, &page) }))
         .into_response()
@@ -1697,8 +1764,8 @@ async fn user_installation_repositories(
         .iter()
         .filter_map(|r| {
             user.repos
-                .get(r)
-                .map(|push| repo_json(&w.repos[r], Some((true, *push))))
+                .get(&r)
+                .map(|push| repo_json(&w.repos[&r], Some((true, *push))))
         })
         .collect();
     if repos.is_empty() {
@@ -1734,7 +1801,7 @@ async fn repository_by_id(
             Some(push) => Json(repo_json(repo, Some((true, *push)))).into_response(),
             None => error(StatusCode::NOT_FOUND, "Not Found"),
         },
-        Ok(Principal::Installation(i)) if installation_repos(&w, i).contains(&id) => {
+        Ok(Principal::Installation(i)) if installation_repos(&w, i).contains(id) => {
             Json(repo_json(repo, None)).into_response()
         }
         Ok(_) => error(StatusCode::NOT_FOUND, "Not Found"),
