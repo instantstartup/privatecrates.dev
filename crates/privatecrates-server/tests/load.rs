@@ -1,7 +1,8 @@
 //! Load: how start-up, memory and GitHub calls grow with the organisations served, whether the server answers while it
-//! discovers them, and SPEC §8's latency targets with no other load. `load_small` runs with the suite and pins what
-//! is counted, never a time; the larger sizes are ignored, run on demand, and each prints its row of one markdown
-//! table. docs/load-test.md says how to run them and what each column measures.
+//! discovers them, and SPEC §8's latency targets with no other load. Every size asserts it served what it was asked;
+//! `load_small` and `load_many_crates` run with the suite and pin start-up's calls, never a time; the larger sizes are
+//! ignored, run on demand, and each prints its row of one markdown table. docs/load-test.md says how to run them and
+//! what each column measures.
 
 mod common;
 
@@ -33,6 +34,13 @@ const DISCOVERY_DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// Held exactly, so that a cheaper start-up lowers it; raising it needs a reason, since an installation's hourly
 /// allowance is shared with everything its organisation's registry does.
 const STARTUP_CALLS_PER_INSTALLATION: u64 = 23;
+/// The same ratchet for `load_many_crates`, whose start-up reads its owners files from one archive of the storage
+/// repository. It may not pass [`STARTUP_CALLS_PER_INSTALLATION`]: start-up's calls don't grow with crates.
+const MANY_CRATES_STARTUP_CALLS_PER_INSTALLATION: u64 = 3;
+const _: () = assert!(
+    MANY_CRATES_STARTUP_CALLS_PER_INSTALLATION <= STARTUP_CALLS_PER_INSTALLATION,
+    "more crates may not cost more start-up calls on one installation"
+);
 
 /// The organisations served, the first of them `acme`, which the latencies are measured on; each has the same
 /// members and crates.
@@ -352,52 +360,69 @@ fn table(row: &Row) -> String {
     out
 }
 
-async fn run(size: Size) {
-    println!("{}", table(&measure(&size).await));
+/// Measures `size`, prints its row and asserts that it served: discovery ended without error, every request answered
+/// the status expected, and cached reads made no GitHub call (SPEC §8). Answers the row and its table.
+async fn run(size: &Size) -> (Row, String) {
+    let row = measure(size).await;
+    let table = table(&row);
+    println!("{table}");
+    assert!(matches!(row.discovered, Some(Ok(()))), "{table}");
+    assert_eq!(row.cached_calls, 0, "{table}");
+    let all = |status: u16, n: usize| BTreeMap::from([(status, n)]);
+    let crates = size.crates_per_org.min(SAMPLES);
+    assert_eq!(row.cached.statuses, all(200, SAMPLES), "{table}");
+    assert_eq!(row.cold.statuses, all(200, crates - 1), "{table}");
+    assert_eq!(row.download.statuses, all(302, crates), "{table}");
+    assert_eq!(row.publish.statuses, all(200, size.publishes), "{table}");
+    (row, table)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn load_small() {
-    let row = measure(&SMALL).await;
-    let table = table(&row);
-    println!("{table}");
-    assert!(matches!(row.discovered, Some(Ok(()))), "{table}");
+    let (row, table) = run(&SMALL).await;
     assert_eq!(
         row.most_per_installation, STARTUP_CALLS_PER_INSTALLATION,
         "start-up's calls on one installation moved from its budget:\n{table}"
     );
-    // Cached reads cost no GitHub call (SPEC §8).
-    assert_eq!(row.cached_calls, 0, "{table}");
-    let all = |status: u16, n: usize| BTreeMap::from([(status, n)]);
-    let crates = SMALL.crates_per_org.min(SAMPLES);
-    assert_eq!(row.cached.statuses, all(200, SAMPLES), "{table}");
-    assert_eq!(row.cold.statuses, all(200, crates - 1), "{table}");
-    assert_eq!(row.download.statuses, all(302, crates), "{table}");
-    assert_eq!(row.publish.statuses, all(200, SMALL.publishes), "{table}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn load_many_crates() {
+    let (row, table) = run(&Size {
+        name: "1 org: 5 devs, 1,000 crates",
+        orgs: 1,
+        crates_per_org: 1_000,
+        ..SMALL
+    })
+    .await;
+    assert_eq!(
+        row.most_per_installation, MANY_CRATES_STARTUP_CALLS_PER_INSTALLATION,
+        "start-up's calls on one installation moved from its budget:\n{table}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "on demand: see docs/load-test.md"]
 async fn load_100() {
-    run(orgs("100 orgs", 100)).await;
+    run(&orgs("100 orgs", 100)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "on demand: see docs/load-test.md"]
 async fn load_1000() {
-    run(orgs("1,000 orgs", 1_000)).await;
+    run(&orgs("1,000 orgs", 1_000)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "on demand: see docs/load-test.md"]
 async fn load_10000() {
-    run(orgs("10,000 orgs", 10_000)).await;
+    run(&orgs("10,000 orgs", 10_000)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "on demand: see docs/load-test.md"]
 async fn load_one_large_org() {
-    run(Size {
+    run(&Size {
         name: "1 org: 1,000 devs, 5,000 crates",
         orgs: 1,
         devs_per_org: 1_000,
