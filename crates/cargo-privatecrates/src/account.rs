@@ -1532,7 +1532,10 @@ mod tests {
             (
                 vec![
                     step("settings", "done"),
-                    plan("todo", "6 members: billing is not set up on this server."),
+                    plan(
+                        "todo",
+                        "6 members: billing is not set up on this server, so the registry keeps working.",
+                    ),
                 ],
                 true,
             ),
