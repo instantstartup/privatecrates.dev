@@ -14,6 +14,7 @@ use crate::{
     github::{AppKind, GitHub, GitHubError},
     oidc::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
     tenant::{CiRead, Tenant},
+    token_bucket::{TokenBucket, TokenBucketConfig},
 };
 
 /// A credential from the `Authorization` header, classified by its form (SPEC §6.6).
@@ -125,17 +126,15 @@ pub struct PermissionCache {
     /// How fast tokens not seen before are checked with GitHub, across the server. Each costs GitHub calls, so a
     /// flood of made-up tokens would otherwise become a flood of bad-credential requests to GitHub, which can block
     /// us for everyone. Per client IP once the client IP can be trusted.
-    new_tokens: privatecrates_qos::rate_limit::RateLimiter,
+    new_tokens: TokenBucket,
 }
 
 /// Tokens not seen before that may be checked with GitHub: a burst, then a steady rate. Far above what real use
 /// needs (a token is checked once per cache period), far below what would worry GitHub.
-const NEW_TOKENS: privatecrates_qos::rate_limit::RateLimitConfig =
-    privatecrates_qos::rate_limit::RateLimitConfig {
-        burst: 200,
-        per_second: 20.0,
-        max_keys: 16,
-    };
+const NEW_TOKENS: TokenBucketConfig = TokenBucketConfig {
+    burst: 200,
+    per_second: 20.0,
+};
 
 const DENIAL_TTL: Duration = Duration::from_secs(30);
 /// How long a workflow actor's permission is trusted: at most a minute, so that revoking someone's Write access
@@ -186,7 +185,7 @@ impl PermissionCache {
                 .max_capacity(10_000)
                 .time_to_live(ttl)
                 .build(),
-            new_tokens: privatecrates_qos::rate_limit::RateLimiter::new("new-tokens", NEW_TOKENS),
+            new_tokens: TokenBucket::new(NEW_TOKENS),
             actors: moka::future::Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(ttl.min(ACTOR_TTL))
@@ -221,15 +220,10 @@ impl PermissionCache {
     /// Whether one more token not seen before may be checked with GitHub now ([`NEW_TOKENS`]).
     fn admit_new_token(&self) -> Result<(), ApiError> {
         self.new_tokens
-            .check("all")
-            .map_err(|rejection| match rejection {
-                privatecrates_qos::QosError::RateLimited { seconds, .. } => {
-                    ApiError::TooManyNewTokens {
-                        seconds,
-                        retry_after: HeaderValue::from(seconds),
-                    }
-                }
-                other => ApiError::internal(other.to_string()),
+            .take()
+            .map_err(|seconds| ApiError::TooManyNewTokens {
+                seconds,
+                retry_after: HeaderValue::from(seconds),
             })
     }
 

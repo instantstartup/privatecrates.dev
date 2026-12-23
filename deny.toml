@@ -8,7 +8,13 @@ all-features = true
 # Unmaintained crates are reported for the whole graph; yanked versions are errors.
 unmaintained = "all"
 yanked = "deny"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0370", reason = "2026-12-23: zbus_names, zvariant and zvariant_derive are unmaintained: only the client tools reach it, through the Linux keyring; dev has replaced it." },
+    { id = "RUSTSEC-2026-0371", reason = "2026-12-23: as above." },
+    { id = "RUSTSEC-2026-0372", reason = "2026-12-23: as above." },
+    { id = "RUSTSEC-2024-0449", reason = "2026-12-23: unsafe-libyaml is unmaintained: it reaches the server only through apollo-configuration 0.7.1, and our code does not use it." },
+    { id = "RUSTSEC-2026-0542", reason = "2026-12-23: humantime is unmaintained: it reaches the server only through apollo-configuration 0.7.1, and our code does not use it." },
+]
 
 [licenses]
 allow = [
@@ -44,8 +50,4 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# The server's private dependencies (privatecrates-qos) come from our own registry; nothing else may.
-allow-registry = [
-    "https://github.com/rust-lang/crates.io-index",
-    "sparse+https://instantstartup.privatecrates.dev/index/",
-]
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

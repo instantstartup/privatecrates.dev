@@ -422,7 +422,7 @@ pub async fn oidc_exchange(
         state
             .registry_tokens
             .issue(&tenant.slug, tenant.org_id, repository_id);
-    // A credential: never cached, and never compressed (privatecrates_qos::compression).
+    // A credential: never cached, and so never compressed (request_limits).
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(serde_json::json!({ "token": token, "expires_at": expires_at })),
