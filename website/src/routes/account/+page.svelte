@@ -176,6 +176,21 @@
 	}
 
 	let confirmingEverywhere = $state(false);
+	/** Set by a cancel, so the button that opened the confirmation takes focus back when it reappears. */
+	let returnFocus = false;
+	function cancelEverywhere() {
+		confirmingEverywhere = false;
+		returnFocus = true;
+	}
+	function cancelOnEscape(event: KeyboardEvent) {
+		if (event.key === 'Escape' && !signingOut) cancelEverywhere();
+	}
+	function focusAfterCancel(button: HTMLElement) {
+		if (returnFocus) {
+			returnFocus = false;
+			button.focus();
+		}
+	}
 	let signOutEverywhereError = $state<ApiError | null>(null);
 	async function signOutEverywhere() {
 		signingOut = true;
@@ -434,6 +449,7 @@
 						class="btn btn-danger"
 						type="button"
 						onclick={signOutEverywhere}
+						onkeydown={cancelOnEscape}
 						disabled={signingOut}
 					>
 						{signingOut ? 'Signing out…' : 'Sign out of every device'}
@@ -441,14 +457,20 @@
 					<button
 						class="btn btn-quiet"
 						type="button"
-						onclick={() => (confirmingEverywhere = false)}
+						onclick={cancelEverywhere}
+						onkeydown={cancelOnEscape}
 						disabled={signingOut}
 					>
 						Cancel
 					</button>
 				</div>
 			{:else}
-				<button class="btn btn-quiet" type="button" onclick={() => (confirmingEverywhere = true)}>
+				<button
+					{@attach focusAfterCancel}
+					class="btn btn-quiet"
+					type="button"
+					onclick={() => (confirmingEverywhere = true)}
+				>
 					Sign out everywhere…
 				</button>
 			{/if}
