@@ -60,6 +60,14 @@ run = ["cargo", "tree", "--workspace", "--depth", "0", "-q"]
 builds = "nothing"
 yields = ["Cargo.lock"]
 
+[[keel.steps.check]]
+run = ["cargo", "deny", "--help"]
+builds = "nothing"
+
+[[keel.steps.check]]
+run = ["cargo", "deny", "check", "--help"]
+builds = "nothing"
+
 # The dependency job of CI (cargo-deny): a check step only, as advisories are published at any time.
 [[keel.steps.check]]
 run = ["cargo", "deny", "--locked", "check"]
