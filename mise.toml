@@ -4,4 +4,6 @@
 # Keep it in step with RUST_TOOLCHAIN in .github/workflows and RUST_IMAGE in the Dockerfile.
 rust = "1.99.1"
 "cargo:cargo-nextest" = "0.9.152"
+# Keep in step with the cargo-deny install in .github/workflows/ci.yml, so keel's check and CI judge alike.
+"cargo:cargo-deny" = "0.20.2"
 node = "24.24.0"
