@@ -105,7 +105,8 @@ async fn peak_in_flight_counts_overlapping_requests() {
     fake.clear_calls();
     assert_eq!(fake.peak_in_flight("/app/installations"), 0);
     let answers = tokio::join!(list(), list());
-    assert_eq!((answers.0.status(), answers.1.status()), (200, 200));
+    assert_eq!(answers.0.status(), 200);
+    assert_eq!(answers.1.status(), 200);
     assert_eq!(fake.peak_in_flight("/app/installations"), 2);
     assert_eq!(fake.calls().len(), 2);
 }
