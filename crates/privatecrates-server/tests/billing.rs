@@ -797,6 +797,80 @@ async fn the_price_follows_the_members_and_stops_at_100() {
     let org = session_org(&h, &session).await;
     assert_eq!(org["plan"], "free");
     assert_eq!(org["monthly_price_usd"], 0);
+    // No USD 0 invoices: collection is paused in the same update.
+    assert_eq!(
+        stripe.subscriptions(h.org.id)[0]["pause_collection"]["behavior"],
+        "void"
+    );
+    let update = stripe.subscription_requests().pop().unwrap();
+    assert_eq!(update["items[0][quantity]"], "0");
+    assert_eq!(update["pause_collection[behavior]"], "void");
+    // Fewer members still: nothing more is sent.
+    let sent = stripe.subscription_requests().len();
+    h.fake.remove_org_members(&h.org, 1);
+    membership_changed(&h, "member_removed", "remove-11").await;
+    assert_eq!(stripe.subscription_requests().len(), sent);
+}
+
+#[tokio::test]
+async fn growing_again_resumes_invoice_collection() {
+    let (h, stripe) = start().await;
+    let (session, _, _) = setup_large(&h).await;
+    assert_eq!(post(&h, &session, "trial").await.status(), 200);
+    // Back to 5 members: paused at quantity 0.
+    for n in 0..7 {
+        h.fake.remove_org_members(&h.org, 1);
+        membership_changed(&h, "member_removed", &format!("remove-{n}")).await;
+    }
+    let [subscription]: [Value; 1] = stripe.subscriptions(h.org.id).try_into().unwrap();
+    assert_eq!(subscription["items"]["data"][0]["quantity"], 0);
+    assert_eq!(subscription["pause_collection"]["behavior"], "void");
+
+    h.fake.add_org_members(&h.org, 1);
+    membership_changed(&h, "member_added", "add-0").await;
+    let [subscription]: [Value; 1] = stripe.subscriptions(h.org.id).try_into().unwrap();
+    assert_eq!(subscription["items"]["data"][0]["quantity"], 1);
+    assert_eq!(subscription["pause_collection"], Value::Null);
+    assert_eq!(subscription["status"], "trialing");
+    let update = stripe.subscription_requests().pop().unwrap();
+    assert_eq!(update["items[0][quantity]"], "1");
+    assert_eq!(update["pause_collection"], "");
+    assert_eq!(session_org(&h, &session).await["monthly_price_usd"], 10);
+
+    // Growing further changes only the quantity.
+    h.fake.add_org_members(&h.org, 1);
+    membership_changed(&h, "member_added", "add-1").await;
+    let update = stripe.subscription_requests().pop().unwrap();
+    assert_eq!(update["items[0][quantity]"], "2");
+    assert!(!update.contains_key("pause_collection"), "{update:?}");
+}
+
+/// A subscription taken down to quantity 0 before invoice collection was paused there.
+#[tokio::test]
+async fn an_old_zero_subscription_is_paused_at_its_next_sync() {
+    let (h, stripe) = start().await;
+    setup(&h).await;
+    h.fake.add_org_members(&h.org, 4);
+    let id = stripe.add_subscription(h.org.id, "acme", "active");
+    let mut items = stripe.subscriptions(h.org.id)[0]["items"].clone();
+    items["data"][0]["quantity"] = json!(0);
+    stripe.update_subscription(&id, json!({ "items": items, "pause_collection": null }));
+    h.state.billing.load().await.unwrap();
+    let tenant = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
+
+    let sent = stripe.subscription_requests().len();
+    h.state.keep_billing_in_step(&tenant).await;
+    let requests = stripe.subscription_requests();
+    let [request]: [_; 1] = requests[sent..].to_vec().try_into().unwrap();
+    assert_eq!(request["pause_collection[behavior]"], "void");
+    assert!(!request.contains_key("items[0][quantity]"), "{request:?}");
+    let [subscription]: [Value; 1] = stripe.subscriptions(h.org.id).try_into().unwrap();
+    assert_eq!(subscription["pause_collection"]["behavior"], "void");
+    assert_eq!(subscription["status"], "active");
+
+    // In line now: the next refresh sends nothing.
+    h.state.keep_billing_in_step(&tenant).await;
+    assert_eq!(stripe.subscription_requests().len(), sent + 1);
 }
 
 #[tokio::test]

@@ -3,6 +3,8 @@
 //!
 //! The Stripe price is $10 per unit per month; a subscription's quantity is the number of members it pays for
 //! ([`billed_members`]), kept in step with the member count. Changes apply from the next invoice, without proration.
+//! While it pays for none its invoice collection is paused, so Stripe sends no USD 0 invoices
+//! ([`subscription_change`]).
 //!
 //! Stripe is the source of truth and there is no database. Each subscription's metadata names its GitHub
 //! organisation; subscriptions are listed at start-up and kept current by Stripe's webhooks, with a periodic reload
@@ -120,6 +122,9 @@ pub struct Subscription {
     pub ended_at: Option<u64>,
     #[serde(default)]
     default_payment_method: Option<serde_json::Value>,
+    /// `{behavior, resumes_at}` while invoice collection is paused.
+    #[serde(default)]
+    pause_collection: Option<serde_json::Value>,
     #[serde(default)]
     metadata: HashMap<String, String>,
 }
@@ -162,6 +167,25 @@ struct Item {
     quantity: Option<u64>,
     #[serde(default)]
     current_period_end: Option<u64>,
+}
+
+/// What one subscription update changes: the quantity it pays for, whether its invoice collection is paused, or both.
+#[derive(Debug, PartialEq, Eq)]
+struct SubscriptionChange {
+    quantity: Option<u64>,
+    pause: Option<bool>,
+}
+
+/// The update that brings a subscription paying for `quantity` members, its invoice collection `paused` or not, in
+/// line with the `billed` members: invoice collection is paused exactly while it pays for none, so that Stripe sends
+/// no USD 0 invoices. `None` when it already is in line.
+fn subscription_change(quantity: u64, paused: bool, billed: u64) -> Option<SubscriptionChange> {
+    let pause = billed == 0;
+    let change = SubscriptionChange {
+        quantity: (quantity != billed).then_some(billed),
+        pause: (paused != pause).then_some(pause),
+    };
+    (change.quantity.is_some() || change.pause.is_some()).then_some(change)
 }
 
 /// How many members an organisation pays for: those past the free limit, up to [`MAX_BILLED_MEMBERS`]. Zero for a
@@ -254,6 +278,11 @@ impl Subscription {
     fn item(&self) -> Option<(&str, u64)> {
         let item = self.items.data.first()?;
         Some((item.id.as_str(), item.quantity.unwrap_or(1)))
+    }
+
+    /// Whether Stripe has stopped collecting its invoices; its status stays `active` or `trialing` meanwhile.
+    fn collection_paused(&self) -> bool {
+        self.pause_collection.is_some()
     }
 
     /// When the service stopped being paid for, from which the read grace period runs.
@@ -586,8 +615,9 @@ impl Billing {
         self.billed(members) * MEMBER_PRICE_USD
     }
 
-    /// Brings the subscription's quantity in line with the member count, when they differ: the new price applies
-    /// from the next invoice. An unknown count changes nothing.
+    /// Brings the subscription's quantity, and whether its invoice collection is paused, in line with the member
+    /// count when they differ ([`subscription_change`]), in one update: the new price applies from the next invoice.
+    /// An unknown count changes nothing.
     pub async fn sync_quantity(&self, org_id: u64, members: Option<u64>) -> Result<(), ApiError> {
         let Some(stripe) = &self.stripe else {
             return Ok(());
@@ -601,30 +631,48 @@ impl Billing {
         let Some((item, quantity)) = subscription.item() else {
             return Ok(());
         };
-        let billed = self.billed(members);
-        if quantity == billed || item.is_empty() {
+        if item.is_empty() {
             return Ok(());
         }
+        let billed = self.billed(members);
+        let Some(change) = subscription_change(quantity, subscription.collection_paused(), billed)
+        else {
+            return Ok(());
+        };
         let id: String = subscription
             .id
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
             .collect();
         let billed_text = billed.to_string();
+        let mut form = Vec::with_capacity(5);
+        if change.quantity.is_some() {
+            form.extend([
+                ("items[0][id]", item),
+                ("items[0][quantity]", billed_text.as_str()),
+            ]);
+        }
+        match change.pause {
+            Some(true) => form.push(("pause_collection[behavior]", "void")),
+            // An empty value unsets it: Stripe collects again.
+            Some(false) => form.push(("pause_collection", "")),
+            None => {}
+        }
+        form.extend([("proration_behavior", "none"), ("expand[]", "customer")]);
         let updated: Subscription = stripe
             .call(
                 Method::POST,
                 &format!("/v1/subscriptions/{id}"),
-                &[
-                    ("items[0][id]", item),
-                    ("items[0][quantity]", &billed_text),
-                    ("proration_behavior", "none"),
-                    ("expand[]", "customer"),
-                ],
+                &form,
                 None,
             )
             .await?;
-        log::info!(org_id = org_id, from = quantity, to = billed; "billed members changed");
+        if let Some(to) = change.quantity {
+            log::info!(org_id = org_id, from = quantity, to = to; "billed members changed");
+        }
+        if let Some(paused) = change.pause {
+            log::info!(org_id = org_id, paused = paused; "invoice collection changed");
+        }
         self.record(updated);
         Ok(())
     }
@@ -1082,6 +1130,47 @@ mod tests {
             "metadata": { "github_org_id": "100", "github_org_login": "acme" },
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn subscription_change_pauses_exactly_at_zero() {
+        let change = |quantity, pause| Some(SubscriptionChange { quantity, pause });
+        for ((quantity, paused, billed), wanted) in [
+            ((3, false, 3), None),
+            ((0, true, 0), None),
+            // Shrinking to the free limit.
+            ((3, false, 0), change(Some(0), Some(true))),
+            // Growing past it again.
+            ((0, true, 2), change(Some(2), Some(false))),
+            ((3, false, 5), change(Some(5), None)),
+            // A subscription left at 0 before collection was paused.
+            ((0, false, 0), change(None, Some(true))),
+            // Paused while paying: collection resumes.
+            ((2, true, 2), change(None, Some(false))),
+        ] {
+            assert_eq!(
+                subscription_change(quantity, paused, billed),
+                wanted,
+                "{quantity} {paused} {billed}"
+            );
+        }
+
+        // Every state ends in line, and only a state out of line is changed.
+        for quantity in 0..4 {
+            for paused in [false, true] {
+                for billed in 0..4 {
+                    let in_line = quantity == billed && paused == (billed == 0);
+                    match subscription_change(quantity, paused, billed) {
+                        None => assert!(in_line, "{quantity} {paused} {billed}"),
+                        Some(change) => {
+                            assert!(!in_line, "{quantity} {paused} {billed}");
+                            assert_eq!(change.quantity.unwrap_or(quantity), billed);
+                            assert_eq!(change.pause.unwrap_or(paused), billed == 0);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn sign(secret: &[u8], timestamp: u64, body: &[u8]) -> String {
