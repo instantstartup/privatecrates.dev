@@ -3,6 +3,7 @@
 mod common;
 
 use common::{Crate, Harness, error_code};
+use privatecrates_testkit::ratelimit::Principal;
 
 const ASSETS: &str = "/releases/assets/";
 
@@ -124,18 +125,29 @@ async fn a_low_allowance_is_warned_about_before_it_runs_out() {
     let body: serde_json::Value = h.publish(&second, &token).await.json().await.unwrap();
     assert_eq!(body["warnings"]["other"], serde_json::json!([]));
 
-    // 420 of 5,000 left, less each call the publish makes: 92% used.
+    // 420 of 5,000 left, less each call made since: the tighter of the two installations is reported.
     h.fake.set_allowance(420, 5_000);
+    let installations =
+        [h.org.reader_installation, h.org.storage_installation].map(Principal::Installation);
+    let calls = |h: &Harness| installations.clone().map(|i| h.fake.calls_by(&i));
+    let before = calls(&h);
+    let left = |h: &Harness| {
+        let spent = calls(h)
+            .iter()
+            .zip(&before)
+            .map(|(after, before)| after - before);
+        420 - spent.max().unwrap()
+    };
     let third = Crate::new("story_engine", "0.3.0", "acme/story-engine");
     let token = h.publish_token("acme/story-engine", repo, "release.yml", &third);
     let body: serde_json::Value = h.publish(&third, &token).await.json().await.unwrap();
     let warning = body["warnings"]["other"][0].as_str().unwrap().to_owned();
-    let left: u64 = warning
-        .strip_prefix("acme has used 92% of its hourly GitHub API allowance (")
-        .and_then(|rest| rest.split_once(" of 5000 calls left until"))
-        .and_then(|(n, _)| n.parse().ok())
-        .unwrap_or_else(|| panic!("{warning}"));
-    assert!(left < 420, "{warning}");
+    let remaining = left(&h);
+    let used = (1.0 - remaining as f64 / 5_000.0) * 100.0;
+    let expected = format!(
+        "acme has used {used:.0}% of its hourly GitHub API allowance ({remaining} of 5000 calls left until"
+    );
+    assert!(warning.starts_with(&expected), "{warning}");
     assert!(warning.contains(&h.apex("/docs/setup#limits")), "{warning}");
 
     // The account page says the same.
@@ -149,7 +161,7 @@ async fn a_low_allowance_is_warned_about_before_it_runs_out() {
         .await
         .unwrap();
     let allowance = &doc["orgs"][0]["tenant"]["github_allowance"];
-    assert!(allowance["remaining"].as_u64().unwrap() <= left);
+    assert_eq!(allowance["remaining"], left(&h));
     assert_eq!(allowance["limit"], 5_000);
     assert_eq!(allowance["running_low"], true);
 }
