@@ -165,8 +165,8 @@
 			</p>
 			<h3>Logged</h3>
 			<p>
-				The service writes structured logs: the GitHub ids of the organisation and of the person who set up,
-				accepted terms or published, crate versions and how they were published, and error codes and messages.
+				The service writes structured logs: the GitHub ids of the organisation and of the person who set up or
+				accepted terms, crate versions and how they were published, and error codes and messages.
 				Names of organisations, registries and crates, tokens and crate contents are never logged.
 			</p>
 			<p>Logs are kept at Railway and at Grafana Cloud for 30 days at the most, then deleted.</p>
