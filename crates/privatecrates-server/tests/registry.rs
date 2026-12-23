@@ -7,6 +7,17 @@ use privatecrates_common::audience;
 use serde_json::Value;
 
 #[tokio::test]
+async fn a_registry_keeps_its_name() {
+    let h = Harness::start().await;
+    // The harness's own organisation serves `acme`.
+    h.fake.add_org("globex", "acme");
+    for _ in 0..2 {
+        h.state.discover().await.unwrap();
+        assert_eq!(h.state.tenants.get("acme").unwrap().org_id, h.org.id);
+    }
+}
+
+#[tokio::test]
 async fn config_json_needs_a_token_and_access() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");
