@@ -153,7 +153,10 @@ pub fn config_dir() -> Result<PathBuf, Error> {
 
 fn read_file(path: &Path) -> Result<BTreeMap<String, Stored>, Error> {
     match fs::read_to_string(path) {
-        Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
+        Ok(text) => serde_json::from_str(&text).map_err(|error| Error::ParseStore {
+            path: path.to_owned(),
+            error,
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
         Err(error) => Err(Error::ReadStore {
             path: path.to_owned(),
@@ -184,4 +187,85 @@ fn write_file(path: &Path, all: &BTreeMap<String, Stored>) -> Result<(), Error> 
         .map_err(fail)?;
     std::io::Write::write_all(&mut file, text.as_bytes()).map_err(fail)?;
     fs::rename(&tmp, path).map_err(fail)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::PathBuf};
+
+    use super::{Store, Stored};
+    use crate::Error;
+
+    /// A fresh directory of this test's own, so tests run side by side without sharing a file.
+    fn dir(test: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("privatecrates-auth-{}-{test}", std::process::id()));
+        match fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("{}: {e}", dir.display()),
+            _ => {}
+        }
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn stored() -> Stored {
+        Stored {
+            access_token: "token".into(),
+            expires_at: 100,
+            refresh_token: None,
+            refresh_expires_at: None,
+        }
+    }
+
+    #[test]
+    fn corrupt_file_is_an_error_and_never_overwritten() {
+        let dir = dir("corrupt-untouched");
+        let path = dir.join("credentials.json");
+        fs::write(&path, "{not json").unwrap();
+        let store = Store::File(path.clone());
+        let saved = store.save("https://a", &stored());
+        assert!(matches!(saved, Err(Error::ParseStore { .. })), "{saved:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"{not json");
+        let deleted = store.delete("https://a");
+        assert!(
+            matches!(deleted, Err(Error::ParseStore { .. })),
+            "{deleted:?}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"{not json");
+        let loaded = store.load("https://a");
+        assert!(
+            matches!(loaded, Err(Error::ParseStore { .. })),
+            "{loaded:?}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"{not json");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_file_message_names_path_and_the_way_out() {
+        let dir = dir("corrupt-message");
+        let path = dir.join("credentials.json");
+        fs::write(&path, "{not json").unwrap();
+        let error = Store::File(path.clone()).load("https://a").unwrap_err();
+        assert!(matches!(error, Error::ParseStore { .. }), "{error:?}");
+        let message = error.to_string();
+        assert!(message.contains(&path.display().to_string()), "{message}");
+        assert!(message.contains("sign in again"), "{message}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_file_reads_as_empty() {
+        let dir = dir("missing");
+        let path = dir.join("credentials.json");
+        let store = Store::File(path.clone());
+        assert!(store.load("https://a").unwrap().is_none());
+        store.save("https://a", &stored()).unwrap();
+        assert!(path.exists());
+        assert_eq!(
+            store.load("https://a").unwrap().unwrap().access_token,
+            "token"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
