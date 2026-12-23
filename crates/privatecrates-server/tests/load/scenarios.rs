@@ -1,10 +1,15 @@
-//! Scenarios beyond growth, each printing a markdown table: a large company's CI burst on one organisation. The small
-//! sizes run with the suite and assert GitHub calls and statuses, never a time; the larger ones are ignored and run on
-//! demand (docs/load-test.md).
+//! Scenarios beyond growth, each printing a markdown table: a large company's CI burst on one organisation, and one
+//! organisation's storm beside another's ordinary use. The small sizes run with the suite and assert GitHub calls and
+//! statuses, never a time; the larger ones are ignored and run on demand (docs/load-test.md).
 
 use std::{
     collections::BTreeMap,
     fmt::Write,
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -29,6 +34,13 @@ const ONE_ORG: Size = Size {
 /// first read every crate at once. Held exactly, so that a cheaper burst lowers it; raising it needs a reason, since an
 /// installation's hourly allowance is shared with everything its organisation's registry does.
 const CI_BURST_CALLS_PER_INSTALLATION: u64 = 0;
+
+/// The storming organisation's slug, one the harness's client resolves.
+const STORMER: &str = "other";
+/// The most requests each of the storm's clients sends, should org B's take that long.
+const STORM_ROUNDS: usize = 200;
+/// Org B's reads of one cached index file, alone and during the storm each.
+const CACHED_READS: usize = 20;
 
 /// One request's answer.
 struct Answer {
@@ -324,4 +336,235 @@ async fn ci_burst_large() {
         200,
     )
     .await;
+}
+
+/// What org B's reader saw over one round of its requests, and the GitHub calls those made on B's principals.
+struct Round {
+    cached: Answers,
+    cold: Answers,
+    download: Answers,
+    /// Calls on B's installations and on its reader's token while it read the cached file.
+    cached_calls: u64,
+    /// Calls on B's reader and storage installations over the whole round.
+    installations: [u64; 2],
+}
+
+/// The calls counted on B's reader installation, its storage installation and its reader's token.
+fn b_calls(fake: &FakeGitHub, org: &Org, reader: &str) -> [u64; 3] {
+    let calls = Calls::of(fake, org);
+    [
+        calls.reader,
+        calls.storage,
+        fake.calls_by(&Principal::UserToken(reader.into())),
+    ]
+}
+
+/// Org B's reader reads crate 0's index file, already cached, [`CACHED_READS`] times, then the index files of `cold`
+/// and the downloads of `downloads` once each, one request after another.
+async fn round(h: &Harness, reader: &str, cold: Range<usize>, downloads: Range<usize>) -> Round {
+    let base = h.base();
+    let read = |path: String| send(get(&h.client, &base, &path, reader));
+    let start = b_calls(&h.fake, &h.org, reader);
+    let mut cached = Answers::default();
+    for _ in 0..CACHED_READS {
+        cached.add(&read(index_path(0)).await);
+    }
+    let after_cached = b_calls(&h.fake, &h.org, reader);
+    let mut cold_reads = Answers::default();
+    for n in cold {
+        cold_reads.add(&read(index_path(n)).await);
+    }
+    let mut download = Answers::default();
+    for n in downloads {
+        download.add(&read(download_path(n)).await);
+    }
+    let end = b_calls(&h.fake, &h.org, reader);
+    Round {
+        cached,
+        cold: cold_reads,
+        download,
+        cached_calls: (0..3).map(|i| after_cached[i] - start[i]).sum(),
+        installations: [end[0] - start[0], end[1] - start[1]],
+    }
+}
+
+/// One of the storm's clients: a user new to the server, reading A's index files and downloads in turn until `stop`
+/// or [`STORM_ROUNDS`]. Answers how many requests answered each status.
+async fn stormer(
+    client: Client,
+    base: String,
+    token: String,
+    crates: usize,
+    stop: Arc<AtomicBool>,
+) -> BTreeMap<u16, usize> {
+    let mut statuses = BTreeMap::new();
+    for r in 0..STORM_ROUNDS {
+        if r > 0 && stop.load(Ordering::Acquire) {
+            break;
+        }
+        let n = r / 2 % crates;
+        let path = if r % 2 == 0 {
+            index_path(n)
+        } else {
+            download_path(n)
+        };
+        let answer = send(get(&client, &base, &path, &token)).await;
+        *statuses.entry(answer.status).or_default() += 1;
+    }
+    statuses
+}
+
+struct Storm {
+    in_flight: usize,
+    alone: Round,
+    during: Round,
+    /// How many of A's requests answered each status.
+    a_statuses: BTreeMap<u16, usize>,
+    /// Calls on A's reader and storage installations during the storm.
+    a_installations: [u64; 2],
+}
+
+const STORM_HEADER: &str = "| org B | cached read p50 / p99 | cold read p50 / p99 | download p50 / p99 | B's calls by cached reads | B's calls on its installations, reader / storage | A's clients | A's answers | A's calls on its installations, reader / storage |\n|---|---|---|---|---|---|---|---|---|";
+
+impl Storm {
+    fn row(out: &mut String, name: &str, r: &Round, a: [String; 3]) {
+        writeln!(
+            out,
+            "| {name} | {} | {} | {} | {} | {} / {} | {} | {} | {} |",
+            r.cached.cell(),
+            r.cold.cell(),
+            r.download.cell(),
+            r.cached_calls,
+            r.installations[0],
+            r.installations[1],
+            a[0],
+            a[1],
+            a[2],
+        )
+        .unwrap();
+    }
+
+    fn table(&self) -> String {
+        let mut out = format!("{STORM_HEADER}\n");
+        Self::row(
+            &mut out,
+            "alone",
+            &self.alone,
+            ["none", "none", "none"].map(String::from),
+        );
+        Self::row(
+            &mut out,
+            "during A's storm",
+            &self.during,
+            [
+                self.in_flight.to_string(),
+                statuses(&self.a_statuses),
+                format!("{} / {}", self.a_installations[0], self.a_installations[1]),
+            ],
+        );
+        out
+    }
+}
+
+fn readable(repos: &[u64]) -> Vec<(u64, bool)> {
+    repos.iter().map(|r| (*r, false)).collect()
+}
+
+/// Serves [`SMALL`]'s organisations, `acme` as org B and [`STORMER`] as org A. B's reader reads alone, then again on
+/// other crates while `in_flight` clients of A's, each with a token the server has not seen, read A's crates as fast
+/// as they are answered. Prints the table and answers it.
+async fn storm(in_flight: usize) -> (Storm, String) {
+    let h = Harness::start_undiscovered(|_, _| {}).await;
+    let a = h.fake.add_org(STORMER, STORMER);
+    let b_repos = seed(&h.fake, &h.org, &SMALL);
+    let a_repos = seed(&h.fake, &a, &SMALL);
+    for i in 2..SMALL.orgs {
+        let org = h.fake.add_org(&format!("org{i}"), &format!("org{i}"));
+        seed(&h.fake, &org, &SMALL);
+    }
+    h.state.discover().await.unwrap();
+    let reader = h.fake.add_user("reader", "ghu_", &readable(&b_repos));
+    let crates = SMALL.crates_per_org;
+    let half = crates / 2;
+
+    // The reader's permissions, and the cached file, looked up once.
+    for path in ["/index/config.json".to_owned(), index_path(0)] {
+        let warmed = send(get(&h.client, &h.base(), &path, &reader)).await;
+        assert_eq!(warmed.status, 200, "{path}");
+    }
+    let alone = round(&h, &reader, 1..half, 0..half).await;
+
+    let a_base = format!("http://{STORMER}.localhost:{}", h.port);
+    let stop = Arc::new(AtomicBool::new(false));
+    let a_before = Calls::of(&h.fake, &a);
+    let mut clients = JoinSet::new();
+    for i in 0..in_flight {
+        let token = h
+            .fake
+            .add_user(&format!("stormer{i}"), "ghu_", &readable(&a_repos));
+        clients.spawn(stormer(
+            h.client.clone(),
+            a_base.clone(),
+            token,
+            crates,
+            stop.clone(),
+        ));
+    }
+    let during = round(&h, &reader, half + 1..crates, half..crates).await;
+    stop.store(true, Ordering::Release);
+    let mut a_statuses = BTreeMap::new();
+    while let Some(client) = clients.join_next().await {
+        for (status, n) in client.unwrap() {
+            *a_statuses.entry(status).or_default() += n;
+        }
+    }
+    let a_calls = Calls::of(&h.fake, &a).since(a_before);
+
+    let storm = Storm {
+        in_flight,
+        alone,
+        during,
+        a_statuses,
+        a_installations: [a_calls.reader, a_calls.storage],
+    };
+    let table = storm.table();
+    println!("{table}");
+    (storm, table)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_org_storm() {
+    let (storm, table) = storm(100).await;
+    let half = SMALL.crates_per_org / 2;
+    for round in [&storm.alone, &storm.during] {
+        assert_eq!(
+            round.cached_calls, 0,
+            "cached reads called GitHub:\n{table}"
+        );
+        assert_eq!(
+            round.cached.statuses,
+            BTreeMap::from([(200, CACHED_READS)]),
+            "{table}"
+        );
+        assert_eq!(
+            round.cold.statuses,
+            BTreeMap::from([(200, half - 1)]),
+            "{table}"
+        );
+        assert_eq!(
+            round.download.statuses,
+            BTreeMap::from([(302, half)]),
+            "{table}"
+        );
+    }
+    assert_eq!(
+        storm.during.installations, storm.alone.installations,
+        "A's storm changed what B's requests cost B's installations:\n{table}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "on demand: see docs/load-test.md"]
+async fn one_org_storm_large() {
+    storm(1_000).await;
 }
