@@ -630,13 +630,13 @@ impl Phase {
     /// exchange is served: it checks the job's token against GitHub's published signing keys, which no allowance
     /// counts.
     fn assert_rate_limited(&self, table: &str) {
-        assert_try_later(
+        self.assert_retry_later(
+            table,
             &[
                 &self.unwarmed_index,
                 &self.unwarmed_download,
                 &self.newcomer,
             ],
-            table,
         );
         assert_eq!(
             self.exchange.statuses,
@@ -646,8 +646,25 @@ impl Phase {
     }
 
     /// Every request that needs GitHub, the CI job's exchange included, is refused with a 503 and a `Retry-After`.
-    fn assert_down(&self, table: &str) {
-        assert_try_later(&self.unwarmed(), table);
+    fn assert_unavailable(&self, table: &str) {
+        self.assert_retry_later(
+            table,
+            &[
+                &self.unwarmed_index,
+                &self.unwarmed_download,
+                &self.newcomer,
+                &self.exchange,
+            ],
+        );
+    }
+
+    /// Each of `answers` refused with a 503 and a `Retry-After`, which Cargo waits out and retries (SPEC §8).
+    fn assert_retry_later(&self, table: &str, answers: &[&Answers]) {
+        for answers in answers {
+            let count = answers.times.len();
+            assert_eq!(answers.statuses, BTreeMap::from([(503, count)]), "{table}");
+            assert_eq!(answers.retry_after, count, "{table}");
+        }
     }
 
     /// Every request answered as when GitHub is well, only later.
@@ -667,15 +684,6 @@ impl Phase {
                 "{table}"
             );
         }
-    }
-}
-
-/// Each of `answers` refused with a 503 and a `Retry-After`, which Cargo waits out and retries (SPEC §8).
-fn assert_try_later(answers: &[&Answers], table: &str) {
-    for answers in answers {
-        let count = answers.times.len();
-        assert_eq!(answers.statuses, BTreeMap::from([(503, count)]), "{table}");
-        assert_eq!(answers.retry_after, count, "{table}");
     }
 }
 
@@ -757,7 +765,7 @@ async fn github_degraded() {
         match phase.degraded {
             Degraded::Down => {
                 phase.assert_cached(&table);
-                phase.assert_down(&table);
+                phase.assert_unavailable(&table);
             }
             Degraded::RateLimited => {
                 phase.assert_cached(&table);
