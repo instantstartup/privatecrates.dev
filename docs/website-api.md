@@ -33,8 +33,10 @@ loading, trials, Checkout or portal, and `/webhooks/stripe` answers 404), and `/
   the free limit, at most 10 (`billing::billed_members`), set when it starts and kept in step with the member count by
   the membership webhooks and the periodic refresh, with `proration_behavior=none` (the next invoice uses it). A
   subscription of an organisation back at 5 or fewer members drops to quantity 0, and so costs nothing, rather than
-  being cancelled. `GET /api/session` reports each organisation's `monthly_price_usd`. The trial (`TRIAL_DAYS`,
-  default 90) is one click: the server creates the Stripe customer and subscription
+  being cancelled; in the same update its invoice collection is paused (`pause_collection[behavior]=void`), so Stripe
+  sends no USD 0 invoices, and the update that raises the quantity again resumes it (`pause_collection=`). Its status
+  stays `active` or `trialing` throughout. `GET /api/session` reports each organisation's `monthly_price_usd`. The trial
+  (`TRIAL_DAYS`, default 90) is one click: the server creates the Stripe customer and subscription
   directly (`trial_period_days`, `payment_settings[save_default_payment_method]=on_subscription`,
   `trial_settings[end_behavior][missing_payment_method]=cancel`); no Checkout page. A card is added any time through
   the customer portal. Each organisation gets one trial (a returning organisation subscribes through Checkout, with
