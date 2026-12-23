@@ -5,6 +5,8 @@ its first discovery takes, how much memory and how many GitHub calls that costs,
 and the latency targets of SPEC §8 (cached requests under 20 ms, cold ones under 500 ms, a 5 MB publish under 5 s)
 with no other load.
 
+What its numbers mean for how far the registry scales, and what it costs to run, is in [scaling.md](scaling.md).
+
 It runs the server against the in-process fake GitHub of `privatecrates-testkit`, never GitHub itself. The world is
 seeded straight into the fake: organisations with both Apps installed, their members, repositories, and for each crate
 its index file, owners file and release, so that start-up meets the registry's size without timing a publish per
@@ -161,22 +163,24 @@ mint per organisation and one page of each installation list); its time is print
 Measured at 64 organisations while choosing the two bounds (`APP_CALL_CONCURRENCY` in `github.rs`,
 `TENANT_CONCURRENCY` in `tenant.rs`):
 
-| App calls at once | organisations at once | start-up | per organisation |
+| App calls at once (bound set) | organisations at once (bound set) | start-up | per organisation |
 |---|---|---|---|
 | 4 | 32 | 3,965 ms | 62.0 ms |
 | 8 | 32 | 3,644 ms | 56.9 ms |
 | 16 | 32 | 3,630 ms | 56.7 ms |
 | 16 | 64 | 2,112 ms | 33.0 ms |
 
-Past 8 App calls at once, start-up is set by how many organisations load at once: one organisation's calls in a row
-take about 1.8 s, so start-up is about (organisations / 32) x 1.8 s. The server runs 8 and 32. Projected from that,
-not measured:
+At 64 organisations, more than 8 App calls at once bought nothing, and start-up followed how many organisations
+loaded at once. The server runs 8 and 32.
 
-| organisations | start-up (projected) |
-|---|---|
-| 100 | about 6 s |
-| 1,000 | about 57 s |
-| 5,000 | about 285 s |
+Measured at 1,000 organisations with those bounds, one run of `startup_1000_with_latency` (the machine and the run
+are in [scaling.md §1](scaling.md#1-what-was-measured-and-how)):
 
-Railway's health check waits up to 120 s (`railway.json`), which covers about 1,050 organisations with twice their
-projected start-up as margin. Run `startup_1000_with_latency` on a host to measure the 1,000 row.
+| organisations | organisations at once (measured) | start-up | per organisation | GitHub calls | App calls |
+|---|---|---|---|---|---|
+| 1,000 | 8 | 38.9 s | 38.9 ms | 24,022 | 1,022 |
+
+At this size start-up is bound by the App call gate: each organisation's load begins with a token mint signed with
+the App's JWT, and 8 of those run at once, so 8 organisations load at once and not 32. How many organisations that
+starts within the 120 s Railway's health check waits (`railway.json`) is computed in
+[scaling.md §3](scaling.md#3-what-is-met-first).
