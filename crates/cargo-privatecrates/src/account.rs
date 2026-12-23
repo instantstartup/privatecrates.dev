@@ -313,6 +313,53 @@ impl Onboarding {
 /// The storage repository's conventional name, as the onboarding document suggests.
 const STORAGE_REPO: &str = "crates-store";
 
+/// The storage repository's description, as the onboarding document's link to create it fills it in.
+const STORAGE_DESCRIPTION: &str = "PrivateCrates registry storage: the index and crate releases";
+
+/// The `gh` calls, each as its arguments, that create the storage repository and turn on its immutable releases with
+/// the admin's own login: only those still needed. `immutable` is `None` when it could not be checked.
+fn storage_commands(
+    repository: &str,
+    storage_repo_done: bool,
+    immutable: Option<bool>,
+) -> Vec<Vec<String>> {
+    let create = [
+        "repo",
+        "create",
+        repository,
+        "--private",
+        "--description",
+        STORAGE_DESCRIPTION,
+    ];
+    let protect = [
+        "api",
+        "-X",
+        "PUT",
+        &format!("repos/{repository}/immutable-releases"),
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    match (storage_repo_done, immutable) {
+        (false, _) => vec![create.map(str::to_owned).to_vec(), protect],
+        (true, Some(true)) => Vec::new(),
+        (true, _) => vec![protect],
+    }
+}
+
+/// A `gh` call as a person types it in a shell.
+fn gh_line(args: &[String]) -> String {
+    let mut line = String::from("gh");
+    for arg in args {
+        if arg.contains(' ') {
+            line.push_str(&format!(" \"{arg}\""));
+        } else {
+            line.push(' ');
+            line.push_str(arg);
+        }
+    }
+    line
+}
+
 pub fn setup(domain: &Domain, options: &SetupOptions<'_>) -> Result<Setup, Error> {
     let api = Api::signed_in(domain)?;
     let path = format!("/api/orgs/{}", options.org);
@@ -400,12 +447,17 @@ pub fn setup(domain: &Domain, options: &SetupOptions<'_>) -> Result<Setup, Error
         .steps
         .iter()
         .any(|s| s.id == "storage_repo" && s.done());
-    let immutable = storage_exists.then(|| immutable_releases(&repository));
+    let immutable = if storage_exists {
+        immutable_releases(&repository)
+    } else {
+        None
+    };
     Ok(describe(
         domain,
         onboarding,
         performed,
-        immutable.map(|i| (repository, i)),
+        &repository,
+        immutable,
     ))
 }
 
@@ -503,12 +555,14 @@ impl std::fmt::Display for TermsReport {
     }
 }
 
-/// Adds to each step what a person or an agent does about it.
+/// Adds to each step what a person or an agent does about it. `immutable` is whether `repository`, the storage
+/// repository, has immutable releases on: `None` when it is missing or could not be checked.
 fn describe(
     domain: &Domain,
     onboarding: Onboarding,
     performed: Vec<&'static str>,
-    immutable: Option<(String, Option<bool>)>,
+    repository: &str,
+    immutable: Option<bool>,
 ) -> Setup {
     let org = &onboarding.org.login;
     let cli = |args: String| format!("cargo privatecrates {args}{}", domain.flag());
@@ -516,6 +570,14 @@ fn describe(
         .steps
         .iter()
         .any(|s| s.id == "storage_app" && s.done());
+    let storage_repo_done = onboarding
+        .steps
+        .iter()
+        .any(|s| s.id == "storage_repo" && s.done());
+    let storage_lines: Vec<String> = storage_commands(repository, storage_repo_done, immutable)
+        .iter()
+        .map(|args| gh_line(args))
+        .collect();
     let settings_done = onboarding
         .steps
         .iter()
@@ -529,16 +591,8 @@ fn describe(
                 "reader_app" | "storage_app" => step.needs_person = !step.done(),
                 // Our Apps cannot create repositories or turn immutable releases on (that needs administration
                 // rights), so the admin does it with their own login.
-                "storage_repo" if todo => {
-                    step.commands = vec![
-                        format!("gh repo create {org}/{STORAGE_REPO} --private"),
-                        format!("gh api -X PUT repos/{org}/{STORAGE_REPO}/immutable-releases"),
-                    ];
-                }
-                "storage_repo" if step.done() && !storage_app_done => {
-                    step.commands = vec![format!(
-                        "gh api -X PUT repos/{org}/{STORAGE_REPO}/immutable-releases"
-                    )];
+                "storage_repo" if todo || (step.done() && !storage_app_done) => {
+                    step.commands.clone_from(&storage_lines);
                 }
                 "settings" if todo => {
                     step.commands = vec![cli(format!(
@@ -563,9 +617,8 @@ fn describe(
             step
         })
         .collect();
-    if let Some((repository, enabled)) = immutable {
-        let turn_on = format!("gh api -X PUT repos/{repository}/immutable-releases");
-        let step = match enabled {
+    if storage_repo_done {
+        let step = match immutable {
             Some(true) => Step {
                 id: "immutable_releases".into(),
                 status: "done".into(),
@@ -585,7 +638,7 @@ fn describe(
                 )),
                 action_url: None,
                 needs_person: false,
-                commands: vec![turn_on],
+                commands: storage_lines,
             },
             None => Step {
                 id: "immutable_releases".into(),
@@ -597,10 +650,10 @@ fn describe(
                 )),
                 action_url: None,
                 needs_person: false,
-                commands: vec![
-                    format!("gh api repos/{repository}/immutable-releases"),
-                    turn_on,
-                ],
+                commands: [format!("gh api repos/{repository}/immutable-releases")]
+                    .into_iter()
+                    .chain(storage_lines)
+                    .collect(),
             },
         };
         let at = steps
@@ -891,6 +944,46 @@ mod tests {
             needs_person: false,
             commands: Vec::new(),
         }
+    }
+
+    fn gh_lines(commands: &[Vec<String>]) -> Vec<String> {
+        commands.iter().map(|args| gh_line(args)).collect()
+    }
+
+    #[test]
+    fn storage_commands_create_and_protect_a_missing_repository() {
+        for immutable in [None, Some(false), Some(true)] {
+            assert_eq!(
+                gh_lines(&storage_commands("acme/crates-store", false, immutable)),
+                [
+                    "gh repo create acme/crates-store --private --description \"PrivateCrates registry storage: \
+                     the index and crate releases\"",
+                    "gh api -X PUT repos/acme/crates-store/immutable-releases",
+                ],
+                "{immutable:?}"
+            );
+        }
+        // Each argument is passed whole, the description included.
+        assert_eq!(
+            storage_commands("acme/crates-store", false, None)[0][5],
+            STORAGE_DESCRIPTION
+        );
+    }
+
+    #[test]
+    fn storage_commands_only_protect_an_existing_repository() {
+        for immutable in [None, Some(false)] {
+            assert_eq!(
+                storage_commands("acme/store", true, immutable),
+                [["api", "-X", "PUT", "repos/acme/store/immutable-releases"]],
+                "{immutable:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn storage_commands_are_empty_once_protected() {
+        assert!(storage_commands("acme/crates-store", true, Some(true)).is_empty());
     }
 
     #[test]
