@@ -463,9 +463,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let config = &state.config;
     let github = config.github_web.as_str().trim_end_matches('/');
     let mut tenant = state.tenants.by_org(org.id)?;
-    // The settings file's problem is decided before the discovery below: a discovery serves neither of two
-    // organisations claiming one name, so afterwards the name no longer shows as taken.
-    let (reader, storage_app, settings_file_problem, suggested_repo) = match &tenant {
+    let (reader, storage_app, existing_settings, suggested_repo) = match &tenant {
         Some(_) => (true, StorageApp::Registered, None, None),
         None => {
             let reader = state
@@ -476,10 +474,9 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             let settings = match &storage {
                 Some(storage) if storage.repos.len() == 1 => {
                     let repo = &storage.repos[0];
-                    match settings_file(state, &storage.token, repo).await? {
-                        Some(content) => Some(settings_problem(state, &repo.full_name, &content)?),
-                        None => None,
-                    }
+                    settings_file(state, &storage.token, repo)
+                        .await?
+                        .map(|content| (repo.full_name.clone(), content))
                 }
                 _ => None,
             };
@@ -506,7 +503,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         }
     };
     // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook).
-    if tenant.is_none() && reader && settings_file_problem.is_some() {
+    if tenant.is_none() && reader && existing_settings.is_some() {
         state.discover().await?;
         tenant = state.tenants.by_org(org.id)?;
     }
@@ -516,7 +513,10 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         None if !(reader && storage_ready) => {
             Step::new("settings", false, "").blocked("Install both Apps first.".into())
         }
-        None => match settings_file_problem {
+        None => match existing_settings
+            .map(|(repo, content)| settings_problem(state, &repo, &content))
+            .transpose()?
+        {
             Some(Some(problem)) => Step::new(
                 "settings",
                 false,

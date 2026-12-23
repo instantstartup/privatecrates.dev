@@ -707,7 +707,45 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
         assert_eq!(step["id"], "settings", "{content}");
         assert_eq!(step["status"], "todo", "{content}");
         assert_eq!(step["warning"], warning, "{content}");
+        // It says so again on the next load, and the registry already serving the name keeps it.
+        let doc: Value = h
+            .api_get("/api/orgs/globex/onboarding", &session)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(doc["steps"][3]["warning"], warning, "{content}");
+        let acme = h.state.tenants.get("acme").unwrap().unwrap();
+        assert_eq!(acme.org_id, h.org.id, "{content}");
     }
+}
+
+#[tokio::test]
+async fn onboarding_serves_existing_settings_with_a_free_name() {
+    let h = Harness::start().await;
+    let globex = h.fake.add_org_without_apps("globex");
+    h.fake.write_file(
+        globex.storage_repo,
+        "privatecrates.toml",
+        "slug = \"globex\"\n",
+    );
+    h.fake.install_app(&globex, READER_APP_ID);
+    h.fake.install_app(&globex, STORAGE_APP_ID);
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &globex, "admin");
+    let session = h.sign_in(&token).await;
+    let doc: Value = h
+        .api_get("/api/orgs/globex/onboarding", &session)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let step = &doc["steps"][3];
+    assert_eq!(step["id"], "settings");
+    assert_eq!(step["status"], "done");
+    assert_eq!(step.get("warning"), None);
+    let globex_tenant = h.state.tenants.get("globex").unwrap().unwrap();
+    assert_eq!(globex_tenant.org_id, globex.id);
 }
 
 #[tokio::test]
