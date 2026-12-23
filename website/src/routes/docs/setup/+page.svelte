@@ -65,9 +65,9 @@
 	</li>
 	{#if !PREVIEW}
 		<li>
-			<strong>Start the {TRIAL_MONTHS}-month free trial</strong>, with one click and no card, if the organisation has
-			more than {FREE_MEMBER_LIMIT} members. Smaller
-			organisations and personal accounts are free, and the checklist has no step for them. See
+			<strong>Start the {TRIAL_MONTHS}-month free trial</strong>, with one click and no card, if the
+			organisation has more than {FREE_MEMBER_LIMIT} members. Smaller organisations and personal accounts are free,
+			and the checklist has no step for them. See
 			<a href="/pricing">pricing</a>.
 		</li>
 	{/if}
