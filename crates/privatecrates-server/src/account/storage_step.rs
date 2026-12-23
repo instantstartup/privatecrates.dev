@@ -4,9 +4,9 @@
 use super::{STORAGE_REPO_NAME, Step};
 use crate::github::{Organization, Repo};
 
-/// The most repositories whose tree is read to find one holding `privatecrates.toml`, one GitHub call each, on
+/// The most repositories whose root is read to find one holding `privatecrates.toml`, one GitHub call each, on
 /// every view of the checklist. An App that sees more is matched by repository name alone.
-pub(super) const LOOKALIKE_TREE_CHECKS: usize = 10;
+pub(super) const LOOKALIKE_ROOT_CHECKS: usize = 10;
 
 /// The storage App, as the checklist knows it.
 pub(super) enum StorageApp {
@@ -110,10 +110,10 @@ fn named_storage(repo: &Repo) -> bool {
     repo.name.eq_ignore_ascii_case(STORAGE_REPO_NAME)
 }
 
-/// The repositories whose tree to read for [`lookalike`]: none past [`LOOKALIKE_TREE_CHECKS`], and none already
+/// The repositories whose root to read for [`lookalike`]: none past [`LOOKALIKE_ROOT_CHECKS`], and none already
 /// named like the storage repository.
 pub(super) fn settings_checks(repos: &[Repo]) -> Vec<&Repo> {
-    if repos.len() > LOOKALIKE_TREE_CHECKS {
+    if repos.len() > LOOKALIKE_ROOT_CHECKS {
         return Vec::new();
     }
     repos.iter().filter(|repo| !named_storage(repo)).collect()
@@ -293,15 +293,15 @@ mod tests {
     }
 
     #[test]
-    fn trees_are_read_for_at_most_ten_repositories_not_named_like_storage() {
+    fn roots_are_read_for_at_most_ten_repositories_not_named_like_storage() {
         let names = |n: u64| -> Vec<Repo> {
             (0..n)
                 .map(|id| repo(id, if id == 0 { "crates-store" } else { "other" }))
                 .collect()
         };
-        let ten = names(LOOKALIKE_TREE_CHECKS as u64);
+        let ten = names(LOOKALIKE_ROOT_CHECKS as u64);
         let checked: Vec<u64> = settings_checks(&ten).iter().map(|r| r.id).collect();
         assert_eq!(checked, (1..10).collect::<Vec<_>>());
-        assert!(settings_checks(&names(LOOKALIKE_TREE_CHECKS as u64 + 1)).is_empty());
+        assert!(settings_checks(&names(LOOKALIKE_ROOT_CHECKS as u64 + 1)).is_empty());
     }
 }
