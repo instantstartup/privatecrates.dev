@@ -3,6 +3,7 @@
 #
 # crates/privatecrates-server is a workspace of its own, outside the root one, with its own steps. They run on any
 # change under crates, as the server builds the root crates by path and its end-to-end tests build the client tools.
+# Every Rust step with a `when_changed` lists mise.toml too: it pins the toolchain they build with.
 
 [[keel.steps.gate]]
 run = ["cargo", "fmt", "--all", "--check"]
@@ -29,7 +30,7 @@ builds = "nothing"
 [[keel.steps.gate]]
 run = ["cargo", "fmt", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--check"]
 builds = "nothing"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml", "mise.toml"]
 
 [[keel.steps.gate]]
 run = [
@@ -37,12 +38,12 @@ run = [
   "-D", "warnings",
 ]
 builds = "cargo"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml", "mise.toml"]
 
 [[keel.steps.gate]]
 run = ["cargo", "nextest", "run", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked"]
 builds = "nextest"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml", "mise.toml"]
 
 [[keel.steps.gate]]
 run = ["sh", "scripts/pnpm.sh", "website", "check", "lint", "build"]
@@ -64,7 +65,7 @@ yields = ["Cargo.lock"]
 [[keel.steps.check]]
 run = ["cargo", "deny", "--locked", "check"]
 builds = "nothing"
-when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml"]
+when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml", "mise.toml"]
 
 [[keel.steps.check]]
 run = ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
@@ -78,7 +79,7 @@ builds = "nextest"
 run = ["cargo", "tree", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--workspace", "--depth", "0", "-q"]
 builds = "nothing"
 yields = ["crates/privatecrates-server/Cargo.lock"]
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml", "mise.toml"]
 
 # The server's half of CI's dependency job. It runs offline: it reads the advisory database the root deny step
 # fetched and the crates the server's tree step above fetched, both earlier in this file.
@@ -88,7 +89,7 @@ run = [
   "deny.toml", "check",
 ]
 builds = "nothing"
-when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml"]
+when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml", "mise.toml"]
 
 [[keel.steps.check]]
 run = [
@@ -96,12 +97,12 @@ run = [
   "-D", "warnings",
 ]
 builds = "cargo"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml", "mise.toml"]
 
 [[keel.steps.check]]
 run = ["cargo", "nextest", "run", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked"]
 builds = "nextest"
-when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml", "mise.toml"]
 
 [[keel.steps.check]]
 run = ["sh", "scripts/pnpm.sh", "website", "check", "lint", "build"]
