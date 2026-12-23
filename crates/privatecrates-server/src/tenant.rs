@@ -483,7 +483,7 @@ impl Tenants {
             .buffer_unordered(TENANT_CONCURRENCY)
             .collect()
             .await;
-        let mut found = HashMap::new();
+        let mut found: HashMap<String, Arc<Tenant>> = HashMap::new();
         for (storage, result) in loaded {
             match result {
                 Ok(tenant) => {
