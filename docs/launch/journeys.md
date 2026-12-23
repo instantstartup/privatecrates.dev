@@ -126,8 +126,7 @@ field and **Start 3-month free trial** (`TrialForm.svelte`; test
 (`Standing::Lapsed` in `billing.rs` `standing`).
 
 **Waits:**
-- each return to the tab: one checklist reload, a handful of GitHub calls (`onboarding_doc`; more while the storage
-  App sees several repositories, at most `LOOKALIKE_ROOT_CHECKS` = 10 root reads);
+- each return to the tab: one checklist reload (`onboarding_doc`);
 - **Create registry**: one commit through the storage App, then `discover()`;
 - an admin who is not an organisation owner: GitHub turns the install into a request to the owners, and the
   checklist waits on them with no deadline (the page says "it needs an organisation owner").
