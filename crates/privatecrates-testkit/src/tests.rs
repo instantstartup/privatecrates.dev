@@ -1,9 +1,11 @@
 //! The fake answered through its HTTP routes, as the services under test call it.
 
+use std::time::Duration;
+
 use base64::Engine;
 use serde_json::{Value, json};
 
-use crate::{FakeGitHub, Org, STORAGE_APP_ID, StorageSelection};
+use crate::{FakeGitHub, Org, STORAGE_APP_ID, StorageSelection, ratelimit::Principal};
 
 /// An App JWT for `app`: the fake reads its `iss` claim without checking the signature.
 fn app_jwt(app: u64) -> String {
@@ -40,6 +42,58 @@ async fn get_json(fake: &FakeGitHub, path: &str, token: &str) -> Value {
     let response = get(fake, path, token).await;
     assert_eq!(response.status(), 200, "GET {path}");
     response.json().await.expect("a JSON answer")
+}
+
+fn header<'r>(response: &'r reqwest::Response, name: &str) -> &'r str {
+    response.headers()[name].to_str().expect("a text header")
+}
+
+#[tokio::test]
+async fn an_installation_past_its_hourly_budget_is_refused_until_the_hour_resets() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    fake.set_allowance(2, 5_000);
+
+    let mut resets = Vec::new();
+    for (remaining, used) in [("1", "4999"), ("0", "5000")] {
+        let response = get(&fake, "/installation/repositories", &token).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(header(&response, "x-ratelimit-limit"), "5000");
+        assert_eq!(header(&response, "x-ratelimit-remaining"), remaining);
+        assert_eq!(header(&response, "x-ratelimit-used"), used);
+        resets.push(header(&response, "x-ratelimit-reset").to_owned());
+    }
+
+    let refused = get(&fake, "/installation/repositories", &token).await;
+    assert_eq!(refused.status(), 403);
+    assert_eq!(header(&refused, "x-ratelimit-remaining"), "0");
+    resets.push(header(&refused, "x-ratelimit-reset").to_owned());
+    assert_eq!(resets[0], resets[1]);
+    assert_eq!(resets[1], resets[2], "the refusal names the hour's reset");
+    let body: Value = refused.json().await.expect("a JSON answer");
+    assert_eq!(
+        body["message"],
+        format!(
+            "API rate limit exceeded for installation ID {}.",
+            org.storage_installation
+        )
+    );
+
+    fake.advance_clock(Duration::from_secs(3_600));
+    let response = get(&fake, "/installation/repositories", &token).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(header(&response, "x-ratelimit-remaining"), "4999");
+    let reset: u64 = header(&response, "x-ratelimit-reset")
+        .parse()
+        .expect("seconds");
+    let first: u64 = resets[0].parse().expect("seconds");
+    assert!(reset >= first + 3_600, "a new hour: {reset} after {first}");
+
+    assert_eq!(
+        fake.calls_by(&Principal::Installation(org.storage_installation)),
+        4
+    );
 }
 
 async fn repository_ids(fake: &FakeGitHub, token: &str) -> Vec<u64> {

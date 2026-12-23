@@ -124,18 +124,18 @@ async fn a_low_allowance_is_warned_about_before_it_runs_out() {
     let body: serde_json::Value = h.publish(&second, &token).await.json().await.unwrap();
     assert_eq!(body["warnings"]["other"], serde_json::json!([]));
 
-    // 400 of 5,000 left: 92% used.
-    h.fake.set_allowance(400, 5_000);
+    // 420 of 5,000 left, less each call the publish makes: 92% used.
+    h.fake.set_allowance(420, 5_000);
     let third = Crate::new("story_engine", "0.3.0", "acme/story-engine");
     let token = h.publish_token("acme/story-engine", repo, "release.yml", &third);
     let body: serde_json::Value = h.publish(&third, &token).await.json().await.unwrap();
     let warning = body["warnings"]["other"][0].as_str().unwrap().to_owned();
-    assert!(
-        warning.starts_with(
-            "acme has used 92% of its hourly GitHub API allowance (400 of 5000 calls left until"
-        ),
-        "{warning}"
-    );
+    let left: u64 = warning
+        .strip_prefix("acme has used 92% of its hourly GitHub API allowance (")
+        .and_then(|rest| rest.split_once(" of 5000 calls left until"))
+        .and_then(|(n, _)| n.parse().ok())
+        .unwrap_or_else(|| panic!("{warning}"));
+    assert!(left < 420, "{warning}");
     assert!(warning.contains(&h.apex("/docs/setup#limits")), "{warning}");
 
     // The account page says the same.
@@ -149,7 +149,7 @@ async fn a_low_allowance_is_warned_about_before_it_runs_out() {
         .await
         .unwrap();
     let allowance = &doc["orgs"][0]["tenant"]["github_allowance"];
-    assert_eq!(allowance["remaining"], 400);
+    assert!(allowance["remaining"].as_u64().unwrap() <= left);
     assert_eq!(allowance["limit"], 5_000);
     assert_eq!(allowance["running_low"], true);
 }

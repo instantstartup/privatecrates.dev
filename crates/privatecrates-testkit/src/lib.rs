@@ -2,7 +2,8 @@
 //!
 //! It models what the design depends on: installation and user permissions, SAML SSO refusals, blob shas and
 //! optimistic concurrency on file writes, draft and immutable releases with asset digests, signed download
-//! redirects, and Actions OIDC tokens.
+//! redirects, Actions OIDC tokens, and GitHub's REST rate limits per installation and user token (see
+//! [`ratelimit`]).
 
 // Handlers return ready-made error responses; their size does not matter in a test fake.
 #![allow(clippy::result_large_err)]
@@ -11,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     net::SocketAddr,
     sync::{Arc, Mutex, MutexGuard},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -30,11 +31,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 mod messages;
+pub mod ratelimit;
 pub mod stripe;
 #[cfg(test)]
 mod tests;
 
 pub use messages::{assert_next_steps, next_step};
+use ratelimit::{Admit, RateLimits};
 
 /// An RSA key generated for this test run: never written to disk or committed, so there is no key to leak or to
 /// trip secret scanners.
@@ -208,8 +211,8 @@ struct World {
     calls: Vec<String>,
     /// Answers to give instead of the real ones, to the next requests whose path contains the pattern.
     faults: Vec<Fault>,
-    /// The rate-limit allowance every answer reports, as `(remaining, limit)`.
-    allowance: Option<(u64, u64)>,
+    /// How far tests have moved the fake's clock past the time since it started.
+    clock_offset: Duration,
     /// Requests whose path contains the pattern take this long to answer, as large uploads do.
     delays: Vec<(String, std::time::Duration)>,
     /// Apps whose JWTs are refused, as GitHub refuses a JWT signed with the wrong key or for the wrong App ID.
@@ -292,6 +295,11 @@ impl World {
 #[derive(Clone)]
 pub struct FakeGitHub {
     world: Arc<Mutex<World>>,
+    /// Locked after `world` when both are held, never before it.
+    limits: Arc<Mutex<RateLimits>>,
+    started: Instant,
+    /// Unix seconds when the fake's clock read zero.
+    started_unix: u64,
     pub url: String,
 }
 
@@ -309,7 +317,13 @@ impl FakeGitHub {
             .await
             .expect("bind the fake GitHub");
         let url = format!("http://{}", listener.local_addr().expect("local address"));
-        let fake = Self { world, url };
+        let fake = Self {
+            world,
+            limits: Arc::default(),
+            started: Instant::now(),
+            started_unix: now(),
+            url,
+        };
         let app = router(fake.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
         fake
@@ -317,6 +331,16 @@ impl FakeGitHub {
 
     fn world(&self) -> MutexGuard<'_, World> {
         self.world.lock().expect("fake GitHub lock")
+    }
+
+    /// The fake's clock: the time since it started, plus what tests moved it on by.
+    fn clock(&self, w: &World) -> Duration {
+        self.started.elapsed() + w.clock_offset
+    }
+
+    /// Unix seconds at `at` on the fake's clock.
+    fn unix(&self, at: Duration) -> u64 {
+        self.started_unix + whole_secs(at)
     }
 
     /// Adds an organisation that has installed both Apps, with a storage repository containing `privatecrates.toml`.
@@ -676,10 +700,21 @@ impl FakeGitHub {
         self.world().delays.push((path_part.into(), delay));
     }
 
-    /// Every answer from now on reports this much of the hourly allowance left, as GitHub's `x-ratelimit-*`
-    /// headers do.
+    /// From now on every installation and user token has `limit` calls an hour, with `remaining` of them left in its
+    /// current hour; each call then spends one, as GitHub's `x-ratelimit-*` headers report.
     pub fn set_allowance(&self, remaining: u64, limit: u64) {
-        self.world().allowance = Some((remaining, limit));
+        let now = self.clock(&self.world());
+        ratelimit::lock(&self.limits).set_budget(remaining, limit, now);
+    }
+
+    /// Moves the fake's clock on, as time passing would: rate-limit hours and minutes end by it.
+    pub fn advance_clock(&self, by: Duration) {
+        self.world().clock_offset += by;
+    }
+
+    /// The calls counted against `principal` so far, those its rate limits refused included.
+    pub fn calls_by(&self, principal: &ratelimit::Principal) -> u64 {
+        ratelimit::lock(&self.limits).calls_by(principal)
     }
 
     /// Refuses every JWT of the App with this ID from now on, or accepts them again.
@@ -838,6 +873,8 @@ struct Web {
     memberships: HashMap<u64, Vec<(u64, String)>>,
     /// Web flow code → the user token it exchanges for.
     codes: HashMap<String, String>,
+    /// Organisation ID → the IDs of the users added with [`FakeGitHub::add_member`], written with `memberships`.
+    members: HashMap<u64, HashSet<u64>>,
     /// Organisation ID → members beyond the users added with [`FakeGitHub::add_member`].
     other_members: HashMap<u64, u64>,
     /// Organisation ID → the repositories its storage App installation was given, when not its storage repository.
@@ -940,6 +977,7 @@ impl FakeGitHub {
             .entry(user)
             .or_default()
             .push((org.id, role.into()));
+        w.web.members.entry(org.id).or_default().insert(user);
     }
 
     /// Another token of the same kind for the same user, as when they sign in on a second device.
@@ -1209,11 +1247,15 @@ fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "message": message }))).into_response()
 }
 
-fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
-    let token = headers
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
+}
+
+fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
+    let token = bearer(headers)
         .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Requires authentication"))?;
     if let Some(&installation) = w.installation_tokens.get(token) {
         return Ok(Principal::Installation(installation));
@@ -1253,6 +1295,86 @@ fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
         }
     }
     Err(error(StatusCode::UNAUTHORIZED, "Bad credentials"))
+}
+
+/// A request GitHub counts against a principal's rate limits.
+struct Counted {
+    principal: ratelimit::Principal,
+    hourly: u64,
+    /// The kind and ID GitHub names when the hour's budget is spent.
+    account: (&'static str, u64),
+}
+
+/// What a request counts against: its installation or user token. App JWTs and unauthenticated requests count
+/// against nothing, as on GitHub; a token the fake refuses is answered by its handler, uncounted.
+fn counted(w: &World, headers: &HeaderMap) -> Option<Counted> {
+    let token = bearer(headers)?;
+    match principal(w, headers).ok()? {
+        Principal::Installation(i) => {
+            let users = installation_app(w, i).map_or(0, |(_, org)| {
+                let added = w.web.members.get(&org.id).map_or(0, HashSet::len) as u64;
+                added
+                    + w.web
+                        .other_members
+                        .get(&org.id)
+                        .copied()
+                        .unwrap_or_default()
+            });
+            Some(Counted {
+                principal: ratelimit::Principal::Installation(i),
+                hourly: ratelimit::installation_limit(installation_repos(w, i).len() as u64, users),
+                account: ("installation", i),
+            })
+        }
+        Principal::User(user) => Some(Counted {
+            principal: ratelimit::Principal::UserToken(token.to_owned()),
+            hourly: ratelimit::USER_TOKEN_LIMIT,
+            account: ("user", user.id),
+        }),
+        Principal::App(_) => None,
+    }
+}
+
+/// Whole seconds, rounded up.
+fn whole_secs(d: Duration) -> u64 {
+    d.as_secs() + u64::from(d.subsec_nanos() > 0)
+}
+
+/// GitHub's `x-ratelimit-*` headers, where the answer does not already carry them.
+fn write_allowance(headers: &mut HeaderMap, limit: u64, remaining: u64, used: u64, reset: u64) {
+    for (name, value) in [
+        ("x-ratelimit-limit", limit),
+        ("x-ratelimit-remaining", remaining),
+        ("x-ratelimit-used", used),
+        ("x-ratelimit-reset", reset),
+    ] {
+        headers.entry(name).or_insert(value.into());
+    }
+}
+
+/// GitHub's answer to a request its rate limits refuse.
+fn refusal(fake: &FakeGitHub, (kind, id): (&str, u64), admit: Admit) -> Option<Response> {
+    match admit {
+        Admit::Allowed { .. } => None,
+        Admit::Primary { limit, reset_at } => {
+            let mut response = error(
+                StatusCode::FORBIDDEN,
+                &format!("API rate limit exceeded for {kind} ID {id}."),
+            );
+            write_allowance(response.headers_mut(), limit, 0, limit, fake.unix(reset_at));
+            Some(response)
+        }
+        Admit::Secondary { retry_after } => {
+            let mut response = error(
+                StatusCode::FORBIDDEN,
+                "You have exceeded a secondary rate limit",
+            );
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, whole_secs(retry_after).max(1).into());
+            Some(response)
+        }
+    }
 }
 
 fn installation_app(w: &World, installation: u64) -> Option<(u64, &Org)> {
@@ -1413,22 +1535,36 @@ async fn record_call(
     next: axum::middleware::Next,
 ) -> Response {
     let call = format!("{} {}", request.method(), request.uri().path());
-    let (fault, allowance, delay) = {
+    let (allowed, fault, delay) = {
         let mut w = fake.world();
         w.calls.push(call);
+        let mut allowed = None;
+        if let Some(counted) = counted(&w, request.headers()) {
+            let (admit, in_flight) = RateLimits::admit_shared(
+                &fake.limits,
+                counted.principal,
+                counted.hourly,
+                request.method(),
+                fake.clock(&w),
+            );
+            if let Some(refused) = refusal(&fake, counted.account, admit) {
+                return refused;
+            }
+            allowed = Some((admit, in_flight));
+        }
         let path = request.uri().path();
         let delay = w
             .delays
             .iter()
             .filter(|(part, _)| path.contains(part.as_str()))
             .map(|(_, d)| *d)
-            .sum::<std::time::Duration>();
+            .sum::<Duration>();
         let fault = w
             .faults
             .iter()
             .position(|f| path.contains(&f.path_part))
             .map(|i| w.faults.remove(i));
-        (fault, w.allowance, delay)
+        (allowed, fault, delay)
     };
     tokio::time::sleep(delay).await;
     let mut response = match fault {
@@ -1444,15 +1580,24 @@ async fn record_call(
         }
         None => next.run(request).await,
     };
-    if let Some((remaining, limit)) = allowance {
-        let headers = response.headers_mut();
-        headers
-            .entry("x-ratelimit-remaining")
-            .or_insert(remaining.into());
-        headers.entry("x-ratelimit-limit").or_insert(limit.into());
-        headers
-            .entry("x-ratelimit-reset")
-            .or_insert((now() + 3600).into());
+    // The request stays in flight until its answer is made, and its guard dropped with `allowed` below.
+    if let Some((
+        Admit::Allowed {
+            limit,
+            remaining,
+            used,
+            reset_at,
+        },
+        _in_flight,
+    )) = allowed
+    {
+        write_allowance(
+            response.headers_mut(),
+            limit,
+            remaining,
+            used,
+            fake.unix(reset_at),
+        );
     }
     response
 }
