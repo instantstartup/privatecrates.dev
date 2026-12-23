@@ -16,7 +16,7 @@ use crate::{
     github::GitHubError,
     oidc::OidcError,
     records::RecordsError,
-    tenant::{NotDiscovered, TenantError},
+    tenant::{NotDiscovered, RefreshError},
 };
 
 #[derive(Debug, Error, Diagnostic)]
@@ -747,18 +747,11 @@ impl From<NotDiscovered> for ApiError {
     }
 }
 
-impl From<TenantError> for ApiError {
-    fn from(e: TenantError) -> Self {
+impl From<RefreshError> for ApiError {
+    fn from(e: RefreshError) -> Self {
         match e {
-            TenantError::GitHub { source } => source.into(),
-            TenantError::StorageRepositories { .. } => {
-                Self::internal("the storage App is not on exactly one repository")
-            }
-            TenantError::NoSettings => Self::internal("privatecrates.toml is missing"),
-            TenantError::Invalid { .. } => Self::internal("a storage file is invalid"),
-            TenantError::NotUtf8 { .. } => Self::internal("a storage file is not UTF-8"),
-            TenantError::InvalidSettings { .. } => Self::internal("privatecrates.toml is invalid"),
-            TenantError::Truncated => Self::internal("the storage tree is too large to list"),
+            RefreshError::GitHub { source } => source.into(),
+            RefreshError::Truncated => Self::internal("the storage tree is too large to list"),
         }
     }
 }
