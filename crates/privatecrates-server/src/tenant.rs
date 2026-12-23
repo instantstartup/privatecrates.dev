@@ -398,13 +398,13 @@ async fn blob(
     blobs: &BlobCache,
     sha: &str,
 ) -> Result<Bytes, GitHubError> {
-    if let Some(content) = blobs.get(sha).await {
-        return Ok(content);
-    }
-    let token = tenant.storage_token(gh).await?;
-    let content = gh.blob(&token, &tenant.storage_repo, sha).await?;
-    blobs.insert(sha.to_owned(), content.clone()).await;
-    Ok(content)
+    blobs
+        .try_get_with(sha.to_owned(), async {
+            let token = tenant.storage_token(gh).await?;
+            gh.blob(&token, &tenant.storage_repo, sha).await
+        })
+        .await
+        .map_err(Arc::unwrap_or_clone)
 }
 
 fn parse_owner(content: &[u8]) -> Result<Owner, TenantError> {

@@ -619,25 +619,24 @@ impl GitHub {
         struct TokenResponse {
             token: String,
         }
-        if let Some(token) = self.installation_tokens.get(&(kind, installation_id)).await {
-            return Ok(token);
-        }
-        let jwt = self.app(kind).jwt()?;
-        let response: TokenResponse = app_json(
-            kind,
-            self.request(
-                Method::POST,
-                &format!("/app/installations/{installation_id}/access_tokens"),
-                &jwt,
-            )
-            .send_via(self)
-            .await?,
-        )
-        .await?;
         self.installation_tokens
-            .insert((kind, installation_id), response.token.clone())
-            .await;
-        Ok(response.token)
+            .try_get_with((kind, installation_id), async {
+                let jwt = self.app(kind).jwt()?;
+                let response: TokenResponse = app_json(
+                    kind,
+                    self.request(
+                        Method::POST,
+                        &format!("/app/installations/{installation_id}/access_tokens"),
+                        &jwt,
+                    )
+                    .send_via(self)
+                    .await?,
+                )
+                .await?;
+                Ok::<_, GitHubError>(response.token)
+            })
+            .await
+            .map_err(Arc::unwrap_or_clone)
     }
 
     /// An App's installation on an organisation, if it is installed there.
