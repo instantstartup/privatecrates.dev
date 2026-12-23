@@ -1,12 +1,33 @@
 //! Installing our client tools in GitHub Actions: the prebuilt binary from this version's release, checked against
-//! the release's checksums and GitHub's build attestation before it runs. No third-party action, and seconds rather
-//! than the minutes `cargo install` takes to compile.
+//! the release's checksums and GitHub's build attestation before it runs, in seconds rather than the minutes
+//! `cargo install` takes to compile. Workflows install with our composite action pinned by commit
+//! ([`ci_action_step`]), which runs the same check as [`ci_step`]; `ci_step` is that check as plain shell, for
+//! organisations that allow no third-party actions.
 
 /// The repository whose releases carry the binaries, and whose release workflow attests them.
 pub const RELEASE_REPO: &str = "instantstartup/privatecrates.dev";
 
+/// Our composite action that installs a client tool (`actions/install/action.yml` in [`RELEASE_REPO`]).
+pub const INSTALL_ACTION: &str = "instantstartup/privatecrates.dev/actions/install";
+
+/// The commit of [`RELEASE_REPO`] that workflows pin [`INSTALL_ACTION`] to: a full sha, never a tag, so the script
+/// that runs is the one readable at that commit. website/src/lib/snippets.ts mirrors it.
+pub const INSTALL_ACTION_SHA: &str = "cb8da98f2535ef715b2d714981020741d498484c";
+
 /// A workflow step, indented for a job's `steps:`, that installs `binary` at this version into `~/.cargo/bin` on a
-/// Linux runner (x86_64 or aarch64).
+/// Linux runner with [`INSTALL_ACTION`] pinned to [`INSTALL_ACTION_SHA`].
+pub fn ci_action_step(binary: &str) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!(
+        r#"      - name: Install {binary} {version} (checksummed and attested)
+        uses: {INSTALL_ACTION}@{INSTALL_ACTION_SHA} # actions/install, 2026-12-23
+        with: {{ tool: {binary}, version: "{version}" }}
+"#
+    )
+}
+
+/// A workflow step, indented for a job's `steps:`, that installs `binary` at this version into `~/.cargo/bin` on a
+/// Linux runner (x86_64 or aarch64), as plain shell.
 pub fn ci_step(binary: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
     format!(
@@ -29,6 +50,23 @@ pub fn ci_step(binary: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_action_step_pins_the_action_by_full_sha_and_this_version() {
+        assert_eq!(INSTALL_ACTION_SHA.len(), 40);
+        assert!(
+            INSTALL_ACTION_SHA
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        );
+        let step = ci_action_step("cargo-credential-privatecrates");
+        assert!(step.contains(&format!(
+            "uses: instantstartup/privatecrates.dev/actions/install@{INSTALL_ACTION_SHA}"
+        )));
+        assert!(step.contains("tool: cargo-credential-privatecrates"));
+        assert!(step.contains(&format!("version: \"{}\"", env!("CARGO_PKG_VERSION"))));
+        assert!(!step.contains("@v"), "{step}");
+    }
 
     #[test]
     fn the_step_pins_this_version_and_checks_the_download() {
