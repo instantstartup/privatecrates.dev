@@ -506,12 +506,12 @@ mod tests {
             let mut hours: HashMap<(Principal, Duration), (u64, Duration)> = HashMap::new();
             for _ in 0..2_000 {
                 let roll = next(&mut state);
-                if roll % 4 == 0 {
+                if roll.is_multiple_of(4) {
                     now += secs(next(&mut state) % 900);
                     continue;
                 }
                 let principal = &principals[(roll >> 8) as usize % principals.len()];
-                let method = if roll % 3 == 0 {
+                let method = if roll.is_multiple_of(3) {
                     Method::POST
                 } else {
                     Method::GET
