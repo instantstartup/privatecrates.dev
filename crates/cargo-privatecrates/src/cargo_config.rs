@@ -16,6 +16,7 @@ use toml_edit::{DocumentMut, Value};
 use crate::init::is_privatecrates_provider;
 
 /// A registry configured with the credential provider.
+#[derive(Debug)]
 pub struct Registry {
     pub name: String,
     /// The base URL, e.g. `https://acme.privatecrates.dev`.
