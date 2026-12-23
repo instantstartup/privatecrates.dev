@@ -29,8 +29,9 @@ What the walk found, one line each, with the code or page that shows it; each is
 3. **Resolved: `cargo privatecrates setup`'s note on terms not accepted** said the registry keeps working even for an
    organisation over the free limit, whose registry `billing::terms_not_accepted` stops. When the plan step is to do,
    it now points at that step instead and claims nothing about what works (`terms_pending` in
-   `crates/cargo-privatecrates/src/account.rs`). The step's detail does not yet say what the registry can still do
-   (billing off, inside the read grace period, or lapsed).
+   `crates/cargo-privatecrates/src/account.rs`). The step's detail says what the registry can still do (it keeps
+   working with billing off; builds read until a date inside the read grace period; it has stopped once lapsed), then
+   what to do (`inactive_standing` in the server's `account.rs`).
 4. **Resolved: `cargo privatecrates doctor` read only the project's `.cargo/config.toml`**, while `/docs/setup` also
    offers `~/.cargo/config.toml`. It now reads Cargo's configuration files as Cargo does (`cargo_config.rs`).
 5. **Resolved: `doctor` without `--crate` failed a project that only consumes crates**, on "no workflow runs cargo
