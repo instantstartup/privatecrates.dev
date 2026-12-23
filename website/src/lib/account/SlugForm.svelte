@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { api, ApiError, type Onboarding, type Terms } from '$lib/api';
 	import ErrorNotice from './ErrorNotice.svelte';
 	import TermsCheckbox from './TermsCheckbox.svelte';
@@ -50,6 +50,7 @@
 	const waitingForTerms = $derived(!!terms && !accepted);
 	let saving = $state(false);
 	let error = $state<ApiError | null>(null);
+	let input: HTMLInputElement | undefined = $state();
 
 	const domain = baseDomain();
 
@@ -66,7 +67,13 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		touched = true;
-		if (problem || waitingForTerms) return;
+		if (problem) {
+			// Focus once the problem is shown, so a screen reader reads it with the field.
+			await tick();
+			input?.focus();
+			return;
+		}
+		if (waitingForTerms) return;
 		saving = true;
 		error = null;
 		try {
@@ -97,9 +104,10 @@
 			maxlength="63"
 			required
 			bind:value={slug}
+			bind:this={input}
 			onblur={() => (touched = true)}
 			aria-invalid={touched && problem ? 'true' : undefined}
-			aria-describedby="slug-hint-{org}{touched && problem ? ` slug-problem-{org}` : ''}"
+			aria-describedby="slug-hint-{org}{touched && problem ? ` slug-problem-${org}` : ''}"
 		/>
 		{#if touched && problem}
 			<p class="problem" id="slug-problem-{org}">{problem}</p>

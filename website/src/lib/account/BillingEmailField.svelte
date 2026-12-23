@@ -30,6 +30,13 @@
 	const problem = $derived(missingBillingEmail(email));
 	const serverProblem = $derived(error?.errors.find((e) => e.code === 'billing::email_invalid') ?? null);
 	const invalid = $derived((touched && !!problem) || !!serverProblem);
+
+	let input: HTMLInputElement | undefined = $state();
+
+	/** Moves focus to the field, for a form that refused to submit because of it. */
+	export function focus() {
+		input?.focus();
+	}
 </script>
 
 <div class="field">
@@ -47,6 +54,7 @@
 		spellcheck="false"
 		required
 		bind:value={email}
+		bind:this={input}
 		oninput={() => {
 			if (serverProblem) onedit();
 		}}
