@@ -138,18 +138,6 @@ builds = "cargo"
 run = ["cargo", "nextest", "run", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked"]
 builds = "nextest"
 
-# Temporary: reads the public pages docs/scaling.md cites.
-[[keel.steps.generate]]
-run = [
-  "sh", "-c",
-  "f() { curl -sSL -m 40 -A 'docs-reader' -o \"$1\" -w \"$1 %{http_code} %{size_download}\\n\" \"$2\" >> pages-status.txt 2>&1; :; }; rm -f pages-status.txt; f page-github-limits.md 'https://docs.github.com/api/article/body?pathname=/en/rest/using-the-rest-api/rate-limits-for-the-rest-api'; f page-railway-plans.html 'https://docs.railway.com/reference/pricing/plans'; f page-railway-pricing.html 'https://railway.com/pricing'; f page-railway-plans.md 'https://docs.railway.com/pricing/plans.md'; f page-railway-healthchecks.html 'https://docs.railway.com/reference/healthchecks'; for p in page-railway-plans.html page-railway-pricing.html page-railway-healthchecks.html; do sed -e 's/<script[^>]*>[^<]*<\\/script>//g' -e 's/<[^>]*>/\\n/g' \"$p\" | grep -v '^[[:space:]]*$' | cut -c1-400 > \"$p.txt\"; done; date -u +%F >> pages-status.txt",
-]
-builds = "nothing"
-yields = [
-  "pages-status.txt", "page-github-limits.md", "page-railway-plans.md", "page-railway-plans.html.txt",
-  "page-railway-pricing.html.txt", "page-railway-healthchecks.html.txt",
-]
-
 # The dev branch's own build, which each lane's build starts from.
 [[keel.steps.root]]
 run = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
