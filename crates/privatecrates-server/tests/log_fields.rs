@@ -60,8 +60,8 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The names in `source`'s `log::<level>!(` calls, each with its 1-based line: a key-value field's key in
-/// [`BANNED`], and a message's `{capture}` or a positional argument (its last field, as `slug` in `tenant.slug`) that
-/// [`holds_a_name`].
+/// [`BANNED`], and a field's value, a message's `{capture}` or a positional argument (its last field, as `slug` in
+/// `tenant.slug`) that [`holds_a_name`].
 fn banned_fields(source: &str) -> Vec<(usize, &str)> {
     let mut found = Vec::new();
     let mut rest = 0;
@@ -96,6 +96,12 @@ fn banned_fields(source: &str) -> Vec<(usize, &str)> {
             if is_field {
                 if BANNED.contains(&key) {
                     found.push((line(at), key));
+                }
+                let value = after.split_once('=').map_or("", |(_, value)| value.trim());
+                if let Some(last) = positional(value)
+                    && holds_a_name(last)
+                {
+                    found.push((line(at), last));
                 }
             } else if let Some(last) = positional(text)
                 && holds_a_name(last)
@@ -186,7 +192,7 @@ fn banned_fields_flags_names_and_passes_ids() {
         (r#"log::warn!(org:% = x; "m");"#, &[(1, "org")]),
         (
             r#"log::warn!(tenant:% = t.slug, error:% = e; "m");"#,
-            &[(1, "tenant")],
+            &[(1, "tenant"), (1, "slug")],
         ),
         (
             r#"log::info!(by:? = u, slug = s; "m");"#,
@@ -211,9 +217,15 @@ fn banned_fields_flags_names_and_passes_ids() {
         (r#"log::info!("{{name}} {} {0}", count);"#, &[]),
         (r#"log::warn!("{app} refused: {}", e.kind());"#, &[]),
         (r#"log::info!(target: "x", "m {}", n);"#, &[]),
+        (r#"log::info!(what:% = krate; "m");"#, &[(1, "krate")]),
+        (
+            r#"log::warn!(owner:% = repo.owner.login; "m");"#,
+            &[(1, "login")],
+        ),
+        (r#"log::info!(org_id = tenant.org_id; "m");"#, &[]),
         (
             "let x = 1;\nlog::error!(\n    wait = w,\n    krate:% = name;\n    \"m\"\n);",
-            &[(4, "krate")],
+            &[(4, "krate"), (4, "name")],
         ),
         (
             "log::info!(\"one\");\nlog::warn!(login:% = l; \"two\");",
