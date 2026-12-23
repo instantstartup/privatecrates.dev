@@ -208,14 +208,14 @@ impl fmt::Display for Report {
 pub fn run(dir: &Path, options: &Options<'_>) -> Result<(Report, Staged), Error> {
     if !privatecrates_common::slug_is_valid(options.slug) {
         return Err(Error::Invalid(format!(
-            "`{}` is not a registry name: 1 to 63 lowercase letters, digits or hyphens",
+            "`{}` is not a registry name; choose 1 to 63 lowercase letters, digits or hyphens",
             options.slug
         )));
     }
     let name = options.workflow_name;
     if !(name.ends_with(".yml") || name.ends_with(".yaml")) || name.contains(['/', '\\']) {
         return Err(Error::Invalid(format!(
-            "`{name}` is not a workflow file name such as publish.yml"
+            "`{name}` is not a workflow file name; choose one such as publish.yml"
         )));
     }
     let mut warnings = Vec::new();
@@ -313,9 +313,9 @@ fn edit_toml(
         .as_deref()
         .unwrap_or_default()
         .parse::<DocumentMut>()
-        .map_err(|source| Error::Toml {
+        .map_err(|error| Error::Toml {
             path: path.to_owned(),
-            source,
+            error,
         })?;
     let Some(detail) = edit(&mut doc)? else {
         return Ok(Change {

@@ -39,9 +39,7 @@ pub struct StartedLogin {
 
 /// Where a started sign-in waits for `login --finish`, by domain. Written only by this user (mode 0600 on Unix).
 fn pending_path() -> Result<std::path::PathBuf, Error> {
-    Ok(privatecrates_auth::store::config_dir()
-        .map_err(|e| Error::Invalid(e.to_string()))?
-        .join("pending-login.json"))
+    Ok(privatecrates_auth::store::config_dir()?.join("pending-login.json"))
 }
 
 fn read_pending() -> Result<std::collections::BTreeMap<String, device::Started>, Error> {
@@ -182,9 +180,9 @@ impl Api {
             request
                 .bearer_auth(&self.token)
                 .send()
-                .map_err(|source| Error::Unreachable {
+                .map_err(|error| Error::Unreachable {
                     url: url.clone(),
-                    source,
+                    error,
                 })?;
         let status = response.status();
         let body: Value = response.json().unwrap_or(Value::Null);
@@ -455,8 +453,8 @@ pub fn setup(domain: &Domain, options: &SetupOptions<'_>) -> Result<Setup, Error
             let current = onboarding["suggested_slug"].as_str().unwrap_or_default();
             if current != slug {
                 return Err(Error::Invalid(format!(
-                    "{}'s registry is already named {current}; its name changes only by a pull request to \
-                     privatecrates.toml in the storage repository",
+                    "{}'s registry is already named {current}; run the command with `--slug {current}`, or rename \
+                     the registry by a pull request to privatecrates.toml in the storage repository",
                     options.org
                 )));
             }
@@ -542,7 +540,8 @@ fn trial_email<'a>(options: &SetupOptions<'a>) -> Result<Option<&'a str>, Error>
     }
     options.billing_email.map(Some).ok_or_else(|| {
         Error::Invalid(
-            "--start-trial needs --billing-email <EMAIL>: where Stripe sends the reminder before the trial ends"
+            "--start-trial needs --billing-email <EMAIL>, where Stripe sends the reminder before the trial ends; \
+             run the command again with it"
                 .into(),
         )
     })
@@ -913,15 +912,17 @@ pub fn verifier(domain: &Domain, org: &str) -> Result<Verifier, Error> {
     // from this CLI's own copy, at its fixed path, and only into a repository of the organisation asked for.
     let slug = doc["suggested_slug"].as_str().unwrap_or_default();
     if !privatecrates_common::slug_is_valid(slug) {
-        return Err(Error::Invalid(format!(
-            "the registry name `{slug}` from the server is not valid"
-        )));
+        return Err(Error::ServerAnswer {
+            detail: format!("the registry name `{slug}` from the server is not valid"),
+        });
     }
     if !repository_in(&verifier.repository, org) {
-        return Err(Error::Invalid(format!(
-            "the server named `{}` as the storage repository, which is not a repository of {org}",
-            verifier.repository
-        )));
+        return Err(Error::ServerAnswer {
+            detail: format!(
+                "the server named `{}` as the storage repository, which is not a repository of {org}",
+                verifier.repository
+            ),
+        });
     }
     verifier.workflow = privatecrates_common::verifier::workflow(&domain.registry(slug));
     verifier.path = privatecrates_common::verifier::WORKFLOW_PATH.to_owned();
@@ -948,10 +949,12 @@ pub fn storage_runnable(setup: &Setup) -> Result<(), Error> {
     let run = &setup.storage;
     let org = &setup.org.login;
     if !repository_in(&run.repository, org) {
-        return Err(Error::Invalid(format!(
-            "the server named `{}` as the storage repository, which is not a repository of {org}",
-            run.repository
-        )));
+        return Err(Error::ServerAnswer {
+            detail: format!(
+                "the server named `{}` as the storage repository, which is not a repository of {org}",
+                run.repository
+            ),
+        });
     }
     match &run.seen {
         Seen::Exists | Seen::Missing => Ok(()),
@@ -980,15 +983,7 @@ pub fn create_storage(setup: &Setup) -> Result<(), Error> {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .output()
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => Error::GhMissing {
-                    on_github: run.on_github.clone(),
-                },
-                _ => Error::Command {
-                    command: command.clone(),
-                    detail: e.to_string(),
-                },
-            })?;
+            .map_err(|e| gh_not_run(e, &command, run.on_github.clone()))?;
         if !output.status.success() {
             return Err(Error::GhFailed {
                 command,
@@ -1000,6 +995,18 @@ pub fn create_storage(setup: &Setup) -> Result<(), Error> {
         done.push(command);
     }
     Ok(())
+}
+
+/// Why `gh` could not be run at all: missing from the PATH, or failing to start.
+fn gh_not_run(error: std::io::Error, command: &str, on_github: Option<String>) -> Error {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => Error::GhMissing { on_github },
+        _ => Error::Gh {
+            command: command.to_owned(),
+            detail: error.to_string(),
+            on_github,
+        },
+    }
 }
 
 /// Commits the verifier workflow to the storage repository with the person's own `gh` login: never with our Apps,
@@ -1014,7 +1021,12 @@ pub fn add_verifier(verifier: &Verifier) -> Result<(), Error> {
         "gh api -X PUT repos/{}/contents/{}",
         verifier.repository, verifier.path
     );
-    let mut child = std::process::Command::new("gh")
+    let gh_error = |detail| Error::Gh {
+        command: command.clone(),
+        detail,
+        on_github: Some(verifier.add_url.clone()),
+    };
+    let mut child = std::process::Command::new(gh_program())
         .args([
             "api",
             "-X",
@@ -1027,37 +1039,23 @@ pub fn add_verifier(verifier: &Verifier) -> Result<(), Error> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| Error::Command {
-            command: command.clone(),
-            detail: format!(
-                "{e}. Install the GitHub CLI (https://cli.github.com), or add the file in the browser: {}",
-                verifier.add_url
-            ),
-        })?;
+        .map_err(|e| gh_not_run(e, &command, Some(verifier.add_url.clone())))?;
     {
         use std::io::Write as _;
         let mut stdin = child.stdin.take().expect("piped");
         stdin
             .write_all(body.to_string().as_bytes())
-            .map_err(|e| Error::Command {
-                command: command.clone(),
-                detail: e.to_string(),
-            })?;
+            .map_err(|e| gh_error(e.to_string()))?;
     }
-    let output = child.wait_with_output().map_err(|e| Error::Command {
-        command: command.clone(),
-        detail: e.to_string(),
-    })?;
+    let output = child
+        .wait_with_output()
+        .map_err(|e| gh_error(e.to_string()))?;
     if !output.status.success() {
-        return Err(Error::Command {
-            command,
-            detail: format!(
-                "{} (the file may exist already, or your gh login may need the `workflow` scope: \
-                 `gh auth refresh -s workflow`). Or add it in the browser: {}",
-                String::from_utf8_lossy(&output.stderr).trim(),
-                verifier.add_url
-            ),
-        });
+        return Err(gh_error(format!(
+            "{} (the file may exist already, or your gh login may need the `workflow` scope: `gh auth refresh -s \
+             workflow`)",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
     }
     Ok(())
 }
@@ -1065,6 +1063,19 @@ pub fn add_verifier(verifier: &Verifier) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gh_that_cannot_run_says_whether_it_is_missing() {
+        let url = || Some("https://github.com/acme/crates-store/new/main".to_owned());
+        assert!(matches!(
+            gh_not_run(std::io::ErrorKind::NotFound.into(), "gh api", url()),
+            Error::GhMissing { on_github } if on_github == url()
+        ));
+        assert!(matches!(
+            gh_not_run(std::io::ErrorKind::PermissionDenied.into(), "gh api", url()),
+            Error::Gh { command, on_github, .. } if command == "gh api" && on_github == url()
+        ));
+    }
 
     #[test]
     fn the_verifier_goes_only_to_a_repository_of_the_organisation() {

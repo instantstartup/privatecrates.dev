@@ -4,6 +4,8 @@ use cargo_credential::{CacheControl, CredentialResponse, Error, Operation, Secre
 use privatecrates_common::audience;
 use serde::Deserialize;
 
+use crate::failure::Failure;
+
 pub struct Job {
     request_url: String,
     request_token: String,
@@ -38,10 +40,9 @@ impl Job {
                     operation_independent: false,
                 })
             }
-            _ => Err(format!(
-                "in GitHub Actions, this credential provider can read and publish; yank from a developer machine with \
-                 push access to the crate's repository (see {base}/login)"
-            )
+            _ => Err(Failure::YankInActions {
+                base: base.to_owned(),
+            }
             .into()),
         }
     }
@@ -52,7 +53,7 @@ impl Job {
             value: String,
         }
         let mut url = url::Url::parse(&self.request_url)
-            .map_err(|e| format!("ACTIONS_ID_TOKEN_REQUEST_URL is invalid: {e}"))?;
+            .map_err(|error| Failure::RequestUrlInvalid { error })?;
         url.query_pairs_mut().append_pair("audience", audience);
         let http = crate::http()?;
         // GitHub's token endpoint does fail now and then (504s); asking again is harmless.
@@ -62,10 +63,10 @@ impl Job {
                 .send()
         })
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("could not get an OIDC token from GitHub Actions: {e}"))?;
+        .map_err(|error| Failure::OidcUnavailable { error })?;
         let response: Response = response
             .json()
-            .map_err(|e| format!("GitHub Actions returned an unexpected OIDC response: {e}"))?;
+            .map_err(|error| Failure::OidcResponse { error })?;
         Ok(response.value)
     }
 }
@@ -111,17 +112,21 @@ fn exchange(base: &str, oidc: &str) -> Result<RegistryToken, Error> {
             .bearer_auth(oidc)
             .send()
     })
-    .map_err(|e| format!("could not reach {base}: {e}"))?;
+    .map_err(|error| Failure::RegistryUnreachable {
+        base: base.to_owned(),
+        error,
+    })?;
     if !response.status().is_success() {
         let status = response.status();
-        let detail = response
-            .json::<serde_json::Value>()
-            .ok()
-            .and_then(|v| v["errors"][0]["detail"].as_str().map(str::to_owned))
-            .unwrap_or_default();
-        return Err(format!("{base} refused the OIDC token ({status}): {detail}").into());
+        // A body that is not JSON did not come from a registry, so `refusal` reports it as unexplained; its parse
+        // error would tell the user nothing more.
+        return Err(Failure::refusal(base, status, response.json().ok()).into());
     }
-    response
-        .json()
-        .map_err(|e| format!("{base} returned an unexpected token response: {e}").into())
+    response.json().map_err(|error| {
+        Failure::TokenResponse {
+            base: base.to_owned(),
+            error,
+        }
+        .into()
+    })
 }

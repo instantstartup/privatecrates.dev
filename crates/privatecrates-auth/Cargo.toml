@@ -31,5 +31,8 @@ windows-native-keyring-store = "1.1.0"
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
 dbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust", "vendored"] }
 
+[dev-dependencies]
+privatecrates-testkit = { path = "../privatecrates-testkit" }
+
 [lints]
 workspace = true

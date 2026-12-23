@@ -6,10 +6,12 @@
 //!   resulting narrow token in the operating system's keyring.
 
 mod actions;
+mod failure;
 
 use cargo_credential::{
     Action, CacheControl, Credential, CredentialResponse, Error, Operation, RegistryInfo, Secret,
 };
+use failure::Failure;
 use privatecrates_auth::{device, store::Store};
 use privatecrates_common::audience;
 
@@ -27,14 +29,14 @@ impl Credential for Provider {
         match action {
             Action::Get(operation) => get(&base, registry.name, operation),
             Action::Login(_) => {
-                let store = Store::open().map_err(auth)?;
-                device::sign_in(&http()?, &base, &store).map_err(auth)?;
+                let store = Store::open().map_err(Failure::from)?;
+                device::sign_in(&http()?, &base, &store).map_err(Failure::from)?;
                 Ok(CredentialResponse::Login)
             }
             Action::Logout => {
                 Store::open()
                     .and_then(|store| store.delete(&base))
-                    .map_err(auth)?;
+                    .map_err(Failure::from)?;
                 Ok(CredentialResponse::Logout)
             }
             _ => Err(Error::OperationNotSupported),
@@ -51,34 +53,34 @@ fn get(
         return job.get(base, operation);
     }
     if std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true") {
-        return Err(format!(
-            "this GitHub Actions job cannot request an OIDC token. Add `permissions: id-token: write` to the job \
-             (see {base}/login#ci)"
-        )
+        return Err(Failure::NoIdTokenPermission {
+            base: base.to_owned(),
+        }
         .into());
     }
     if std::env::var_os("CI").is_some() {
-        return Err(format!(
-            "PrivateCrates supports CI on GitHub Actions only; other CI cannot sign in interactively. Build in GitHub \
-             Actions, or vendor dependencies there (see {base}/login#ci)"
-        )
+        return Err(Failure::OtherCi {
+            base: base.to_owned(),
+        }
         .into());
     }
-    let store = Store::open().map_err(auth)?;
+    let store = Store::open().map_err(Failure::from)?;
     let http = http()?;
-    let token = match device::stored(&http, base, &store).map_err(auth)? {
+    let token = match device::stored(&http, base, &store).map_err(Failure::from)? {
         Some(token) => token,
-        None if device::interactive() => device::sign_in(&http, base, &store).map_err(auth)?,
+        None if device::interactive() => {
+            device::sign_in(&http, base, &store).map_err(Failure::from)?
+        }
         // Fail at once rather than wait for an approval nobody can see.
         None => {
             let login = match registry {
                 Some(name) => format!("cargo login --registry {name}"),
                 None => "cargo login".to_owned(),
             };
-            return Err(format!(
-                "not signed in to {base}. Run `{login}` in a terminal, then try again: this Cargo run has no terminal \
-                 to show the GitHub sign-in in (editors run Cargo in the background)"
-            )
+            return Err(Failure::NotSignedIn {
+                base: base.to_owned(),
+                login,
+            }
             .into());
         }
     };
@@ -95,11 +97,6 @@ fn expires(at: i64) -> CacheControl {
         Ok(expiration) => CacheControl::Expires { expiration },
         Err(_) => CacheControl::Never,
     }
-}
-
-/// Signing in and the token store report what to do in their message, which Cargo shows.
-fn auth(e: privatecrates_auth::Error) -> Error {
-    e.to_string().into()
 }
 
 fn http() -> Result<reqwest::blocking::Client, Error> {

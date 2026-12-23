@@ -131,7 +131,7 @@ pub fn start(http: &Client, base: &str) -> Result<Started, Error> {
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.json())
-        .map_err(|e| format!("could not start signing in with GitHub: {e}"))?;
+        .map_err(|error| Error::StartSignIn { error })?;
     Ok(Started {
         verification_uri: code.verification_uri,
         user_code: code.user_code,
@@ -171,7 +171,7 @@ pub fn finish(
             Err(Poll::Failed(e)) => return Err(e),
         }
     }
-    Err("the GitHub sign-in code expired; run the command again".into())
+    Err(Error::Expired)
 }
 
 enum Poll {
@@ -204,7 +204,7 @@ fn grant(http: &Client, info: &AuthInfo, params: &[(&str, &str)]) -> Result<Opti
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.json())
-        .map_err(|e| Error::from(format!("could not sign in with GitHub: {e}")))?;
+        .map_err(|error| Error::FinishSignIn { error })?;
     match (response.access_token, response.error.as_deref()) {
         (Some(access_token), _) => {
             let now = now();
@@ -218,19 +218,11 @@ fn grant(http: &Client, info: &AuthInfo, params: &[(&str, &str)]) -> Result<Opti
         }
         (None, Some("authorization_pending")) => Ok(None),
         (None, Some("slow_down")) => Err(Poll::SlowDown),
-        (None, Some("access_denied")) => {
-            Err(Poll::Failed("the GitHub sign-in was declined".into()))
-        }
-        (None, Some("expired_token")) => Err(Poll::Failed(
-            "the GitHub sign-in code expired; run the command again".into(),
-        )),
-        (None, error) => Err(Poll::Failed(
-            format!(
-                "GitHub refused the sign-in: {}",
-                error.unwrap_or("no reason given")
-            )
-            .into(),
-        )),
+        (None, Some("access_denied")) => Err(Poll::Failed(Error::Declined)),
+        (None, Some("expired_token")) => Err(Poll::Failed(Error::Expired)),
+        (None, error) => Err(Poll::Failed(Error::Refused {
+            reason: error.unwrap_or("no reason given").to_owned(),
+        })),
     }
 }
 
@@ -240,7 +232,10 @@ fn auth_info(http: &Client, base: &str) -> Result<AuthInfo, Error> {
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.json())
-        .map_err(|e| format!("could not reach {base}: {e}"))?;
+        .map_err(|error| Error::RegistryUnreachable {
+            base: base.to_owned(),
+            error,
+        })?;
     // Sign-ins and refresh tokens go to GitHub itself, never to wherever a registry says GitHub is: a compromised or
     // impostor registry must not collect them. Tests against a fake GitHub opt in to the registry's answer.
     if std::env::var_os("PRIVATECRATES_TRUST_REGISTRY_GITHUB_URL").is_none() {

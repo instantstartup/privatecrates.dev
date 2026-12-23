@@ -56,18 +56,16 @@ impl Project {
                 .arg("--config")
                 .arg(format!("registries.{name}.index={index:?}"));
         }
-        let output = run(&mut command, "cargo metadata")?;
-        let metadata: Metadata = serde_json::from_str(&output).map_err(|e| Error::Command {
-            command: "cargo metadata".into(),
-            detail: e.to_string(),
-        })?;
+        let output = run(&mut command).map_err(|detail| Error::CargoMetadata { detail })?;
+        let metadata: Metadata =
+            serde_json::from_str(&output).map_err(|error| Error::CargoMetadataOutput { error })?;
         let manifest = metadata.workspace_root.join("Cargo.toml");
         let text = std::fs::read_to_string(&manifest).map_err(Error::io("read", &manifest))?;
         let workspace = text
             .parse::<toml_edit::DocumentMut>()
-            .map_err(|source| Error::Toml {
+            .map_err(|error| Error::Toml {
                 path: manifest,
-                source,
+                error,
             })?
             .contains_key("workspace");
         Ok(Self {
@@ -81,24 +79,18 @@ impl Project {
 /// The repository the `origin` remote points at, as `https://github.com/owner/repo`. `None` when the directory is
 /// not in a Git repository, or `origin` is missing or not on GitHub.
 pub fn github_remote(dir: &Path) -> Option<String> {
-    let url = run(
-        Command::new("git")
-            .args(["remote", "get-url", "origin"])
-            .current_dir(dir),
-        "git remote get-url origin",
-    )
+    let url = run(Command::new("git")
+        .args(["remote", "get-url", "origin"])
+        .current_dir(dir))
     .ok()?;
     normalise_github_url(url.trim())
 }
 
 /// The top of the Git repository containing `dir`, where `.github/workflows` lives.
 pub fn git_root(dir: &Path) -> Option<PathBuf> {
-    run(
-        Command::new("git")
-            .args(["rev-parse", "--show-toplevel"])
-            .current_dir(dir),
-        "git rev-parse --show-toplevel",
-    )
+    run(Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(dir))
     .ok()
     .map(|root| PathBuf::from(root.trim()))
 }
@@ -144,7 +136,6 @@ pub fn repository_matches(repository: &str, remote: &str) -> bool {
             .is_some_and(|rest| rest.starts_with("/tree/"))
 }
 
-/// Runs a command and returns its standard output.
 /// Whether the tag exists, in the clone or on `origin`: a tag left from before PrivateCrates, such as one used for
 /// git dependencies, cannot publish again.
 pub fn tag_exists(dir: &Path, tag: &str) -> bool {
@@ -159,12 +150,9 @@ pub fn tag_exists(dir: &Path, tag: &str) -> bool {
         .output()
         .is_ok_and(|o| o.status.success());
     local
-        || run(
-            Command::new("git")
-                .args(["ls-remote", "--tags", "origin", &format!("refs/tags/{tag}")])
-                .current_dir(dir),
-            "git ls-remote",
-        )
+        || run(Command::new("git")
+            .args(["ls-remote", "--tags", "origin", &format!("refs/tags/{tag}")])
+            .current_dir(dir))
         .is_ok_and(|out| !out.trim().is_empty())
 }
 
@@ -179,25 +167,17 @@ pub fn is_tracked(dir: &Path, file: &str) -> bool {
 
 /// Whether `file` (relative to `dir`) has changes that are not committed.
 pub fn is_modified(dir: &Path, file: &str) -> bool {
-    run(
-        Command::new("git")
-            .args(["status", "--porcelain", "--", file])
-            .current_dir(dir),
-        "git status",
-    )
+    run(Command::new("git")
+        .args(["status", "--porcelain", "--", file])
+        .current_dir(dir))
     .is_ok_and(|out| !out.trim().is_empty())
 }
 
-fn run(command: &mut Command, name: &str) -> Result<String, Error> {
-    let output = command.output().map_err(|e| Error::Command {
-        command: name.into(),
-        detail: e.to_string(),
-    })?;
+/// A command's standard output, or why it failed: its error or its standard error, for the caller's message.
+fn run(command: &mut Command) -> Result<String, String> {
+    let output = command.output().map_err(|e| e.to_string())?;
     if !output.status.success() {
-        return Err(Error::Command {
-            command: name.into(),
-            detail: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        });
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
