@@ -20,6 +20,7 @@ pub mod session;
 pub mod status;
 pub mod telemetry;
 pub mod tenant;
+pub mod token_bucket;
 pub mod webhooks;
 pub mod website;
 
