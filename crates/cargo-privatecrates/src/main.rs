@@ -10,6 +10,7 @@
 //! Every command takes `--json` for machine-readable output, and exits non-zero on failure.
 
 mod account;
+mod cargo_config;
 mod doctor;
 mod error;
 mod init;
