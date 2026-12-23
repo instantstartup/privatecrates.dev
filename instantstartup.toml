@@ -66,11 +66,12 @@ run = ["cargo", "deny", "--locked", "check"]
 builds = "nothing"
 when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml"]
 
-# The server's half of CI's dependency job.
+# The server's half of CI's dependency job; it reads the advisory database the root deny step above just fetched, so
+# it doesn't fetch it again.
 [[keel.steps.check]]
 run = [
   "cargo", "deny", "--locked", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--config", "deny.toml",
-  "check",
+  "check", "--disable-fetch",
 ]
 builds = "nothing"
 when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml"]
