@@ -279,6 +279,7 @@ dependencies = [
  "clap",
  "privatecrates-auth",
  "privatecrates-common",
+ "privatecrates-testkit",
  "reqwest",
  "serde",
  "serde_json",

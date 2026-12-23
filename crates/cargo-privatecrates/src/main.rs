@@ -184,7 +184,7 @@ impl Cli {
         match (&self.url, &self.domain) {
             (Some(url), _) => Domain::of_registry(url).ok_or_else(|| {
                 Error::Invalid(format!(
-                    "`{url}` is not a registry URL such as https://acme.privatecrates.dev"
+                    "`{url}` is not a registry URL; use your registry's, such as https://acme.privatecrates.dev"
                 ))
             }),
             (None, Some(domain)) => Ok(domain.clone()),
