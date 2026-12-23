@@ -113,7 +113,7 @@ struct Usage {
     calls: u64,
 }
 
-/// A budget set for every principal: `limit` an hour, with `spent` already used of any hour opening before `until`.
+/// A budget set for every principal: `limit` an hour, with `spent` already used of the hour ending at `until`.
 struct Budget {
     limit: u64,
     spent: u64,
@@ -138,14 +138,15 @@ impl RateLimits {
         now: Duration,
     ) -> Admit {
         let limit = self.budget.as_ref().map_or(hourly, |b| b.limit);
-        let preset = self
+        // A principal first seen while a set budget's hour runs joins that hour, with its reset.
+        let (start, preset) = self
             .budget
             .as_ref()
             .filter(|b| now < b.until)
-            .map_or(0, |b| b.spent);
+            .map_or((now, 0), |b| (b.until - HOUR, b.spent));
         let usage = self.usage.entry(principal).or_insert_with(|| Usage {
             hour: Window {
-                start: now,
+                start,
                 spent: preset,
             },
             minute: Window {
@@ -211,8 +212,7 @@ impl RateLimits {
     pub(crate) fn set_budget(&mut self, remaining: u64, limit: u64, now: Duration) {
         let spent = limit.saturating_sub(remaining);
         for usage in self.usage.values_mut() {
-            usage.hour.roll(now, HOUR);
-            usage.hour.spent = spent;
+            usage.hour = Window { start: now, spent };
         }
         self.budget = Some(Budget {
             limit,
@@ -452,23 +452,30 @@ mod tests {
     fn a_set_budget_applies_to_every_principal_for_the_hour() {
         let mut limits = RateLimits::default();
         let user = Principal::UserToken("ghu_ada".into());
+        // The installation's own hour opened 59 minutes before the budget is set; the user is first seen after.
         call(&mut limits, &INSTALLATION, 5_000, &Method::GET, secs(10));
-        limits.set_budget(400, 4_000, secs(20));
+        let set_at = secs(10) + HOUR - MINUTE;
+        limits.set_budget(400, 4_000, set_at);
         for principal in [&INSTALLATION, &user] {
-            let admit = call(&mut limits, principal, 5_000, &Method::GET, secs(30));
-            assert!(
-                matches!(
-                    admit,
-                    Admit::Allowed {
-                        limit: 4_000,
-                        remaining: 399,
-                        ..
-                    }
-                ),
-                "{principal:?}: {admit:?}"
+            let admit = call(
+                &mut limits,
+                principal,
+                5_000,
+                &Method::GET,
+                set_at + MINUTE * 2,
+            );
+            assert_eq!(
+                admit,
+                Admit::Allowed {
+                    limit: 4_000,
+                    remaining: 399,
+                    used: 3_601,
+                    reset_at: set_at + HOUR,
+                },
+                "{principal:?}"
             );
         }
-        let admit = call(&mut limits, &user, 5_000, &Method::GET, secs(30) + HOUR);
+        let admit = call(&mut limits, &user, 5_000, &Method::GET, set_at + HOUR);
         assert!(
             matches!(
                 admit,
