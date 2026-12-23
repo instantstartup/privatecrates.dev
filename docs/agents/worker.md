@@ -6,4 +6,6 @@ Private Crates is a registry other companies' builds trust. `SPEC.md` is its des
 - **Tests** use the in-process fake GitHub in `privatecrates-testkit`, never GitHub itself, Stripe or a deployed server.
 - **Errors** are typed, and say what happened and what to do. No `unsafe`.
 - **Dependencies** come from crates.io and pass `deny.toml`. Nothing the server's build needs may come from Private Crates itself.
+- **Looking up crates or updating a pnpm lock**: your shell can't, but a temporary check step can. See
+  `docs/agents/dependencies.md`.
 - **The website's words** follow what is already there: plain, exact, with no claim the code doesn't keep.
