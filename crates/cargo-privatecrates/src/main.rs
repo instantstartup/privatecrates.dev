@@ -444,12 +444,21 @@ fn run(cli: &Cli) -> Result<Outcome, Error> {
                     crates,
                     domain: &domain,
                     path: std::env::var_os("PATH"),
+                    cargo_home: cargo_home(&cwd),
                 },
             );
             let ok = report.ok;
             Outcome::new(&report, ok)
         }
     })
+}
+
+/// Cargo's home directory, as Cargo finds it: `CARGO_HOME` (relative to `cwd`), else `.cargo` in the user's home.
+fn cargo_home(cwd: &std::path::Path) -> Option<PathBuf> {
+    match std::env::var_os("CARGO_HOME") {
+        Some(home) if !home.is_empty() => Some(cwd.join(home)),
+        _ => std::env::home_dir().map(|home| home.join(".cargo")),
+    }
 }
 
 /// Asks a yes-or-no question on the terminal; Enter means yes.

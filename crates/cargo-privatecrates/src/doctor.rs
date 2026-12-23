@@ -15,7 +15,7 @@ use serde_json::Value;
 use toml_edit::DocumentMut;
 
 use crate::{
-    cargo_config::{Registry, read_config},
+    cargo_config::{Registry, config_files, read_configs},
     init::{PROVIDER, publishes_to},
     project::{self, Package, Project},
     target::{self, Domain},
@@ -76,6 +76,8 @@ pub struct Options<'a> {
     pub domain: &'a Domain,
     /// `PATH`, where the provider is looked for.
     pub path: Option<OsString>,
+    /// Cargo's home directory, whose `config.toml` Cargo reads after the project's.
+    pub cargo_home: Option<PathBuf>,
 }
 
 pub fn run(dir: &Path, options: &Options<'_>) -> Report {
@@ -98,54 +100,15 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
         )
     };
 
-    let config_path = root.join(".cargo/config.toml");
-    let configured = match read_config(&config_path) {
-        Ok(registries) => registries,
-        Err(detail) => {
-            checks.push(Check::new("config", None, Status::Fail, detail));
-            Vec::new()
-        }
-    };
-    let registries: Vec<&Registry> = if options.registries.is_empty() {
-        configured.iter().collect()
-    } else {
-        options
-            .registries
-            .iter()
-            .filter_map(|name| {
-                let found = configured.iter().find(|r| &r.name == name);
-                if found.is_none() {
-                    checks.push(
-                        Check::new(
-                            "config",
-                            Some(name),
-                            Status::Fail,
-                            format!(
-                                "{} does not configure the registry {name} with {PROVIDER}",
-                                config_path.display()
-                            ),
-                        )
-                        .fix(init(name)),
-                    );
-                }
-                found
-            })
-            .collect()
-    };
-    if registries.is_empty() && options.registries.is_empty() {
-        checks.push(
-            Check::new(
-                "config",
-                None,
-                Status::Fail,
-                format!(
-                    "{} configures no registry with {PROVIDER}",
-                    config_path.display()
-                ),
-            )
-            .fix(init("<name>")),
-        );
-    }
+    // Read where Cargo runs, so a configuration in a member's directory counts as it does for Cargo there.
+    let (config, configured) = configuration(
+        dir,
+        options.cargo_home.as_deref(),
+        options.registries,
+        &init,
+    );
+    checks.extend(config);
+    let registries: Vec<&Registry> = configured.iter().collect();
 
     checks.push(provider(options.path.as_deref(), &registries));
 
@@ -153,24 +116,10 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
     let git_root = project::git_root(root).unwrap_or_else(|| root.to_owned());
     for registry in &registries {
         let name = registry.name.as_str();
+        // Its configuration's failure is reported already.
         let Some(base) = &registry.base else {
-            checks.push(
-                Check::new(
-                    "config",
-                    Some(name),
-                    Status::Fail,
-                    "its index is not a sparse registry URL ending in /index/".into(),
-                )
-                .fix(format!("{} --force", init(name))),
-            );
             continue;
         };
-        checks.push(Check::new(
-            "config",
-            Some(name),
-            Status::Pass,
-            format!("{} uses {base}", config_path.display()),
-        ));
         let http = match target::http(base) {
             Ok(http) => http,
             Err(e) => {
@@ -234,6 +183,78 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
     }
     let ok = checks.iter().all(|c| c.status != Status::Fail);
     Report { checks, ok }
+}
+
+/// The registries to check (those named in `names`, or every one using the credential provider when none is), from
+/// Cargo's configuration files as Cargo reads them in `dir`, and the checks of that configuration.
+fn configuration(
+    dir: &Path,
+    cargo_home: Option<&Path>,
+    names: &[String],
+    init: &dyn Fn(&str) -> String,
+) -> (Vec<Check>, Vec<Registry>) {
+    let mut checks = Vec::new();
+    let files = config_files(dir, cargo_home);
+    let configured = match read_configs(&files) {
+        Ok(registries) => registries,
+        Err(detail) => {
+            checks.push(Check::new("config", None, Status::Fail, detail));
+            Vec::new()
+        }
+    };
+    let read = if files.is_empty() {
+        "no Cargo config file found".to_owned()
+    } else {
+        let files: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+        format!("read: {}", files.join(", "))
+    };
+    for name in names {
+        if !configured.iter().any(|r| &r.name == name) {
+            checks.push(
+                Check::new(
+                    "config",
+                    Some(name),
+                    Status::Fail,
+                    format!("no Cargo config file configures the registry {name} with {PROVIDER} ({read})"),
+                )
+                .fix(init(name)),
+            );
+        }
+    }
+    let registries: Vec<Registry> = configured
+        .into_iter()
+        .filter(|r| names.is_empty() || names.contains(&r.name))
+        .collect();
+    if registries.is_empty() && names.is_empty() {
+        checks.push(
+            Check::new(
+                "config",
+                None,
+                Status::Fail,
+                format!("no Cargo config file configures a registry with {PROVIDER} ({read})"),
+            )
+            .fix(init("<name>")),
+        );
+    }
+    for registry in &registries {
+        let name = registry.name.as_str();
+        checks.push(match &registry.base {
+            Some(base) => Check::new(
+                "config",
+                Some(name),
+                Status::Pass,
+                format!("{} uses {base}", registry.source.display()),
+            ),
+            None => Check::new(
+                "config",
+                Some(name),
+                Status::Fail,
+                "its index is not a sparse registry URL ending in /index/".into(),
+            )
+            .fix(format!("{} --force", init(name))),
+        });
+    }
+    (checks, registries)
 }
 
 /// Whether Cargo can package the crate: a manifest mistake such as a `license-file` that does not exist otherwise
@@ -864,6 +885,36 @@ mod tests {
     }
 
     #[test]
+    fn the_users_cargo_config_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[registries.acme]\nindex = \"sparse+https://acme.privatecrates.dev/index/\"\n\
+             credential-provider = [\"cargo-credential-privatecrates\"]\n",
+        )
+        .unwrap();
+        let init = |name: &str| format!("init {name}");
+        let (checks, registries) = configuration(&project, Some(&home), &[], &init);
+        assert!(checks.iter().all(|c| c.status != Status::Fail));
+        let pass = checks.iter().find(|c| c.check == "config").unwrap();
+        assert_eq!(pass.status, Status::Pass);
+        let file = home.join("config.toml").display().to_string();
+        assert!(pass.detail.starts_with(&file), "{}", pass.detail);
+        assert_eq!(registries.len(), 1);
+
+        // Named but configured nowhere: the message lists the files read.
+        let (checks, registries) = configuration(&project, Some(&home), &["globex".into()], &init);
+        assert!(registries.is_empty());
+        let fail = &checks[0];
+        assert_eq!(fail.status, Status::Fail);
+        assert!(fail.detail.contains(&file), "{}", fail.detail);
+    }
+
+    #[test]
     fn looks_for_the_provider_on_path() {
         let bin = tempfile::tempdir().unwrap();
         let empty = tempfile::tempdir().unwrap();
@@ -882,6 +933,7 @@ mod tests {
             name: "acme".into(),
             base: None,
             provider_path: Some(empty.path().join(PROVIDER)),
+            source: PathBuf::from(".cargo/config.toml"),
         };
         assert_eq!(provider(Some(&path), &[&configured]).status, Status::Fail);
         let configured = Registry {
