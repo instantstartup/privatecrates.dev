@@ -32,6 +32,7 @@ header included; the rows of several runs paste together under one header.
 | test | organisations | developers each | crates each | in the normal suite |
 |---|---|---|---|---|
 | `load_small` | 10 | 5 | 20 | yes |
+| `load_many_crates` | 1 | 5 | 1,000 | yes |
 | `load_100` | 100 | 5 | 20 | no |
 | `load_1000` | 1,000 | 5 | 20 | no |
 | `load_10000` | 10,000 | 5 | 20 | no |
@@ -39,9 +40,12 @@ header included; the rows of several runs paste together under one header.
 
 The large sizes take memory and minutes: run them on a machine with room to spare, and one at a time.
 
-`load_small` asserts counts only, never a time, so it holds on any machine: the most GitHub calls one installation
-makes at start-up equals its budget (a ratchet: lower it when start-up gets cheaper), cached index reads make no
-GitHub call, and each request answers the status expected.
+Every size asserts counts only, never a time, so it holds on any machine: discovery ended without error, cached index
+reads make no GitHub call, and each request answers the status expected. A size that serves nothing fails.
+
+`load_small` and `load_many_crates` also hold the most GitHub calls one installation makes at start-up to a budget
+each (a ratchet: lower it when start-up gets cheaper). A cold start reads the storage repository's owners files from
+one archive, so `load_many_crates`'s budget, with 50 times the crates, is no more than `load_small`'s.
 
 ## What each column measures
 
