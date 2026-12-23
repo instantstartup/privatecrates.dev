@@ -6,6 +6,8 @@ use serde::Deserialize;
 use tokio::{sync::Mutex, time::Instant};
 use url::Url;
 
+use crate::http_error::HttpError;
+
 /// crates.io's data access policy asks for at most one request per second.
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -69,7 +71,7 @@ impl CratesIo {
     }
 
     /// Whether a crate with this name exists on crates.io.
-    pub async fn exists(&self, name: &str) -> Result<bool, reqwest::Error> {
+    pub async fn exists(&self, name: &str) -> Result<bool, HttpError> {
         let name = name.to_ascii_lowercase();
         if let Some(found) = self.exists.get(&name).await {
             return Ok(found);
@@ -92,11 +94,7 @@ impl CratesIo {
     }
 
     /// Searches crates.io, as `cargo search` would.
-    pub async fn search(
-        &self,
-        query: &str,
-        per_page: usize,
-    ) -> Result<Arc<SearchPage>, reqwest::Error> {
+    pub async fn search(&self, query: &str, per_page: usize) -> Result<Arc<SearchPage>, HttpError> {
         let key = (query.to_owned(), per_page);
         if let Some(page) = self.searches.get(&key).await {
             return Ok(page);
@@ -115,5 +113,18 @@ impl CratesIo {
         );
         self.searches.insert(key, page.clone()).await;
         Ok(page)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failed_lookup_names_no_crate() {
+        let crates_io = CratesIo::new("http://127.0.0.1:1/".parse().unwrap());
+        let e = crates_io.exists("sentinel-crate").await.unwrap_err();
+        assert!(!e.to_string().contains("sentinel"), "{e}");
+        assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
     }
 }

@@ -70,9 +70,12 @@ pub enum OidcError {
     #[error("{reason}")]
     #[diagnostic(code(oidc::invalid))]
     Invalid { reason: String },
-    #[error("could not fetch GitHub's OIDC signing keys: {reason}")]
+    #[error("could not fetch GitHub's OIDC signing keys")]
     #[diagnostic(code(oidc::keys_unavailable))]
-    Keys { reason: String },
+    Keys {
+        #[source]
+        source: crate::http_error::HttpError,
+    },
 }
 
 impl OidcError {
@@ -82,10 +85,8 @@ impl OidcError {
         }
     }
 
-    fn keys(reason: impl Into<String>) -> Self {
-        Self::Keys {
-            reason: reason.into(),
-        }
+    fn keys(e: reqwest::Error) -> Self {
+        Self::Keys { source: e.into() }
     }
 }
 
@@ -179,10 +180,10 @@ impl Oidc {
             .send()
             .await
             .and_then(|r| r.error_for_status())
-            .map_err(|e| OidcError::keys(e.to_string()))?
+            .map_err(OidcError::keys)?
             .json()
             .await
-            .map_err(|e| OidcError::keys(e.to_string()))?;
+            .map_err(OidcError::keys)?;
         *self.keys.write().expect("keys lock") = Some((set.clone(), Instant::now()));
         Ok(set)
     }

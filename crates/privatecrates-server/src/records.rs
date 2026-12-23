@@ -21,20 +21,28 @@ use tokio::sync::Mutex;
 /// How long the answer to "has this organisation accepted the current terms?" is kept.
 const ACCEPTED_TTL: Duration = Duration::from_secs(60);
 
+/// sqlx's errors already write their own cause in their Display, so each is held as text of this error, not as its
+/// `source()`: `LogChain` ends here rather than walk into sqlx's chain and write that cause twice.
 #[derive(Debug, Error, Diagnostic)]
 pub enum RecordsError {
-    #[error("the database failed: {source}")]
+    #[error("the database failed: {error}")]
     #[diagnostic(code(records::database))]
-    Database {
-        #[from]
-        source: sqlx::Error,
-    },
-    #[error("migrating the database failed: {source}")]
+    Database { error: sqlx::Error },
+    #[error("migrating the database failed: {error}")]
     #[diagnostic(code(records::migrate))]
-    Migrate {
-        #[from]
-        source: sqlx::migrate::MigrateError,
-    },
+    Migrate { error: sqlx::migrate::MigrateError },
+}
+
+impl From<sqlx::Error> for RecordsError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database { error }
+    }
+}
+
+impl From<sqlx::migrate::MigrateError> for RecordsError {
+    fn from(error: sqlx::migrate::MigrateError) -> Self {
+        Self::Migrate { error }
+    }
 }
 
 /// How the admin accepted: the website's sign-in cookie, or the CLI's bearer token.
@@ -286,7 +294,7 @@ impl Terms {
                 match self.records.acceptance(org_id, TERMS_VERSION).await {
                     Ok(accepted) => Some(accepted.is_some()),
                     Err(e) => {
-                        log::warn!(org_id = org_id, error:% = e; "looking up the terms acceptance failed");
+                        log::warn!(org_id = org_id, error:% = crate::log_chain::LogChain(&e); "looking up the terms acceptance failed");
                         None
                     }
                 }
@@ -301,5 +309,20 @@ impl Terms {
         self.accepted.invalidate(&acceptance.org_id).await;
         log::info!(org_id = acceptance.org_id, user_id = acceptance.user_id, version:% = acceptance.version, via = acceptance.via.as_str(), recorded = recorded; "terms accepted");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log_chain::LogChain;
+
+    #[test]
+    fn a_database_error_logs_its_cause_once() {
+        let e = RecordsError::from(sqlx::Error::Configuration("cause-text".into()));
+        let logged = LogChain(&e).to_string();
+        assert!(logged.starts_with("the database failed: "), "{logged}");
+        assert_eq!(logged.matches("cause-text").count(), 1, "{logged}");
+        assert!(std::error::Error::source(&e).is_none());
     }
 }

@@ -93,7 +93,7 @@ impl Search {
             let entry = match cached {
                 Some(entry) => Some(entry),
                 None => self.load(state, tenant, &name).await.unwrap_or_else(|e| {
-                    log::warn!(org_id = tenant.org_id, error:% = e; "could not index crate for search");
+                    log::warn!(org_id = tenant.org_id, error:% = crate::log_chain::LogChain(&e); "could not index crate for search");
                     None
                 }),
             };
@@ -122,17 +122,17 @@ impl Search {
         else {
             return Ok(None);
         };
-        let file = std::str::from_utf8(&content)
-            .map_err(|e| e.to_string())
-            .and_then(|text| IndexFile::parse(text).map_err(|e| e.to_string()))
-            .map_err(|e| ApiError::internal(format!("index file for {name} is corrupt: {e}")))?;
+        let text = std::str::from_utf8(&content)
+            .map_err(|_| ApiError::internal("an index file is not UTF-8"))?;
+        let file =
+            IndexFile::parse(text).map_err(|_| ApiError::internal("an index file is corrupt"))?;
         let Some((name, max_version)) = latest(&file) else {
             return Ok(None);
         };
         let metadata = match self.metadata(state, tenant, &name, &max_version).await {
             Ok(metadata) => Some(metadata),
             Err(e) => {
-                log::warn!(org_id = tenant.org_id, error:% = e; "could not read crate metadata");
+                log::warn!(org_id = tenant.org_id, error:% = crate::log_chain::LogChain(&e); "could not read crate metadata");
                 None
             }
         };
@@ -165,7 +165,7 @@ impl Search {
         let bytes = state.gh.download(&url).await?;
         let metadata = Arc::new(
             crate_file::metadata(&bytes, name, version)
-                .map_err(|e| ApiError::internal(e.to_string()))?,
+                .map_err(|_| ApiError::internal("reading a .crate file's metadata failed"))?,
         );
         self.metadata.insert(key, metadata.clone()).await;
         Ok(metadata)
@@ -256,12 +256,12 @@ fn describe(slug: &str, description: Option<&str>, clash: bool) -> String {
 async fn crates_io<T>(
     deadline: Instant,
     what: &str,
-    call: impl Future<Output = Result<T, reqwest::Error>>,
+    call: impl Future<Output = Result<T, crate::http_error::HttpError>>,
 ) -> Option<T> {
     match tokio::time::timeout_at(deadline, call).await {
         Ok(Ok(value)) => Some(value),
         Ok(Err(e)) => {
-            log::warn!(error:% = e; "crates.io {what} failed");
+            log::warn!(error:% = crate::log_chain::LogChain(&e); "crates.io {what} failed");
             None
         }
         Err(_) => {

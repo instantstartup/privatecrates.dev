@@ -95,7 +95,9 @@ pub fn log_failure(gh: &GitHub, error: &GitHubError, retry_in: Duration) {
                 "GitHub refused the {app} App's credentials: check its id and its private key in this environment"
             );
         }
-        other => log::warn!(error:% = other, retry_in_secs; "tenant discovery failed; retrying"),
+        other => {
+            log::warn!(error:% = crate::log_chain::LogChain(other), retry_in_secs; "tenant discovery failed; retrying")
+        }
     }
 }
 

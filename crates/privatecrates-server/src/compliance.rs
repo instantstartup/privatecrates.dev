@@ -211,9 +211,11 @@ async fn compliance(
     let next = (entries.len() > page.len())
         .then(|| page.last().map(|e| e.commit.clone()))
         .flatten();
-    let mut doc = serde_json::to_value(&*report).map_err(|e| ApiError::internal(e.to_string()))?;
+    let mut doc = serde_json::to_value(&*report)
+        .map_err(|_| ApiError::internal("serialising the compliance report failed"))?;
     visible.filter(&mut doc);
-    doc["audit"] = serde_json::to_value(page).map_err(|e| ApiError::internal(e.to_string()))?;
+    doc["audit"] = serde_json::to_value(page)
+        .map_err(|_| ApiError::internal("serialising the compliance report failed"))?;
     doc["audit_next_before"] = next.into();
     Ok(Json(doc))
 }
@@ -489,7 +491,7 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
             }),
             Ok(false) => {}
             // The dashboard still answers; the next report asks again.
-            Err(e) => log::warn!(error:% = e; "checking a name on crates.io failed"),
+            Err(e) => log::warn!(error:% = crate::log_chain::LogChain(&e); "checking a name on crates.io failed"),
         }
     }
     if !has_verify_workflow(state, tenant).await? {
@@ -643,7 +645,7 @@ async fn checks(
     }
     let mut results: Vec<Option<Arc<VersionCheck>>> = vec![None; versions.len()];
     while let Some(joined) = tasks.join_next().await {
-        let (i, check) = joined.map_err(|e| ApiError::internal(e.to_string()))??;
+        let (i, check) = joined.map_err(|_| ApiError::internal("a lookup task failed"))??;
         results[i] = Some(Arc::new(check));
     }
     Ok(results.into_iter().flatten().collect())
@@ -713,7 +715,7 @@ async fn check(
             let fp =
                 provenance_fingerprint(tenant.storage_repo_id, v, asset, owners_blob.as_deref());
             verified_before = records.provenance_verified(&fp).await.unwrap_or_else(|e| {
-                log::warn!(error:% = e; "looking up verified provenance failed; checking again");
+                log::warn!(error:% = crate::log_chain::LogChain(&e); "looking up verified provenance failed; checking again");
                 false
             });
             if !verified_before {
@@ -758,7 +760,7 @@ async fn check(
         && result.provenance == Provenance::Valid
         && let Err(e) = records.record_provenance_verified(&fp).await
     {
-        log::warn!(error:% = e; "remembering verified provenance failed");
+        log::warn!(error:% = crate::log_chain::LogChain(&e); "remembering verified provenance failed");
     }
     Ok(result)
 }

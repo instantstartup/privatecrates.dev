@@ -194,7 +194,7 @@ async fn session_info(
     }
     let mut orgs = Vec::new();
     while let Some(joined) = lookups.join_next().await {
-        orgs.extend(joined.map_err(|e| ApiError::internal(e.to_string()))??);
+        orgs.extend(joined.map_err(|_| ApiError::internal("a lookup task failed"))??);
     }
     orgs.sort_by_key(|(login, _)| login.to_ascii_lowercase());
     // Their own account comes first, once it has installed the reader App or has a registry.
@@ -883,7 +883,7 @@ async fn start_trial_with_terms(state: &AppState, membership: &Membership, email
             log::info!(org_id = org.id, user_id = membership.user.id; "trial started with the terms");
         }
         Err(e) => {
-            log::warn!(org_id = org.id, error:% = e; "the trial did not start with the terms");
+            log::warn!(org_id = org.id, error:% = crate::log_chain::LogChain(&e); "the trial did not start with the terms");
         }
     }
 }
@@ -907,7 +907,7 @@ async fn give_the_trial_its_email(state: &AppState, membership: &Membership, ema
             log::info!(org_id = org.id, user_id = membership.user.id; "billing email set with the terms")
         }
         Err(e) => {
-            log::warn!(org_id = org.id, error:% = e; "setting the billing email with the terms failed")
+            log::warn!(org_id = org.id, error:% = crate::log_chain::LogChain(&e); "setting the billing email with the terms failed")
         }
     }
 }

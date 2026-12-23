@@ -19,6 +19,7 @@ use url::Url;
 
 use crate::{
     config::{AppConfig, Config},
+    http_error::HttpError,
     metrics::{Metrics, Outcome},
 };
 
@@ -52,24 +53,61 @@ pub enum GitHubError {
     #[error("rate limited for {retry_after} s")]
     #[diagnostic(code(github::rate_limited))]
     RateLimited { retry_after: u64 },
-    #[error("GitHub answered {status}: {body}")]
+    /// Holds GitHub's request id, never the response body: a body can quote the organisation or repository.
+    #[error("GitHub answered {status} ({request_id})")]
     #[diagnostic(code(github::status))]
-    Status { status: StatusCode, body: String },
-    #[error("request failed: {source}")]
+    Status {
+        status: StatusCode,
+        request_id: RequestId,
+    },
+    #[error("request failed")]
     #[diagnostic(code(github::http))]
     Http {
-        #[from]
-        source: reqwest::Error,
+        #[source]
+        source: HttpError,
     },
     #[error("unexpected response: {reason}")]
     #[diagnostic(code(github::unexpected))]
     Unexpected { reason: String },
-    #[error("could not sign the App JWT: {source}")]
+    #[error("could not sign the App JWT")]
     #[diagnostic(code(github::app_jwt))]
     Jwt {
         #[from]
         source: jsonwebtoken::errors::Error,
     },
+}
+
+impl From<reqwest::Error> for GitHubError {
+    fn from(source: reqwest::Error) -> Self {
+        Self::Http {
+            source: source.into(),
+        }
+    }
+}
+
+/// The id GitHub or Stripe gives a response in a header. It traces a call with them without logging what the call
+/// was about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestId(Option<String>);
+
+impl RequestId {
+    pub fn from_header(headers: &header::HeaderMap, name: &str) -> Self {
+        Self(
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned),
+        )
+    }
+}
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Some(id) => write!(f, "request {id}"),
+            None => f.write_str("no request id"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1427,13 +1465,10 @@ async fn check(response: Response) -> Result<Response, GitHubError> {
         StatusCode::FORBIDDEN if rate_limited => Err(GitHubError::RateLimited {
             retry_after: SECONDARY_LIMIT_WAIT_SECS,
         }),
-        _ => {
-            let body = response.text().await.unwrap_or_default();
-            Err(GitHubError::Status {
-                status,
-                body: body.chars().take(500).collect(),
-            })
-        }
+        _ => Err(GitHubError::Status {
+            status,
+            request_id: RequestId::from_header(headers, "x-github-request-id"),
+        }),
     }
 }
 
@@ -1474,6 +1509,43 @@ pub fn now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http_error::tests::{refused_request, undecodable_answer};
+
+    #[tokio::test]
+    async fn http_errors_hold_no_url_or_body() {
+        for e in [refused_request().await, undecodable_answer().await] {
+            let e = GitHubError::from(e);
+            assert!(!e.to_string().contains("sentinel"), "{e}");
+            assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn status_errors_show_the_request_id() {
+        for (id, shown) in [
+            (
+                Some("ABC"),
+                "GitHub answered 500 Internal Server Error (request ABC)",
+            ),
+            (
+                None,
+                "GitHub answered 500 Internal Server Error (no request id)",
+            ),
+        ] {
+            let mut response = axum::http::Response::builder().status(500);
+            if let Some(id) = id {
+                response = response.header("x-github-request-id", id);
+            }
+            let response = Response::from(
+                response
+                    .body(r#"{"message": "sentinel-org/sentinel-repo is broken"}"#)
+                    .unwrap(),
+            );
+            let e = check(response).await.unwrap_err();
+            assert_eq!(e.to_string(), shown);
+            assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+        }
+    }
 
     #[test]
     fn a_401_to_an_apps_jwt_is_that_app_refused() {

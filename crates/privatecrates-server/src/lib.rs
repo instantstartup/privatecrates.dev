@@ -10,6 +10,8 @@ pub mod crates_io;
 pub mod discovery;
 pub mod error;
 pub mod github;
+pub mod http_error;
+mod log_chain;
 pub mod members;
 pub mod metrics;
 pub mod oidc;
@@ -68,19 +70,19 @@ use crate::{
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum StartError {
-    #[error("{source}")]
+    #[error("setting up GitHub failed")]
     #[diagnostic(code(start::github))]
     GitHub {
         #[from]
         source: GitHubError,
     },
-    #[error("{source}")]
+    #[error("setting up Stripe failed")]
     #[diagnostic(code(start::billing))]
     Billing {
         #[from]
         source: BillingError,
     },
-    #[error("{source}")]
+    #[error("setting up the database failed")]
     #[diagnostic(code(start::records))]
     Records {
         #[from]
@@ -260,7 +262,7 @@ impl AppState {
             }
         };
         if let Err(e) = result {
-            log::warn!(org_id = org_id, error:% = e; "keeping billing in step with the members failed");
+            log::warn!(org_id = org_id, error:% = log_chain::LogChain(&e); "keeping billing in step with the members failed");
         }
     }
 
@@ -275,7 +277,7 @@ impl AppState {
             .into_iter()
             .map(|tenant| async move {
                 if let Err(e) = tenant.refresh(&self.gh, &self.blobs).await {
-                    log::warn!(org_id = tenant.org_id, error:% = e; "storage refresh failed");
+                    log::warn!(org_id = tenant.org_id, error:% = log_chain::LogChain(&e); "storage refresh failed");
                 }
             })
             .collect();
@@ -510,7 +512,7 @@ pub fn spawn_refresh(state: Arc<AppState>) {
             tick.tick().await;
             if let Err(e) = subscriptions.billing.load().await {
                 // Without a current list, an organisation's earlier subscription could be missed.
-                log::warn!(error:% = e; "loading subscriptions failed");
+                log::warn!(error:% = log_chain::LogChain(&e); "loading subscriptions failed");
                 continue;
             }
             // Recounts each organisation's members once their count expires.
