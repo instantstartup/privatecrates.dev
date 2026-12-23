@@ -545,17 +545,13 @@ pub fn spawn_refresh(state: Arc<AppState>) {
         }
     });
     let every = state.config.tenant_refresh;
+    let logged = state.clone();
     tokio::spawn(discovery::keep_discovering(
-        move |retry_in| {
+        move || {
             let state = state.clone();
-            async move {
-                let outcome = state.discover().await;
-                if let Err(e) = &outcome {
-                    discovery::log_failure(&state.gh, e, retry_in);
-                }
-                outcome
-            }
+            async move { state.discover().await }
         },
+        move |error, retry_in| discovery::log_failure(&logged.gh, error, retry_in),
         every,
     ));
 }

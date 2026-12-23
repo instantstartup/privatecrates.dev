@@ -528,8 +528,10 @@ Railway keeps the previous deployment serving until the new one passes `/healthz
 action beyond fixing it.
 
 The server starts and serves the website and docs without GitHub, then discovers tenants in the background,
-retrying after 5 s, 10 s, 20 s and so on, up to `TENANT_REFRESH_SECS`. Until the first discovery succeeds, registry
-hosts and the account API answer 503, and `/healthz` answers 503 with one line saying why:
+retrying after 5 s, 10 s, 20 s and so on, up to `TENANT_REFRESH_SECS`, or after as long as GitHub asks when it limits
+our rate. The same backoff follows a failure after the first success; a success goes back to one discovery every
+`TENANT_REFRESH_SECS`. Until the first discovery succeeds, registry hosts and the account API answer 503, and
+`/healthz` answers 503 with one line saying why:
 
 | `/healthz` body | Meaning | What to do |
 | --- | --- | --- |

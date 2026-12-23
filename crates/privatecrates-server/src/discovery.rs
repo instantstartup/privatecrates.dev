@@ -59,25 +59,39 @@ pub fn retry_delay(failures: u32, cap: Duration) -> Duration {
     FIRST_RETRY.saturating_mul(factor).min(cap)
 }
 
-/// Runs discovery forever: at once, then `every` after a success, or after a failure a [`retry_delay`] that grows
-/// with each failure in a row and is capped at `every`. `attempt` is given the wait that follows it if it fails, for
-/// its log.
-pub async fn keep_discovering<F, Fut>(mut attempt: F, every: Duration)
-where
-    F: FnMut(Duration) -> Fut,
+/// How long to wait after a discovery failed with `error`, the `failures`th failure in a row: the [`retry_delay`],
+/// or longer when GitHub asked us to wait longer, since asking again sooner is refused and counts against the limit.
+fn wait_after_failure(error: &GitHubError, failures: u32, every: Duration) -> Duration {
+    let delay = retry_delay(failures, every);
+    match error {
+        GitHubError::RateLimited { retry_after } => delay.max(Duration::from_secs(*retry_after)),
+        _ => delay,
+    }
+}
+
+/// Runs discovery forever: at once, then `every` after a success, or after a failure [`wait_after_failure`], which
+/// grows with each failure in a row, also after an earlier success. `on_failure` is told each failure and the wait
+/// that follows it, for the log.
+pub async fn keep_discovering<F, Fut>(
+    mut attempt: F,
+    mut on_failure: impl FnMut(&GitHubError, Duration),
+    every: Duration,
+) where
+    F: FnMut() -> Fut,
     Fut: Future<Output = Result<(), GitHubError>>,
 {
     let mut failures: u32 = 0;
     loop {
-        let retry_in = retry_delay(failures.saturating_add(1), every);
-        let wait = match attempt(retry_in).await {
+        let wait = match attempt().await {
             Ok(()) => {
                 failures = 0;
                 every
             }
-            Err(_) => {
+            Err(error) => {
                 failures = failures.saturating_add(1);
-                retry_in
+                let wait = wait_after_failure(&error, failures, every);
+                on_failure(&error, wait);
+                wait
             }
         };
         tokio::time::sleep(wait).await;
@@ -180,35 +194,79 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn keep_discovering_backs_off_then_settles() {
+    #[test]
+    fn a_rate_limit_waits_at_least_as_long_as_github_asked() {
+        let secs = Duration::from_secs;
+        let every = secs(600);
+        let limited = |retry_after| GitHubError::RateLimited { retry_after };
+        for (error, failures, wait) in [
+            (GitHubError::NotFound, 1, secs(5)),
+            (limited(3), 1, secs(5)),
+            (limited(60), 1, secs(60)),
+            (limited(60), 5, secs(80)),
+            // GitHub's wait is kept past the cap: asking sooner is refused.
+            (limited(3600), 1, secs(3600)),
+            (limited(3600), 9, secs(3600)),
+        ] {
+            assert_eq!(
+                wait_after_failure(&error, failures, every),
+                wait,
+                "{error}, {failures} failures"
+            );
+        }
+    }
+
+    /// Runs `keep_discovering` over `outcomes`, one per attempt, and answers when each attempt started and the waits
+    /// it reported after each failure.
+    async fn schedule(outcomes: Vec<Option<GitHubError>>) -> (Vec<u64>, Vec<u64>) {
         let start = Instant::now();
         let every = Duration::from_secs(600);
+        let count = outcomes.len();
         let attempts = Arc::new(Mutex::new(Vec::new()));
+        let waits = Arc::new(Mutex::new(Vec::new()));
+        let mut outcomes = outcomes.into_iter();
         let (seen, mut wake) = tokio::sync::mpsc::unbounded_channel();
-        let recorded = attempts.clone();
+        let (recorded, reported) = (attempts.clone(), waits.clone());
         let task = tokio::spawn(keep_discovering(
-            move |_| {
-                let mut at = recorded.lock().unwrap();
-                at.push(Instant::now() - start);
-                let fails = at.len() <= 3;
+            move || {
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push((Instant::now() - start).as_secs());
+                let outcome = outcomes.next().flatten();
                 seen.send(()).unwrap();
-                async move {
-                    match fails {
-                        true => Err(GitHubError::NotFound),
-                        false => Ok(()),
-                    }
-                }
+                async move { outcome.map_or(Ok(()), Err) }
             },
+            move |_, wait| reported.lock().unwrap().push(wait.as_secs()),
             every,
         ));
-        for _ in 0..5 {
+        for _ in 0..count {
             wake.recv().await.unwrap();
         }
         task.abort();
+        let attempts = attempts.lock().unwrap().clone();
+        let waits = waits.lock().unwrap().clone();
+        (attempts, waits)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keep_discovering_backs_off_then_settles() {
+        let failed = || Some(GitHubError::NotFound);
+        let (attempts, waits) = schedule(vec![failed(), failed(), failed(), None, None]).await;
+        assert_eq!(attempts, [0, 5, 15, 35, 35 + 600]);
+        assert_eq!(waits, [5, 10, 20]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keep_discovering_backs_off_again_after_a_success_and_honours_a_rate_limit() {
+        let failed = || Some(GitHubError::NotFound);
+        let limited = || Some(GitHubError::RateLimited { retry_after: 3600 });
+        let (attempts, waits) =
+            schedule(vec![None, limited(), failed(), None, failed(), None]).await;
         assert_eq!(
-            *attempts.lock().unwrap(),
-            [0, 5, 15, 35, 35 + 600].map(Duration::from_secs)
+            attempts,
+            [0, 600, 600 + 3600, 4200 + 10, 4210 + 600, 4810 + 5]
         );
+        assert_eq!(waits, [3600, 10, 5]);
     }
 }
