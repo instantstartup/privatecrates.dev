@@ -8,7 +8,7 @@
 #![allow(clippy::result_large_err)]
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     net::SocketAddr,
     sync::{Arc, Mutex, MutexGuard},
     time::{SystemTime, UNIX_EPOCH},
@@ -31,6 +31,8 @@ use sha2::{Digest, Sha256};
 
 mod messages;
 pub mod stripe;
+#[cfg(test)]
+mod tests;
 
 pub use messages::{assert_next_steps, next_step};
 
@@ -168,8 +170,21 @@ struct User {
 #[derive(Default)]
 struct World {
     next_id: u64,
+    /// Written by [`World::insert_org`] alone, which keeps the keys below with it.
     orgs: Vec<Org>,
+    /// Organisation ID → its place in `orgs`.
+    org_by_id: HashMap<u64, usize>,
+    /// (personal account, lower-case login) → its place in `orgs`.
+    org_by_login: HashMap<(bool, String), usize>,
+    /// Installation ID → (App ID, its account's place in `orgs`).
+    installations: HashMap<u64, (u64, usize)>,
+    /// Written by [`World::insert_repo`], [`World::rename_repo`] and [`World::remove_repo`] alone, which keep the
+    /// keys below with it.
     repos: HashMap<u64, Repo>,
+    /// (owner login, name) → repository ID.
+    repo_by_name: HashMap<(String, String), u64>,
+    /// Owner ID → its repositories' IDs.
+    repos_by_owner: HashMap<u64, BTreeSet<u64>>,
     blobs: HashMap<String, String>,
     users: HashMap<String, User>,
     /// Installation token → installation ID.
@@ -213,6 +228,65 @@ impl World {
         self.next_id += 1;
         self.next_id
     }
+
+    fn insert_org(&mut self, org: Org) {
+        let at = self.orgs.len();
+        self.org_by_id.insert(org.id, at);
+        self.org_by_login
+            .insert((org.personal, org.login.to_ascii_lowercase()), at);
+        self.installations
+            .insert(org.reader_installation, (READER_APP_ID, at));
+        self.installations
+            .insert(org.storage_installation, (STORAGE_APP_ID, at));
+        self.orgs.push(org);
+    }
+
+    fn org(&self, id: u64) -> Option<&Org> {
+        self.org_by_id.get(&id).map(|&at| &self.orgs[at])
+    }
+
+    fn insert_repo(&mut self, repo: Repo) {
+        self.repo_by_name
+            .insert((repo.owner.clone(), repo.name.clone()), repo.id);
+        self.repos_by_owner
+            .entry(repo.owner_id)
+            .or_default()
+            .insert(repo.id);
+        self.repos.insert(repo.id, repo);
+    }
+
+    fn rename_repo(&mut self, id: u64, name: &str) {
+        let repo = self.repos.get_mut(&id).expect("known repository");
+        let old = (
+            repo.owner.clone(),
+            std::mem::replace(&mut repo.name, name.into()),
+        );
+        let new = (repo.owner.clone(), repo.name.clone());
+        if self.repo_by_name.get(&old) == Some(&id) {
+            self.repo_by_name.remove(&old);
+        }
+        self.repo_by_name.insert(new, id);
+    }
+
+    fn remove_repo(&mut self, id: u64) {
+        let Some(repo) = self.repos.remove(&id) else {
+            return;
+        };
+        let key = (repo.owner, repo.name);
+        if self.repo_by_name.get(&key) == Some(&id) {
+            self.repo_by_name.remove(&key);
+        }
+        if let Some(owned) = self.repos_by_owner.get_mut(&repo.owner_id) {
+            owned.remove(&id);
+        }
+    }
+
+    /// The repositories an account owns, in ID order.
+    fn owned_repos(&self, owner: u64) -> Vec<u64> {
+        self.repos_by_owner
+            .get(&owner)
+            .map_or_else(Vec::new, |ids| ids.iter().copied().collect())
+    }
 }
 
 #[derive(Clone)]
@@ -252,17 +326,14 @@ impl FakeGitHub {
         let reader_installation = w.id();
         let storage_installation = w.id();
         let storage_repo = w.id();
-        w.repos.insert(
-            storage_repo,
-            Repo {
-                id: storage_repo,
-                owner_id: id,
-                owner: login.into(),
-                name: "crates-store".into(),
-                immutable_releases: true,
-                ..Repo::default()
-            },
-        );
+        w.insert_repo(Repo {
+            id: storage_repo,
+            owner_id: id,
+            owner: login.into(),
+            name: "crates-store".into(),
+            immutable_releases: true,
+            ..Repo::default()
+        });
         let org = Org {
             id,
             login: login.into(),
@@ -271,7 +342,7 @@ impl FakeGitHub {
             storage_repo,
             personal: false,
         };
-        w.orgs.push(org.clone());
+        w.insert_org(org.clone());
         drop(w);
         self.write_file(
             storage_repo,
@@ -284,26 +355,19 @@ impl FakeGitHub {
     pub fn add_repo(&self, org: &Org, name: &str) -> u64 {
         let mut w = self.world();
         let id = w.id();
-        w.repos.insert(
+        w.insert_repo(Repo {
             id,
-            Repo {
-                id,
-                owner_id: org.id,
-                owner: org.login.clone(),
-                name: name.into(),
-                ..Repo::default()
-            },
-        );
+            owner_id: org.id,
+            owner: org.login.clone(),
+            name: name.into(),
+            ..Repo::default()
+        });
         id
     }
 
     /// Renames a repository, keeping its ID, as GitHub does.
     pub fn rename_repo(&self, id: u64, name: &str) {
-        self.world()
-            .repos
-            .get_mut(&id)
-            .expect("known repository")
-            .name = name.into();
+        self.world().rename_repo(id, name);
     }
 
     /// Adds a user and returns a token of the given kind (`ghu_` for an App user token, `gho_` for OAuth).
@@ -329,15 +393,7 @@ impl FakeGitHub {
     /// push.
     /// Every repository of `org`, the storage repository included.
     pub fn org_repos(&self, org: &Org) -> Vec<u64> {
-        let mut ids: Vec<u64> = self
-            .world()
-            .repos
-            .values()
-            .filter(|r| r.owner_id == org.id)
-            .map(|r| r.id)
-            .collect();
-        ids.sort_unstable();
-        ids
+        self.world().owned_repos(org.id)
     }
 
     pub fn set_repo_role(&self, token: &str, repo: u64, role: &str) {
@@ -812,20 +868,17 @@ impl FakeGitHub {
             storage_repo: w.id(),
             personal: false,
         };
-        w.repos.insert(
-            org.storage_repo,
-            Repo {
-                id: org.storage_repo,
-                owner_id: org.id,
-                owner: login.into(),
-                name: "crates-store".into(),
-                immutable_releases: true,
-                ..Repo::default()
-            },
-        );
+        w.insert_repo(Repo {
+            id: org.storage_repo,
+            owner_id: org.id,
+            owner: login.into(),
+            name: "crates-store".into(),
+            immutable_releases: true,
+            ..Repo::default()
+        });
         w.web.uninstalled.insert(org.reader_installation);
         w.web.uninstalled.insert(org.storage_installation);
-        w.orgs.push(org.clone());
+        w.insert_org(org.clone());
         org
     }
 
@@ -845,17 +898,14 @@ impl FakeGitHub {
             storage_repo: w.id(),
             personal: true,
         };
-        w.repos.insert(
-            org.storage_repo,
-            Repo {
-                id: org.storage_repo,
-                owner_id: id,
-                owner: login,
-                name: "crates-store".into(),
-                immutable_releases: true,
-                ..Repo::default()
-            },
-        );
+        w.insert_repo(Repo {
+            id: org.storage_repo,
+            owner_id: id,
+            owner: login,
+            name: "crates-store".into(),
+            immutable_releases: true,
+            ..Repo::default()
+        });
         w.users
             .get_mut(token)
             .expect("the user exists")
@@ -863,7 +913,7 @@ impl FakeGitHub {
             .insert(org.storage_repo, true);
         w.web.uninstalled.insert(org.reader_installation);
         w.web.uninstalled.insert(org.storage_installation);
-        w.orgs.push(org.clone());
+        w.insert_org(org.clone());
         org
     }
 
@@ -992,10 +1042,7 @@ fn user_memberships(
         .get(&user.id)
         .into_iter()
         .flatten()
-        .filter_map(|(org, role)| {
-            let org = w.orgs.iter().find(|o| o.id == *org)?;
-            Some((org.clone(), role.clone()))
-        })
+        .filter_map(|(org, role)| Some((w.org(*org)?.clone(), role.clone())))
         .collect();
     Ok((user, memberships))
 }
@@ -1074,10 +1121,10 @@ fn account_installation(
         Err(e) => return e,
     };
     let installation = w
-        .orgs
-        .iter()
-        .find(|o| o.personal == personal && o.login.eq_ignore_ascii_case(org))
-        .map(|o| {
+        .org_by_login
+        .get(&(personal, org.to_ascii_lowercase()))
+        .map(|&at| {
+            let o = &w.orgs[at];
             let id = if app == READER_APP_ID {
                 o.reader_installation
             } else {
@@ -1209,15 +1256,9 @@ fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
 }
 
 fn installation_app(w: &World, installation: u64) -> Option<(u64, &Org)> {
-    w.orgs.iter().find_map(|o| {
-        if o.reader_installation == installation {
-            Some((READER_APP_ID, o))
-        } else if o.storage_installation == installation {
-            Some((STORAGE_APP_ID, o))
-        } else {
-            None
-        }
-    })
+    w.installations
+        .get(&installation)
+        .map(|&(app, at)| (app, &w.orgs[at]))
 }
 
 /// The repositories an installation covers: the storage App those of its [`StorageSelection`]; the reader App all.
@@ -1238,14 +1279,7 @@ fn installation_repos(w: &World, installation: u64) -> Vec<u64> {
             StorageSelection::AllRepositories => {}
         }
     }
-    let mut ids: Vec<u64> = w
-        .repos
-        .values()
-        .filter(|r| r.owner_id == org.id)
-        .map(|r| r.id)
-        .collect();
-    ids.sort_unstable();
-    ids
+    w.owned_repos(org.id)
 }
 
 fn repo_json(repo: &Repo, permissions: Option<(bool, bool)>) -> Value {
@@ -1263,10 +1297,9 @@ fn repo_json(repo: &Repo, permissions: Option<(bool, bool)>) -> Value {
 }
 
 fn find_repo(w: &World, owner: &str, name: &str) -> Option<u64> {
-    w.repos
-        .values()
-        .find(|r| r.owner == owner && r.name == name)
-        .map(|r| r.id)
+    w.repo_by_name
+        .get(&(owner.to_owned(), name.to_owned()))
+        .copied()
 }
 
 /// Checks that an installation token can use a repository.
@@ -2155,7 +2188,7 @@ impl FakeGitHub {
 
     /// Deletes a repository, as its administrator could on GitHub.
     pub fn delete_repo(&self, repo: u64) {
-        self.world().repos.remove(&repo);
+        self.world().remove_repo(repo);
     }
 }
 
