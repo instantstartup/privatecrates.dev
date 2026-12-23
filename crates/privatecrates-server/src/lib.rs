@@ -10,6 +10,7 @@ pub mod crates_io;
 pub mod discovery;
 pub mod error;
 pub mod github;
+pub mod http_error;
 pub mod members;
 pub mod metrics;
 pub mod oidc;

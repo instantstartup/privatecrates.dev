@@ -256,7 +256,7 @@ fn describe(slug: &str, description: Option<&str>, clash: bool) -> String {
 async fn crates_io<T>(
     deadline: Instant,
     what: &str,
-    call: impl Future<Output = Result<T, reqwest::Error>>,
+    call: impl Future<Output = Result<T, crate::http_error::HttpError>>,
 ) -> Option<T> {
     match tokio::time::timeout_at(deadline, call).await {
         Ok(Ok(value)) => Some(value),

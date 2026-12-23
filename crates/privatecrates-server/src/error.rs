@@ -837,7 +837,7 @@ mod tests {
     #[tokio::test]
     async fn the_5xx_log_names_no_repository() {
         let e = ApiError::from(GitHubError::from(
-            crate::github::tests::refused_request().await,
+            crate::http_error::tests::refused_request().await,
         ));
         let logged = LogChain(&e).to_string();
         assert!(

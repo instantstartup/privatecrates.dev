@@ -19,6 +19,7 @@ use url::Url;
 
 use crate::{
     config::{AppConfig, Config},
+    http_error::HttpError,
     metrics::{Metrics, Outcome},
 };
 
@@ -59,12 +60,11 @@ pub enum GitHubError {
         status: StatusCode,
         request_id: RequestId,
     },
-    /// Holds no URL, which names the organisation or repository: built only through `From<reqwest::Error>`.
     #[error("request failed: {source}")]
     #[diagnostic(code(github::http))]
     Http {
         #[source]
-        source: reqwest::Error,
+        source: HttpError,
     },
     #[error("unexpected response: {reason}")]
     #[diagnostic(code(github::unexpected))]
@@ -80,7 +80,7 @@ pub enum GitHubError {
 impl From<reqwest::Error> for GitHubError {
     fn from(source: reqwest::Error) -> Self {
         Self::Http {
-            source: source.without_url(),
+            source: source.into(),
         }
     }
 }
@@ -1507,23 +1507,17 @@ pub fn now_secs() -> u64 {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    /// A request to a URL naming an organisation and a repository, refused at once: nothing listens on port 1.
-    pub(crate) async fn refused_request() -> reqwest::Error {
-        reqwest::Client::new()
-            .get("http://127.0.0.1:1/repos/sentinel-org/sentinel-repo")
-            .send()
-            .await
-            .expect_err("nothing listens on port 1")
-    }
+    use crate::http_error::tests::{refused_request, undecodable_answer};
 
     #[tokio::test]
-    async fn http_errors_hold_no_url() {
-        let e = GitHubError::from(refused_request().await);
-        assert!(!e.to_string().contains("sentinel"), "{e}");
-        assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+    async fn http_errors_hold_no_url_or_body() {
+        for e in [refused_request().await, undecodable_answer().await] {
+            let e = GitHubError::from(e);
+            assert!(!e.to_string().contains("sentinel"), "{e}");
+            assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+        }
     }
 
     #[tokio::test]

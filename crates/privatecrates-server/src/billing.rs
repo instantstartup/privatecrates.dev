@@ -61,14 +61,15 @@ const GRACE_KEY: &str = "grace";
 /// keeps everything working without a card.
 pub const GRACE_DAYS: u32 = 14;
 
+use crate::http_error::HttpError;
+
 #[derive(Debug, Error, Diagnostic)]
 pub enum BillingError {
-    /// Holds no URL, which can name a customer: built only through `From<reqwest::Error>`.
     #[error("request to Stripe failed: {source}")]
     #[diagnostic(code(billing::http))]
     Http {
         #[source]
-        source: reqwest::Error,
+        source: HttpError,
     },
     /// Holds Stripe's request id, never the response body: a body can quote the customer.
     #[error("Stripe answered {status} ({request_id})")]
@@ -82,7 +83,7 @@ pub enum BillingError {
 impl From<reqwest::Error> for BillingError {
     fn from(source: reqwest::Error) -> Self {
         Self::Http {
-            source: source.without_url(),
+            source: source.into(),
         }
     }
 }
@@ -1041,10 +1042,13 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn http_errors_hold_no_url() {
-        let e = BillingError::from(crate::github::tests::refused_request().await);
-        assert!(!e.to_string().contains("sentinel"), "{e}");
-        assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+    async fn http_errors_hold_no_url_or_body() {
+        use crate::http_error::tests::{refused_request, undecodable_answer};
+        for e in [refused_request().await, undecodable_answer().await] {
+            let e = BillingError::from(e);
+            assert!(!e.to_string().contains("sentinel"), "{e}");
+            assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
+        }
     }
 
     #[test]
