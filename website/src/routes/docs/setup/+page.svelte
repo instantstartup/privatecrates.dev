@@ -181,7 +181,7 @@
 				<th scope="row">Config directory</th>
 				<td><code>$XDG_CONFIG_HOME/privatecrates</code>, or <code>~/.config/privatecrates</code></td>
 				<td><code>~/.config/privatecrates</code>, or <code>$XDG_CONFIG_HOME/privatecrates</code> when set</td>
-				<td><code>%APPDATA%\privatecrates</code></td>
+				<td><code>%APPDATA%\privatecrates</code>, or <code>$XDG_CONFIG_HOME/privatecrates</code> when set</td>
 			</tr>
 		</tbody>
 	</table>

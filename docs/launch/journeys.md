@@ -234,8 +234,8 @@ polling every few seconds (`device.rs` `finish`); every request to PrivateCrates
 | Prebuilt for `cargo binstall` | x86_64 and aarch64, glibc | x86_64 and aarch64 | x86_64 only |
 | Otherwise | musl (Alpine) and other targets compile with `cargo install` | — | ARM64 compiles with `cargo install` |
 | Token kept in | the Secret Service over D-Bus (GNOME Keyring, KWallet) | the login Keychain | Credential Manager |
-| Without a keyring | a file, `$XDG_CONFIG_HOME/privatecrates/credentials.json` or `~/.config/privatecrates/credentials.json`, readable only by the user, with a note on stderr: the usual case over SSH, in containers and in WSL | — | — |
-| Config directory (pending sign-ins, the file store) | `$XDG_CONFIG_HOME/privatecrates` or `~/.config/privatecrates` | `~/.config/privatecrates`, or `$XDG_CONFIG_HOME/privatecrates` when set | `%APPDATA%\privatecrates` |
+| Without a keyring | a file, `$XDG_CONFIG_HOME/privatecrates/credentials.json` or `~/.config/privatecrates/credentials.json`, readable only by the user, with a note on stderr: the usual case over SSH, in containers and in WSL | `credentials.json` in the config directory, readable only by the user | `credentials.json` in the config directory, in the user's own profile |
+| Config directory (pending sign-ins, the file store) | `$XDG_CONFIG_HOME/privatecrates` or `~/.config/privatecrates` | `~/.config/privatecrates`, or `$XDG_CONFIG_HOME/privatecrates` when set | `%APPDATA%\privatecrates`, or `$XDG_CONFIG_HOME/privatecrates` when set |
 
 `PRIVATECRATES_CONFIG_DIR` overrides every config directory above. `PRIVATECRATES_CREDENTIAL_STORE=file` forces the
 file store, `keyring` forces the keyring and any other value is an error; every keyring failure names the `file`
