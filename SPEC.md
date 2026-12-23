@@ -365,9 +365,9 @@ short-lived signed download URL, obtained with the tenant's **storage App** inst
 
 The signed URL is cached per crate version until 60 seconds before the expiry it states (an Azure-style `se`, an
 S3-style `X-Amz-Date` plus `X-Amz-Expires`, or a `jwt` parameter's `exp`; the earliest if several), and for at most
-30 minutes; a URL that states no expiry is kept for 60 seconds. A URL is never handed out with less than 60 seconds
-left, and a burst of CI jobs fetching the same crate costs one GitHub call, not one per job (§8). The asset ID behind
-a version is cached forever: releases are immutable.
+30 minutes; a URL that states no expiry is kept for 60 seconds. A cached URL is never handed out with less than 60
+seconds left, and a burst of CI jobs fetching the same crate costs one GitHub call, not one per job (§8). The asset
+ID behind a version is cached forever: releases are immutable.
 
 The bytes then come straight from GitHub's CDN. Cargo verifies them against `cksum` from the index. If the signed-URL
 approach ever fails (for example, a proxy strips redirects), fall back to streaming the body.
