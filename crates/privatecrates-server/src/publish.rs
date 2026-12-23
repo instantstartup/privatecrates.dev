@@ -164,7 +164,7 @@ pub async fn publish(
     );
     tokio::task::spawn_blocking(move || crate_file::check(&bytes, &crate_name, &version))
         .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
+        .map_err(|_| ApiError::internal("reading the .crate file failed"))?
         .map_err(|e| ApiError::CrateFileInvalid {
             reason: e.to_string(),
         })?;
@@ -659,9 +659,9 @@ async fn current_index(
         return Ok(None);
     };
     let text = std::str::from_utf8(&content)
-        .map_err(|e| ApiError::internal(format!("index file for {name} is not UTF-8: {e}")))?;
-    let file = IndexFile::parse(text)
-        .map_err(|e| ApiError::internal(format!("index file for {name} is corrupt: {e}")))?;
+        .map_err(|_| ApiError::internal("an index file is not UTF-8"))?;
+    let file =
+        IndexFile::parse(text).map_err(|_| ApiError::internal("an index file is corrupt"))?;
     Ok(Some((sha, file)))
 }
 
@@ -674,7 +674,8 @@ async fn create_owner(
 ) -> Result<(), ApiError> {
     let path = owner_path(name.as_str());
     let content = Bytes::from(
-        toml::to_string(owner).map_err(|e| ApiError::internal(format!("owners file: {e}")))?,
+        toml::to_string(owner)
+            .map_err(|_| ApiError::internal("serialising an owners file failed"))?,
     );
     let token = tenant.storage_token(&state.gh).await?;
     match state

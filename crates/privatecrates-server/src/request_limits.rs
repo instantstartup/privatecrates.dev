@@ -74,7 +74,7 @@ async fn refused(error: BoxError) -> ApiError {
             seconds: REQUEST_TIMEOUT.as_secs(),
         }
     } else {
-        ApiError::internal(error.to_string())
+        ApiError::internal("a request layer failed")
     }
 }
 

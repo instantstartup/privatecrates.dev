@@ -211,9 +211,11 @@ async fn compliance(
     let next = (entries.len() > page.len())
         .then(|| page.last().map(|e| e.commit.clone()))
         .flatten();
-    let mut doc = serde_json::to_value(&*report).map_err(|e| ApiError::internal(e.to_string()))?;
+    let mut doc = serde_json::to_value(&*report)
+        .map_err(|_| ApiError::internal("serialising the compliance report failed"))?;
     visible.filter(&mut doc);
-    doc["audit"] = serde_json::to_value(page).map_err(|e| ApiError::internal(e.to_string()))?;
+    doc["audit"] = serde_json::to_value(page)
+        .map_err(|_| ApiError::internal("serialising the compliance report failed"))?;
     doc["audit_next_before"] = next.into();
     Ok(Json(doc))
 }
@@ -643,7 +645,7 @@ async fn checks(
     }
     let mut results: Vec<Option<Arc<VersionCheck>>> = vec![None; versions.len()];
     while let Some(joined) = tasks.join_next().await {
-        let (i, check) = joined.map_err(|e| ApiError::internal(e.to_string()))??;
+        let (i, check) = joined.map_err(|_| ApiError::internal("a lookup task failed"))??;
         results[i] = Some(Arc::new(check));
     }
     Ok(results.into_iter().flatten().collect())

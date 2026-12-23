@@ -19,6 +19,10 @@ const BANNED: &[&str] = &[
     "url",
 ];
 
+/// Keys that hold an error, refused when formatted with `:?`: an error's Debug prints every field, a URL or a
+/// response body among them, where its Display is written to name nothing.
+const ERROR_KEYS: &[&str] = &["error", "e"];
+
 /// Variables that hold a name, refused as a message capture or positional argument beside [`BANNED`].
 const NAME_VARIABLES: &[&str] = &["name", "full_name"];
 
@@ -28,15 +32,9 @@ fn holds_a_name(ident: &str) -> bool {
 
 #[test]
 fn no_log_call_names_an_account_repository_or_crate() {
-    let src = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-    let mut files = Vec::new();
-    rust_files(src, &mut files);
-    files.sort();
-    assert!(!files.is_empty(), "no source files under {}", src.display());
     let mut found = Vec::new();
-    for file in &files {
-        let source = std::fs::read_to_string(file).expect("a readable source file");
-        for (line, key) in banned_fields(&source) {
+    for (file, source) in &sources() {
+        for (line, key) in banned_fields(source) {
             found.push(format!("{}:{line}: `{key}`", file.display()));
         }
     }
@@ -46,6 +44,39 @@ fn no_log_call_names_an_account_repository_or_crate() {
          argument; log the numeric id instead (`org_id`, `user_id`, `repository_id`, `actor_id`), or nothing:\n{}",
         found.join("\n")
     );
+}
+
+#[test]
+fn no_log_call_formats_an_error_with_debug() {
+    let found: Vec<String> = sources()
+        .iter()
+        .flat_map(|(file, source)| {
+            debug_errors(source)
+                .into_iter()
+                .map(move |(line, key)| format!("{}:{line}: `{key}:?`", file.display()))
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "log errors with :% (Display), never :? (Debug):\n{}",
+        found.join("\n")
+    );
+}
+
+/// Every source file of the server, sorted, with its text.
+fn sources() -> Vec<(PathBuf, String)> {
+    let src = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+    let mut files = Vec::new();
+    rust_files(src, &mut files);
+    files.sort();
+    assert!(!files.is_empty(), "no source files under {}", src.display());
+    files
+        .into_iter()
+        .map(|file| {
+            let source = std::fs::read_to_string(&file).expect("a readable source file");
+            (file, source)
+        })
+        .collect()
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -63,6 +94,53 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// [`BANNED`], and a field's value, a message's `{capture}` or a positional argument (its last field, as `slug` in
 /// `tenant.slug`) that [`holds_a_name`].
 fn banned_fields(source: &str) -> Vec<(usize, &str)> {
+    let line = |at: usize| line_of(source, at);
+    let mut found = Vec::new();
+    for (at, text) in log_arguments(source) {
+        if text.starts_with('"') {
+            for (capture, ident) in captures(text) {
+                if holds_a_name(ident) {
+                    found.push((line(at + capture), ident));
+                }
+            }
+        } else if let Some((key, after)) = field(text) {
+            if BANNED.contains(&key) {
+                found.push((line(at), key));
+            }
+            let value = after.split_once('=').map_or("", |(_, value)| value.trim());
+            if let Some(last) = positional(value)
+                && holds_a_name(last)
+            {
+                found.push((line(at), last));
+            }
+        } else if let Some(last) = positional(text)
+            && holds_a_name(last)
+        {
+            found.push((line(at), last));
+        }
+    }
+    found
+}
+
+/// The key-value fields in `source`'s `log::<level>!(` calls whose key is in [`ERROR_KEYS`] and that format with `:?`,
+/// each with its 1-based line.
+fn debug_errors(source: &str) -> Vec<(usize, &str)> {
+    log_arguments(source)
+        .into_iter()
+        .filter_map(|(at, text)| {
+            let (key, after) = field(text)?;
+            (ERROR_KEYS.contains(&key) && after.starts_with(":?"))
+                .then(|| (line_of(source, at), key))
+        })
+        .collect()
+}
+
+fn line_of(source: &str, at: usize) -> usize {
+    source[..at].matches('\n').count() + 1
+}
+
+/// Each argument of each `log::<level>!(` call in `source`, trimmed, with its offset in `source`.
+fn log_arguments(source: &str) -> Vec<(usize, &str)> {
     let mut found = Vec::new();
     let mut rest = 0;
     while let Some(at) = source[rest..].find("log::") {
@@ -75,42 +153,26 @@ fn banned_fields(source: &str) -> Vec<(usize, &str)> {
             continue;
         }
         let args = start + level_len + 2;
-        let line = |at: usize| source[..at].matches('\n').count() + 1;
         for (offset, part) in arguments(&source[args..]) {
-            let text = part.trim();
             let at = args + offset + (part.len() - part.trim_start().len());
-            if text.starts_with('"') {
-                for (capture, ident) in captures(text) {
-                    if holds_a_name(ident) {
-                        found.push((line(at + capture), ident));
-                    }
-                }
-                continue;
-            }
-            let key_len = text.find(|c: char| !is_ident(c)).unwrap_or(text.len());
-            let (key, after) = text.split_at(key_len);
-            let after = after.trim_start();
-            let is_field = after.starts_with(":%")
-                || after.starts_with(":?")
-                || (after.starts_with('=') && !after.starts_with("=="));
-            if is_field {
-                if BANNED.contains(&key) {
-                    found.push((line(at), key));
-                }
-                let value = after.split_once('=').map_or("", |(_, value)| value.trim());
-                if let Some(last) = positional(value)
-                    && holds_a_name(last)
-                {
-                    found.push((line(at), last));
-                }
-            } else if let Some(last) = positional(text)
-                && holds_a_name(last)
-            {
-                found.push((line(at), last));
-            }
+            found.push((at, part.trim()));
         }
     }
     found
+}
+
+/// A key-value field's key and what follows it (`:% = e`, `= e`), when `text` is one.
+fn field(text: &str) -> Option<(&str, &str)> {
+    if text.starts_with('"') {
+        return None;
+    }
+    let key_len = text.find(|c: char| !is_ident(c)).unwrap_or(text.len());
+    let (key, after) = text.split_at(key_len);
+    let after = after.trim_start();
+    let is_field = after.starts_with(":%")
+        || after.starts_with(":?")
+        || (after.starts_with('=') && !after.starts_with("=="));
+    is_field.then_some((key, after))
 }
 
 fn is_ident(c: char) -> bool {
@@ -234,5 +296,23 @@ fn banned_fields_flags_names_and_passes_ids() {
     ];
     for (source, expected) in cases {
         assert_eq!(banned_fields(source), *expected, "for {source:?}");
+    }
+}
+
+#[test]
+fn debug_errors_flags_debug_and_passes_display() {
+    let cases: &[(&str, &[(usize, &str)])] = &[
+        (r#"log::error!(error:? = self; "m");"#, &[(1, "error")]),
+        (r#"log::warn!(n = 1, e:? = e; "m");"#, &[(1, "e")]),
+        (r#"log::error!(error:% = e; "m");"#, &[]),
+        (r#"log::error!(code:? = code, error:% = e; "m");"#, &[]),
+        (r#"log::warn!("error:? = e");"#, &[]),
+        (
+            "log::info!(\"one\");\nlog::error!(\n    error:? = e;\n    \"m\"\n);",
+            &[(3, "error")],
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(debug_errors(source), *expected, "for {source:?}");
     }
 }

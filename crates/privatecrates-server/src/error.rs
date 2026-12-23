@@ -682,9 +682,10 @@ pub enum ApiError {
         source: RecordsError,
     },
 
+    /// `reason` is fixed text: the type refuses a crate's or an organisation's name, so the log can't carry one.
     #[error("internal error; please try again")]
     #[diagnostic(code(registry::internal))]
-    Internal { reason: String },
+    Internal { reason: &'static str },
 }
 
 impl ApiError {
@@ -697,10 +698,8 @@ impl ApiError {
         }
     }
 
-    pub fn internal(reason: impl Into<String>) -> Self {
-        Self::Internal {
-            reason: reason.into(),
-        }
+    pub fn internal(reason: &'static str) -> Self {
+        Self::Internal { reason }
     }
 }
 
@@ -731,7 +730,14 @@ impl From<TenantError> for ApiError {
     fn from(e: TenantError) -> Self {
         match e {
             TenantError::GitHub { source } => source.into(),
-            other => Self::internal(other.to_string()),
+            TenantError::StorageRepositories { .. } => {
+                Self::internal("the storage App is not on exactly one repository")
+            }
+            TenantError::NoSettings => Self::internal("privatecrates.toml is missing"),
+            TenantError::Invalid { .. } => Self::internal("a storage file is invalid"),
+            TenantError::NotUtf8 { .. } => Self::internal("a storage file is not UTF-8"),
+            TenantError::InvalidSettings { .. } => Self::internal("privatecrates.toml is invalid"),
+            TenantError::Truncated => Self::internal("the storage tree is too large to list"),
         }
     }
 }
@@ -757,12 +763,34 @@ impl From<OidcError> for ApiError {
     }
 }
 
+/// What the log says of a failed request: the error's Display and each of its sources', joined by ": ", never their
+/// Debug, which prints every field. A Display names no organisation, repository or crate.
+struct LogChain<'a>(&'a ApiError);
+
+impl std::fmt::Display for LogChain<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)?;
+        if let ApiError::Internal { reason } = self.0 {
+            write!(f, ": {reason}")?;
+        }
+        if let ApiError::OidcKeysUnavailable { reason } = self.0 {
+            write!(f, ": {reason}")?;
+        }
+        let mut source = std::error::Error::source(self.0);
+        while let Some(error) = source {
+            write!(f, ": {error}")?;
+            source = error.source();
+        }
+        Ok(())
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.http_status();
         let code = self.code().map(|c| c.to_string());
         if status.is_server_error() {
-            log::error!(error:? = self, code:? = code; "request failed");
+            log::error!(code:? = code, status = status.as_u16(), error:% = LogChain(&self); "request failed");
         }
         let body =
             Json(serde_json::json!({ "errors": [{ "detail": self.to_string(), "code": code }] }));
@@ -804,5 +832,26 @@ mod tests {
         assert_eq!(sso.http_status(), StatusCode::FORBIDDEN);
         let other: ApiError = GitHubError::NotFound.into();
         assert_eq!(other.http_status(), StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn the_5xx_log_names_no_repository() {
+        let e = ApiError::from(GitHubError::from(
+            crate::github::tests::refused_request().await,
+        ));
+        let logged = LogChain(&e).to_string();
+        assert!(
+            logged.starts_with("a request to GitHub failed; please try again: request failed:"),
+            "{logged}"
+        );
+        assert!(!logged.contains("sentinel"), "{logged}");
+    }
+
+    #[test]
+    fn an_internal_error_logs_its_reason() {
+        assert_eq!(
+            LogChain(&ApiError::internal("an index file is corrupt")).to_string(),
+            "internal error; please try again: an index file is corrupt"
+        );
     }
 }

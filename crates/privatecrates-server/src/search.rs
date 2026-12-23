@@ -122,10 +122,10 @@ impl Search {
         else {
             return Ok(None);
         };
-        let file = std::str::from_utf8(&content)
-            .map_err(|e| e.to_string())
-            .and_then(|text| IndexFile::parse(text).map_err(|e| e.to_string()))
-            .map_err(|e| ApiError::internal(format!("index file for {name} is corrupt: {e}")))?;
+        let text = std::str::from_utf8(&content)
+            .map_err(|_| ApiError::internal("an index file is not UTF-8"))?;
+        let file =
+            IndexFile::parse(text).map_err(|_| ApiError::internal("an index file is corrupt"))?;
         let Some((name, max_version)) = latest(&file) else {
             return Ok(None);
         };
@@ -165,7 +165,7 @@ impl Search {
         let bytes = state.gh.download(&url).await?;
         let metadata = Arc::new(
             crate_file::metadata(&bytes, name, version)
-                .map_err(|e| ApiError::internal(e.to_string()))?,
+                .map_err(|_| ApiError::internal("reading a .crate file's metadata failed"))?,
         );
         self.metadata.insert(key, metadata.clone()).await;
         Ok(metadata)
