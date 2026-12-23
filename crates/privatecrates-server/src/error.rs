@@ -353,6 +353,15 @@ pub enum ApiError {
         repository: String,
     },
 
+    /// The organisation's own file, not our fault: they fix it, so it is a 4xx and not logged as an error.
+    #[error(
+        "{problem} in the registry's storage repository, so the registry can't use it. An organisation \
+         administrator fixes it with a pull request there; requests work again once it is merged"
+    )]
+    #[diagnostic(code(registry::storage_invalid))]
+    #[http_status(424)]
+    StorageInvalid { problem: TenantError },
+
     #[error("the index kept changing; please try again")]
     #[diagnostic(code(registry::index_contention))]
     #[http_status(409)]
@@ -754,10 +763,10 @@ impl From<TenantError> for ApiError {
             TenantError::StorageRepositories { .. } => {
                 Self::internal("the storage App is not on exactly one repository")
             }
-            TenantError::NoSettings => Self::internal("privatecrates.toml is missing"),
-            TenantError::Invalid { .. } => Self::internal("a storage file is invalid"),
-            TenantError::NotUtf8 { .. } => Self::internal("a storage file is not UTF-8"),
-            TenantError::InvalidSettings { .. } => Self::internal("privatecrates.toml is invalid"),
+            problem @ (TenantError::NoSettings
+            | TenantError::Invalid { .. }
+            | TenantError::NotUtf8 { .. }
+            | TenantError::InvalidSettings { .. }) => Self::StorageInvalid { problem },
             TenantError::Truncated => Self::internal("the storage tree is too large to list"),
         }
     }
@@ -857,6 +866,44 @@ mod tests {
             "{refused}"
         );
         assert!(!refused.contains("sentinel"), "{refused}");
+    }
+
+    #[test]
+    fn storage_file_errors_name_the_file_and_the_fix() {
+        use crate::tenant::{StorageFile, parse_settings};
+        for (problem, file) in [
+            (TenantError::NoSettings, "privatecrates.toml is missing"),
+            (
+                parse_settings(b"slug = \"sentinel\"\nunknown = 1\n").unwrap_err(),
+                "privatecrates.toml is invalid at line 2",
+            ),
+            (
+                parse_settings(b"slug = \"www\"").unwrap_err(),
+                "privatecrates.toml is invalid: the slug is reserved",
+            ),
+            (
+                TenantError::NotUtf8 {
+                    file: StorageFile::Owners,
+                    line: 3,
+                },
+                "an owners file is not UTF-8 at line 3",
+            ),
+        ] {
+            let error = ApiError::from(problem);
+            assert_eq!(
+                error.code().map(|c| c.to_string()).as_deref(),
+                Some("registry::storage_invalid")
+            );
+            assert_eq!(error.http_status(), StatusCode::FAILED_DEPENDENCY);
+            let shown = error.to_string();
+            assert!(
+                shown.starts_with(&format!("{file} in the registry's storage repository")),
+                "{shown}"
+            );
+            assert!(shown.contains("pull request"), "{shown}");
+            assert!(!shown.contains("sentinel"), "{shown}");
+            assert!(!shown.contains("owners/"), "{shown}");
+        }
     }
 
     #[test]

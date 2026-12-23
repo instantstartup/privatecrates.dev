@@ -140,7 +140,7 @@ pub enum TenantError {
     #[error("the storage App must be installed on exactly one repository, not {count}")]
     #[diagnostic(code(tenant::storage_repositories))]
     StorageRepositories { count: usize },
-    #[error("privatecrates.toml is missing from the storage repository")]
+    #[error("privatecrates.toml is missing")]
     #[diagnostic(code(tenant::no_settings))]
     NoSettings,
     /// Names the file by its kind and the line, never its path or text: an owners file's path names its crate, and
