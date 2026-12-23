@@ -40,9 +40,11 @@ What the walk found, one line each, with the code or page that shows it; each is
 7. **Resolved: server errors that did not say what to do** (listed under
    [The server's error codes](#the-servers-error-codes)). Each now names a next step, `account::org_not_found` its
    likeliest cause, the reader App not installed, so `/docs/errors`'s "every one names what to do next" holds.
-8. **Credential-provider and `cargo privatecrates` messages that do not say what to do** (listed under
+8. **Resolved: credential-provider and `cargo privatecrates` messages that did not say what to do** (listed under
    [The credential provider](#the-credential-provider-cargo-credential-privatecrates-privatecrates-auth) and
-   [`cargo privatecrates`](#cargo-privatecrates-cratescargo-privatecratessrcerrorrs)).
+   [`cargo privatecrates`](#cargo-privatecrates-cratescargo-privatecratessrcerrorrs)). Each now names a next step,
+   and a test over each crate's error type refuses a variant without one, by the server's rule
+   (`privatecrates_testkit::next_step`). Cargo's own "registry URL not supported" is unchanged.
 9. **Resolved: page claims the code did not back.** `/` and `/trust` say terms acceptances are the only thing stored,
    but provenance fingerprints are too (`migrations/0003_provenance_verdicts.sql`; `/trust` says so further down);
    `/trust` in preview lists "requests to join the preview" as stored, a table migration 0004 dropped; `/trust`'s
@@ -362,7 +364,8 @@ not listed below says all three, or all that applies.
 Stripe's deliveries, not a person.
 
 Every other code's message now names what to do next, and the server's test
-`error::tests::every_error_names_a_next_step` refuses a new code without a next step. The walk found these missing one;
+`error::tests::every_error_names_a_next_step` refuses a new code without a next step, by the rule the client tools'
+tests also use (`privatecrates_testkit::next_step`). The walk found these missing one;
 each has it now. `registry::internal` still lacks part of what it was missing, and `auth::no_access` and
 `registry::not_found` still cannot say which cause applies, by design:
 
@@ -396,23 +399,30 @@ each has it now. `registry::internal` still lacks part of what it was missing, a
 ### `cargo privatecrates` (`crates/cargo-privatecrates/src/error.rs`)
 
 `TermsRequired`, `NotSignedIn`, `Conflict` (`--force`) and the `Invalid` messages for flags, names, a missing
-`Cargo.toml` and `login --finish` all say what to do. These do not:
+`Cargo.toml` and `login --finish` said what to do at the walk. Every message now does, and the test
+`error::tests::every_cli_error_names_a_next_step` refuses a new variant without a next step; `Auth`, `Api` and
+`Invalid` are exempt, their text coming from `privatecrates-auth`, the server and each call site. The walk found
+these missing one; each has it now:
 
-| Message | Missing |
+| Message at the walk | Was missing |
 |---|---|
 | `Unreachable`: could not reach {url}: {source} | what to do |
 | `Io`: cannot {action} {path}: {source} | what to do |
-| `Command`: `cargo metadata` failed: {stderr} | what to do (the add-verifier case does say) |
-| `Invalid`: the registry name `{slug}` from the server is not valid; the server named `{repository}` as the storage repository, which is not a repository of {org} | what to do (both mean the server answered wrongly: report it) |
-| `Api`: {url} answered {status}: {detail} | only as good as the server's detail, above |
+| `Command`: `cargo metadata` failed: {stderr} | what to do (the add-verifier case did say); now `CargoMetadata` and `Gh` |
+| `Invalid`: the registry name `{slug}` from the server is not valid; the server named `{repository}` as the storage repository, which is not a repository of {org} | what to do (both mean the server answered wrongly); now `ServerAnswer`, which asks for a report |
+| `Api`: {url} answered {status}: {detail} | only as good as the server's detail, which now names a next step (above) |
 
 ### The credential provider (`cargo-credential-privatecrates`, `privatecrates-auth`)
 
-Good: no `id-token: write` (test `credential_e2e::a_job_without_id_token_permission_is_told_what_to_add`), CI other
-than GitHub Actions, no terminal, yank in Actions, the keyring failures, `PRIVATECRATES_CREDENTIAL_STORE`, an expired
-code. These do not say what to do:
+Good at the walk: no `id-token: write` (test
+`credential_e2e::a_job_without_id_token_permission_is_told_what_to_add`), CI other than GitHub Actions, no terminal,
+yank in Actions, the keyring failures, `PRIVATECRATES_CREDENTIAL_STORE`, an expired code. Every message they write
+now says what to do, and the tests `every_failure_names_a_next_step` (`failure.rs`) and
+`every_auth_error_names_a_next_step` (`privatecrates-auth`) refuse a new variant without a next step. The walk found
+these missing one; each but the last has it now (a refused token with no detail is its own message, pointing at the
+job's registry index URL):
 
-| Message | Where |
+| Message at the walk | Where |
 |---|---|
 | the GitHub sign-in was declined | `device.rs` `grant` |
 | GitHub refused the sign-in: {error} | `device.rs` `grant` |
@@ -421,7 +431,7 @@ code. These do not say what to do:
 | could not get an OIDC token from GitHub Actions: {e} (after four retries); GitHub Actions returned an unexpected OIDC response | `actions.rs` |
 | {base} refused the OIDC token ({status}): {detail}, with an empty detail when the answer is not the server's JSON | `actions.rs` `exchange` |
 | cannot read / cannot write {path}: {e} | `store.rs` |
-| Cargo's own "registry URL not supported" when `credential-provider` is set on an index that is not a PrivateCrates registry | `Error::UrlNotSupported` in `main.rs` |
+| Cargo's own "registry URL not supported" when `credential-provider` is set on an index that is not a PrivateCrates registry, still open: Cargo writes it | `Error::UrlNotSupported` in `main.rs` |
 
 ### In the browser
 
