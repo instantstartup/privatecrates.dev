@@ -1,5 +1,6 @@
 <script lang="ts">
-	// Recommends the verifier workflow once the registry exists, until the storage repository has one (SPEC §10.3).
+	// Recommends the verifier workflow once the registry holds a published crate, until the storage repository has one
+	// (SPEC §10.3): before the first publish there is nothing for it to check.
 	// The admin adds it with their own GitHub account, on GitHub's new-file page filled in by the server: our storage
 	// App cannot write workflows, and should not maintain what checks it.
 	import { api, type Verifier } from '$lib/api';
@@ -38,7 +39,7 @@
 	}
 </script>
 
-{#if verifier && !verifier.installed}
+{#if verifier && verifier.published && !verifier.installed}
 	<section class="verifier" aria-labelledby="verifier-{org}">
 		<h3 id="verifier-{org}">Recommended: add the verifier</h3>
 		<p>

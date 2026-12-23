@@ -587,7 +587,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let mut terms = terms_json(state);
     terms["accepted"] = terms_accepted.into();
     let verifier = match &tenant {
-        Some(tenant) => verifier_json(state, tenant).await?,
+        Some(tenant) => verifier_json(state, tenant, published).await?,
         None => Value::Null,
     };
     Ok(json!({
@@ -600,10 +600,15 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     }))
 }
 
-/// The verifier workflow, recommended once the registry exists (SPEC §10.3): whether the storage repository has one,
-/// and where to add it. An admin adds it with their own account: GitHub's new-file page, filled in, which they commit
-/// themselves (our storage App cannot write workflows, and should not maintain what checks it).
-async fn verifier_json(state: &AppState, tenant: &Tenant) -> Result<Value, ApiError> {
+/// The verifier workflow (SPEC §10.3): whether the storage repository has one, where to add it, and whether the
+/// registry holds a published crate (`published`), which is when the website offers it: before then there is
+/// nothing for it to check. An admin adds it with their own account: GitHub's new-file page, filled in, which they
+/// commit themselves (our storage App cannot write workflows, and should not maintain what checks it).
+async fn verifier_json(
+    state: &AppState,
+    tenant: &Tenant,
+    published: bool,
+) -> Result<Value, ApiError> {
     let installed = crate::compliance::has_verify_workflow(state, tenant).await?;
     let github = state.config.github_web.as_str().trim_end_matches('/');
     let content =
@@ -619,6 +624,7 @@ async fn verifier_json(state: &AppState, tenant: &Tenant) -> Result<Value, ApiEr
         .append_pair("value", &content);
     Ok(json!({
         "installed": installed,
+        "published": published,
         "repository": tenant.storage_repo,
         "path": privatecrates_common::verifier::WORKFLOW_PATH,
         "add_url": add_url.as_str(),
