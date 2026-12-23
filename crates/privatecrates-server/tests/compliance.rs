@@ -397,6 +397,8 @@ async fn the_audit_trail_pages_and_exports() {
     let versions: Vec<String> = (1..=48).map(|minor| format!("0.{minor}.0")).collect();
     for version in &versions {
         publish(&h, repo, version).await;
+        // A publish's writes to GitHub spend the installation's points a minute; 48 in one minute exceed them.
+        h.fake.advance_clock(std::time::Duration::from_secs(60));
     }
     for action in ["yank", "unyank"] {
         let request = match action {
