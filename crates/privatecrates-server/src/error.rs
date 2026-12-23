@@ -905,6 +905,122 @@ mod tests {
         assert!(!refused.contains("sentinel"), "{refused}");
     }
 
+    /// Codes only a machine reads, so no person acts on their message.
+    const EXEMPT: &[(&str, &str)] = &[
+        (
+            "webhook::not_configured",
+            "answers GitHub's webhook delivery",
+        ),
+        (
+            "webhook::signature_invalid",
+            "answers GitHub's webhook delivery",
+        ),
+        (
+            "webhook::payload_invalid",
+            "answers GitHub's webhook delivery",
+        ),
+        (
+            "billing::webhook_invalid",
+            "answers Stripe's webhook delivery",
+        ),
+    ];
+
+    /// Imperatives a message's next step starts with or contains.
+    const NEXT_STEPS: &[&str] = &[
+        "accept",
+        "add",
+        "ask",
+        "authorise",
+        "build",
+        "check",
+        "choose",
+        "enable",
+        "exchange",
+        "fix",
+        "install",
+        "manage",
+        "move",
+        "nothing",
+        "open",
+        "publish",
+        "remove",
+        "rename",
+        "renew",
+        "request",
+        "run",
+        "see",
+        "send",
+        "set",
+        "sign",
+        "start",
+        "subscribe",
+        "trigger",
+        "trim",
+        "try",
+        "use",
+        "wait",
+    ];
+
+    fn api_errors() -> Vec<(String, String)> {
+        apollo_errors::error_catalog()
+            .into_iter()
+            .filter(|e| e.type_name == "ApiError")
+            .flat_map(|e| e.variants)
+            .map(|v| (v.code.default.to_string(), v.message.to_string()))
+            .collect()
+    }
+
+    /// Whether some clause after the first holds one of `NEXT_STEPS` as a word.
+    fn names_a_next_step(message: &str) -> bool {
+        message
+            .split("; ")
+            .flat_map(|clause| clause.split(". "))
+            .skip(1)
+            .flat_map(|clause| {
+                clause.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+            })
+            .any(|word| NEXT_STEPS.contains(&word.to_lowercase().as_str()))
+    }
+
+    /// A lint, not a proof: it finds a message with no instruction after what happened, and the reviewer reads
+    /// whether the instruction is one the reader can carry out.
+    #[test]
+    fn every_error_names_a_next_step() {
+        let errors = api_errors();
+        for (code, _) in EXEMPT {
+            assert!(
+                errors.iter().any(|(c, _)| c == code),
+                "{code} is exempt but no longer in the catalog; remove it from EXEMPT"
+            );
+        }
+        let missing: Vec<String> = errors
+            .iter()
+            .filter(|(code, _)| !EXEMPT.iter().any(|(c, _)| c == code))
+            .filter(|(_, message)| !names_a_next_step(message))
+            .map(|(code, message)| format!("{code}: \"{message}\""))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "these errors say what happened but not what to do next; add \"; <instruction>\" to each:\n{}",
+            missing.join("\n")
+        );
+    }
+
+    #[test]
+    fn a_next_step_comes_after_what_happened() {
+        for (message, expected) in [
+            ("not found; check the name", true),
+            ("the limit is 10. Trim the package", true),
+            ("please try again", false),
+            ("the publish request body is truncated", false),
+            ("{reason}", false),
+            ("it was published; there is nothing to do", true),
+            ("listed in publish_bots; nobody acts", false),
+        ] {
+            assert_eq!(names_a_next_step(message), expected, "{message}");
+        }
+    }
+
     #[test]
     fn an_internal_error_logs_its_reason() {
         assert_eq!(
