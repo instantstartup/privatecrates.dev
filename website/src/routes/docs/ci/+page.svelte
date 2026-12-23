@@ -35,9 +35,9 @@ RUN cargo build --release --locked --offline`;
 <p>
 	Add <code>id-token: write</code> to the job’s permissions and install the credential provider. The step
 	below uses our install action, pinned to a commit so the script that runs is the one you can read there. It
-	downloads the prebuilt binary from our GitHub release, pinned to a version, and checks it against the release’s
-	checksums and GitHub’s build attestation before it runs: a few seconds. The action uses no other action and
-	no token beyond the job’s own. On a runner other than Linux,
+	downloads the prebuilt binary from our GitHub release, pinned to a version, and checks it against the
+	release’s checksums and GitHub’s build attestation before it runs: a few seconds. The action uses no other
+	action and no token beyond the job’s own. On a runner other than Linux,
 	<code>cargo install cargo-credential-privatecrates --locked</code> builds it instead.
 </p>
 <CodeBlock caption=".github/workflows/build.yml" code={ciBuild} />
@@ -45,8 +45,8 @@ RUN cargo build --release --locked --offline`;
 
 <h3 id="no-actions">If your organisation allows no third-party actions</h3>
 <p>
-	This step runs the same check as plain shell, with nothing of ours but the binary it checks. Use it in place of
-	the action’s step:
+	This step runs the same check as plain shell, with nothing of ours but the binary it checks. Use it in place
+	of the action’s step:
 </p>
 <CodeBlock caption="workflow step" code={ciInstall('cargo-credential-privatecrates')} />
 
