@@ -66,16 +66,6 @@ run = ["cargo", "deny", "--locked", "check"]
 builds = "nothing"
 when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml"]
 
-# The server's half of CI's dependency job; it reads the advisory database the root deny step above just fetched, so
-# it runs offline rather than fetch it again.
-[[keel.steps.check]]
-run = [
-  "cargo", "deny", "--locked", "--offline", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--config",
-  "deny.toml", "check",
-]
-builds = "nothing"
-when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml"]
-
 [[keel.steps.check]]
 run = ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
 builds = "cargo"
@@ -89,6 +79,16 @@ run = ["cargo", "tree", "--manifest-path", "crates/privatecrates-server/Cargo.to
 builds = "nothing"
 yields = ["crates/privatecrates-server/Cargo.lock"]
 when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml"]
+
+# The server's half of CI's dependency job. It runs offline: it reads the advisory database the root deny step
+# fetched and the crates the server's tree step above fetched, both earlier in this file.
+[[keel.steps.check]]
+run = [
+  "cargo", "deny", "--locked", "--offline", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--config",
+  "deny.toml", "check",
+]
+builds = "nothing"
+when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml"]
 
 [[keel.steps.check]]
 run = [
