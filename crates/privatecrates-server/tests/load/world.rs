@@ -60,6 +60,7 @@ pub async fn send_for_body(request: RequestBuilder) -> (Answer, Bytes) {
     (answer, body)
 }
 
+/// Sends `request`, reading and dropping its body; see [`send_for_body`].
 pub async fn send(request: RequestBuilder) -> Answer {
     send_for_body(request).await.0
 }
@@ -69,8 +70,9 @@ pub async fn send(request: RequestBuilder) -> Answer {
 pub struct Answers {
     pub times: Vec<Duration>,
     pub statuses: BTreeMap<u16, usize>,
-    /// Answers of 400 or more, and those of them carrying `Retry-After`.
+    /// Answers of 400 or more.
     pub refused: usize,
+    /// Those of them carrying `Retry-After`.
     pub retry_after: usize,
 }
 
