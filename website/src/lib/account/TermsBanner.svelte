@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { api, ApiError, type Terms } from '$lib/api';
 	import Callout from '$lib/components/Callout.svelte';
 	import { TRIAL_MONTHS } from '$lib/site';
@@ -28,11 +29,18 @@
 	let touched = $state(false);
 	let saving = $state(false);
 	let error = $state<ApiError | null>(null);
+	let field: BillingEmailField | undefined = $state();
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		touched = true;
-		if (!accepted || (trial && missingBillingEmail(email))) return;
+		if (!accepted) return;
+		if (trial && missingBillingEmail(email)) {
+			// Focus once the problem is shown, so a screen reader reads it with the field.
+			await tick();
+			field?.focus();
+			return;
+		}
 		saving = true;
 		error = null;
 		try {
@@ -68,7 +76,14 @@
 				describedby={accepted ? undefined : `terms-wait-${org}`}
 			/>
 			{#if trial}
-				<BillingEmailField {org} bind:email bind:touched {error} onedit={() => (error = null)} />
+				<BillingEmailField
+					bind:this={field}
+					{org}
+					bind:email
+					bind:touched
+					{error}
+					onedit={() => (error = null)}
+				/>
 			{/if}
 			{#if error && !(trial && aboutBillingEmail(error))}
 				<ErrorNotice {error} title="The terms were not accepted" />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { api, ApiError, type Onboarding } from '$lib/api';
 	import { TRIAL_MONTHS } from '$lib/site';
 	import BillingEmailField, { aboutBillingEmail, missingBillingEmail } from './BillingEmailField.svelte';
@@ -24,13 +25,19 @@
 	let touched = $state(false);
 	let starting = $state(false);
 	let error = $state<ApiError | null>(null);
+	let field: BillingEmailField | undefined = $state();
 
 	const otherError = $derived(aboutBillingEmail(error) ? null : error);
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		touched = true;
-		if (missingBillingEmail(email)) return;
+		if (missingBillingEmail(email)) {
+			// Focus once the problem is shown, so a screen reader reads it with the field.
+			await tick();
+			field?.focus();
+			return;
+		}
 		starting = true;
 		error = null;
 		try {
@@ -46,7 +53,7 @@
 </script>
 
 <form class="trial-form" onsubmit={submit} novalidate>
-	<BillingEmailField {org} bind:email bind:touched {error} onedit={() => (error = null)} />
+	<BillingEmailField bind:this={field} {org} bind:email bind:touched {error} onedit={() => (error = null)} />
 	{#if otherError}
 		<ErrorNotice
 			error={otherError}

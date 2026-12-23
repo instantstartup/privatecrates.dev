@@ -2,6 +2,7 @@
 	import Callout from '$lib/components/Callout.svelte';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import Seo from '$lib/components/Seo.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 	import { dockerfileWithArg, dockerfileWithSecret, registryEnv } from '$lib/snippets';
 
 	const env = registryEnv('acme');
@@ -21,7 +22,7 @@
 </p>
 
 <h2 id="which">Which way your platform deploys</h2>
-<div class="table-scroll">
+<TableScroll label="Which way your platform deploys">
 	<table>
 		<thead>
 			<tr>
@@ -43,7 +44,7 @@
 			</tr>
 		</tbody>
 	</table>
-</div>
+</TableScroll>
 
 <h2 id="actions">Deploying from GitHub Actions</h2>
 <p>
