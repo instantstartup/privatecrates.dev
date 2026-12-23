@@ -291,10 +291,13 @@ fn the_install_action_runs_the_same_check_as_the_shell_step() {
         .collect();
     assert!(check.last().unwrap().starts_with("install -D "));
     assert!(check.len() >= 9, "{check:?}");
-    for line in check {
-        assert!(
-            script.contains(&line),
-            "actions/install/action.yml lacks the shell step's line: {line}"
-        );
-    }
+    // One contiguous run, in order: installing before the checks, or splitting the attestation command from its
+    // continuation line, would install an unchecked binary.
+    assert!(
+        script
+            .windows(check.len())
+            .any(|run| run == check.as_slice()),
+        "actions/install/action.yml must run the shell step's check, in order and uninterrupted:\n{}",
+        check.join("\n")
+    );
 }
