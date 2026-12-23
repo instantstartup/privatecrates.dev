@@ -24,8 +24,8 @@ What the walk found, one line each, with the code or page that shows it; each is
    `gh`. Stops the first publish until an admin turns the setting on.
 2. **An unparseable `privatecrates.toml`** leaves the registry unusable with no pointer to the cause: the checklist
    says only "invalid, or its registry name is taken" (`onboarding_doc`), and every request answers
-   `registry::internal`, "internal error; please try again" (`From<TenantError>` in the server's `error.rs`). Stops
-   everyone using the registry.
+   `registry::internal`, "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev"
+   (`From<TenantError>` in the server's `error.rs`). Stops everyone using the registry.
 3. **`cargo privatecrates setup`'s note** "The registry keeps working, reads and publishing included" when the terms
    are not accepted (`describe` in `crates/cargo-privatecrates/src/account.rs`) is untrue once `PREVIEW` is off, for
    an organisation over the free limit: `billing::terms_not_accepted` stops it, as `TermsBanner.svelte` says.
@@ -147,7 +147,8 @@ that expired mid-way adds "Your sign-in may have expired. Reload the page" to an
   to do. The CLI does check it (below).
 - **A broken `privatecrates.toml`.** The checklist's settings step says only "invalid, or its registry name is
   taken", without saying which (`onboarding_doc`); `TenantError::InvalidSettings` reaches callers as
-  `registry::internal`, "internal error; please try again" (`error.rs`, `From<TenantError>`).
+  `registry::internal`, "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev"
+  (`error.rs`, `From<TenantError>`).
 - After Stripe Checkout, if the subscription has not arrived after 10 polls 2 seconds apart, the page says "contact
   support" and names no address (`+page.svelte`, `waitingForStripe`).
 
@@ -351,7 +352,11 @@ not listed below says all three, or all that applies.
 `account::the_error_catalog_is_published`). The `webhook::*` and `billing::webhook_invalid` codes answer GitHub's and
 Stripe's deliveries, not a person.
 
-| Code | Message | Missing |
+Every other code's message now says what happened and then what to do, and the server's test
+`error::tests::every_error_names_a_next_step` refuses a new code without a next step. The walk found these missing one;
+each has it now:
+
+| Code | Message at the walk | Was missing |
 |---|---|---|
 | `auth::registry_token_invalid` | the registry token is invalid or has expired | what to do (re-run the job) |
 | `auth::oidc_token_invalid` | the OIDC token is invalid: {reason} | what to do |
@@ -370,7 +375,7 @@ Stripe's deliveries, not a person.
 | `publish::published_concurrently` | {name} {version} was published concurrently | what to do |
 | `publish::dependency_not_found` | the dependency {name} is not in this registry | what to do (publish it first) |
 | `publish::dependency_registry` | the dependency … is from another registry | what to do |
-| `billing::subscription_inactive` | the subscription … is not active. An organisation admin can renew it at … | when and why it ended |
+| `billing::subscription_inactive` | the subscription … is not active. An organisation admin can renew it at … | when and why it ended; an organisation whose trial never started now gets `billing::trial_not_started` |
 | `billing::not_configured` | billing is not set up on this server | what to do (an operator's problem) |
 | `billing::stripe_failed`, `github::request_failed` | a request to Stripe / GitHub failed; please try again | where to look if it keeps failing (the status page) |
 | `account::cross_site_request` | this request must come from the PrivateCrates website | what to do |
