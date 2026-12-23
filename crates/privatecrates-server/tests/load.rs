@@ -36,7 +36,7 @@ const DISCOVERY_DEADLINE: Duration = Duration::from_secs(30 * 60);
 const STARTUP_CALLS_PER_INSTALLATION: u64 = 23;
 /// The same ratchet for `load_many_crates`, whose start-up reads its owners files from one archive of the storage
 /// repository. It may not pass [`STARTUP_CALLS_PER_INSTALLATION`]: start-up's calls don't grow with crates.
-const MANY_CRATES_STARTUP_CALLS_PER_INSTALLATION: u64 = 4;
+const MANY_CRATES_STARTUP_CALLS_PER_INSTALLATION: u64 = 3;
 const _: () = assert!(
     MANY_CRATES_STARTUP_CALLS_PER_INSTALLATION <= STARTUP_CALLS_PER_INSTALLATION,
     "more crates may not cost more start-up calls on one installation"
