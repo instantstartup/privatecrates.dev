@@ -845,7 +845,10 @@ The pitch this supports: "don't trust us, verify us."
      version or checksum;
    - a provenance token from a workflow or environment the owners file did not allow;
    - a deleted or mutable release.
-4. **Live smoke tests, manual and off CI:** against a throwaway test organisation, publish `hello_privatecrates` with
+4. **Load test against the fake GitHub:** start-up time, memory and GitHub calls from 10 to 10,000 organisations and
+   for one organisation of 1,000 developers and 5,000 crates, serving during start-up, and the targets of §8
+   (`docs/load-test.md`). The smallest size runs with the suite and pins its call counts.
+5. **Live smoke tests, manual and off CI:** against a throwaway test organisation, publish `hello_privatecrates` with
    `cargo publish` from a real Actions workflow and consume it using the credential provider, `gh auth token` and an Actions OIDC token; repeat
    against a second test organisation with SAML SSO enforced.
 

@@ -17,7 +17,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
@@ -297,6 +297,8 @@ pub struct FakeGitHub {
     world: Arc<Mutex<World>>,
     /// Locked after `world` when both are held, never before it.
     limits: Arc<Mutex<RateLimits>>,
+    /// The time spent answering requests: see [`Self::handler_time`].
+    answering: Arc<Mutex<Duration>>,
     started: Instant,
     /// Unix seconds when the fake's clock read zero.
     started_unix: u64,
@@ -320,6 +322,7 @@ impl FakeGitHub {
         let fake = Self {
             world,
             limits: Arc::default(),
+            answering: Arc::default(),
             started: Instant::now(),
             started_unix: now(),
             url,
@@ -715,6 +718,12 @@ impl FakeGitHub {
     /// The calls counted against `principal` so far, those its rate limits refused included.
     pub fn calls_by(&self, principal: &ratelimit::Principal) -> u64 {
         ratelimit::lock(&self.limits).calls_by(principal)
+    }
+
+    /// The time the fake has spent in its handlers so far, summed over requests, a delay set with
+    /// [`Self::slow_down`] left out. Requests answered at once overlap, so it can exceed the wall time they took.
+    pub fn handler_time(&self) -> Duration {
+        *self.answering.lock().expect("fake GitHub handler time")
     }
 
     /// Refuses every JWT of the App with this ID from now on, or accepts them again.
@@ -1578,7 +1587,8 @@ fn router(fake: FakeGitHub) -> Router {
         )
         .route(
             "/uploads/repos/{owner}/{repo}/releases/{id}/assets",
-            post(upload_asset),
+            // GitHub takes release assets up to 2 GiB; axum's default limit would refuse any past 2 MB.
+            post(upload_asset).layer(DefaultBodyLimit::disable()),
         )
         .route("/signed/{id}", get(signed_download))
         .route("/.well-known/jwks", get(jwks))
@@ -1634,6 +1644,7 @@ async fn record_call(
         (allowed, fault, delay)
     };
     tokio::time::sleep(delay).await;
+    let answering = Instant::now();
     let mut response = match fault {
         Some(fault) => {
             let mut response = (fault.status, fault.body).into_response();
@@ -1647,6 +1658,7 @@ async fn record_call(
         }
         None => next.run(request).await,
     };
+    *fake.answering.lock().expect("fake GitHub handler time") += answering.elapsed();
     // The request stays in flight until its answer is made, and its guard dropped with `allowed` below.
     if let Some((
         Admit::Allowed {

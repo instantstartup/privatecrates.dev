@@ -49,6 +49,16 @@ fn header<'r>(response: &'r reqwest::Response, name: &str) -> &'r str {
 }
 
 #[tokio::test]
+async fn handler_time_counts_the_requests_answered() {
+    let fake = FakeGitHub::start().await;
+    assert_eq!(fake.handler_time(), Duration::ZERO);
+    let org = fake.add_org("acme", "acme");
+    assert_eq!(fake.handler_time(), Duration::ZERO, "setup answers nothing");
+    installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    assert!(fake.handler_time() > Duration::ZERO);
+}
+
+#[tokio::test]
 async fn an_installation_past_its_hourly_budget_is_refused_until_the_hour_resets() {
     let fake = FakeGitHub::start().await;
     let org = fake.add_org("acme", "acme");
@@ -94,6 +104,40 @@ async fn an_installation_past_its_hourly_budget_is_refused_until_the_hour_resets
         fake.calls_by(&Principal::Installation(org.storage_installation)),
         4
     );
+}
+
+#[tokio::test]
+async fn a_release_takes_an_asset_larger_than_two_megabytes() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    let client = reqwest::Client::new();
+    let release: Value = client
+        .post(format!("{}/repos/acme/crates-store/releases", fake.url))
+        .bearer_auth(&token)
+        .json(&json!({ "tag_name": "big-1.0.0", "body": "", "draft": true }))
+        .send()
+        .await
+        .expect("the fake answers")
+        .json()
+        .await
+        .expect("a JSON answer");
+    let id = release["id"].as_u64().expect("a release ID");
+
+    let upload = client
+        .post(format!(
+            "{}/uploads/repos/acme/crates-store/releases/{id}/assets?name=big-1.0.0.crate",
+            fake.url
+        ))
+        .bearer_auth(&token)
+        .body(vec![0u8; 5_000_000])
+        .send()
+        .await
+        .expect("the fake answers");
+    assert_eq!(upload.status(), 201);
+    let asset: Value = upload.json().await.expect("a JSON answer");
+    assert_eq!(asset["name"], "big-1.0.0.crate");
+    assert_eq!(asset["size"], 5_000_000);
 }
 
 async fn repository_ids(fake: &FakeGitHub, token: &str) -> Vec<u64> {
