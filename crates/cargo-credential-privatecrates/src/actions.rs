@@ -118,7 +118,8 @@ fn exchange(base: &str, oidc: &str) -> Result<RegistryToken, Error> {
     })?;
     if !response.status().is_success() {
         let status = response.status();
-        // A body that is not JSON did not come from a registry: `refusal` reports that, so its parse error is not lost.
+        // A body that is not JSON did not come from a registry, so `refusal` reports it as unexplained; its parse
+        // error would tell the user nothing more.
         return Err(Failure::refusal(base, status, response.json().ok()).into());
     }
     response.json().map_err(|error| {
