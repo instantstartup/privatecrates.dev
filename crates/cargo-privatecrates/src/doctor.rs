@@ -8,14 +8,15 @@ use std::{
 };
 
 use privatecrates_auth::{device, store::Store};
-use privatecrates_common::{audience, index, name::CrateName};
+use privatecrates_common::{index, name::CrateName};
 use reqwest::{StatusCode, blocking::Client};
 use serde::Serialize;
 use serde_json::Value;
 use toml_edit::DocumentMut;
 
 use crate::{
-    init::{PROVIDER, is_privatecrates_provider, publishes_to},
+    cargo_config::{Registry, config_files, read_configs},
+    init::{PROVIDER, publishes_to},
     project::{self, Package, Project},
     target::{self, Domain},
 };
@@ -66,15 +67,6 @@ impl Check {
     }
 }
 
-/// A registry configured with the credential provider.
-pub struct Registry {
-    pub name: String,
-    /// The base URL, e.g. `https://acme.privatecrates.dev`.
-    pub base: Option<String>,
-    /// The provider command, when it names a path rather than a program on `PATH`.
-    pub provider_path: Option<PathBuf>,
-}
-
 pub struct Options<'a> {
     /// The registries to check; all those using the credential provider when empty.
     pub registries: &'a [String],
@@ -84,6 +76,8 @@ pub struct Options<'a> {
     pub domain: &'a Domain,
     /// `PATH`, where the provider is looked for.
     pub path: Option<OsString>,
+    /// Cargo's home directory, whose `config.toml` Cargo reads after the project's.
+    pub cargo_home: Option<PathBuf>,
 }
 
 pub fn run(dir: &Path, options: &Options<'_>) -> Report {
@@ -106,79 +100,27 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
         )
     };
 
-    let config_path = root.join(".cargo/config.toml");
-    let configured = match read_config(&config_path) {
-        Ok(registries) => registries,
-        Err(detail) => {
-            checks.push(Check::new("config", None, Status::Fail, detail));
-            Vec::new()
-        }
-    };
-    let registries: Vec<&Registry> = if options.registries.is_empty() {
-        configured.iter().collect()
-    } else {
-        options
-            .registries
-            .iter()
-            .filter_map(|name| {
-                let found = configured.iter().find(|r| &r.name == name);
-                if found.is_none() {
-                    checks.push(
-                        Check::new(
-                            "config",
-                            Some(name),
-                            Status::Fail,
-                            format!(
-                                "{} does not configure the registry {name} with {PROVIDER}",
-                                config_path.display()
-                            ),
-                        )
-                        .fix(init(name)),
-                    );
-                }
-                found
-            })
-            .collect()
-    };
-    if registries.is_empty() && options.registries.is_empty() {
-        checks.push(
-            Check::new(
-                "config",
-                None,
-                Status::Fail,
-                format!(
-                    "{} configures no registry with {PROVIDER}",
-                    config_path.display()
-                ),
-            )
-            .fix(init("<name>")),
-        );
-    }
+    // Read where Cargo runs, so a configuration in a member's directory counts as it does for Cargo there.
+    let (config, configured) = configuration(
+        &config_files(dir, options.cargo_home.as_deref()),
+        options.registries,
+        &init,
+    );
+    checks.extend(config);
+    let registries: Vec<&Registry> = configured.iter().collect();
 
     checks.push(provider(options.path.as_deref(), &registries));
 
     let remote = project::github_remote(root);
     let git_root = project::git_root(root).unwrap_or_else(|| root.to_owned());
+    let packages: Vec<&Package> = publishable(project.as_ref()).collect();
+    let mut published_to: Vec<&str> = Vec::new();
     for registry in &registries {
         let name = registry.name.as_str();
+        // Its configuration's failure is reported already.
         let Some(base) = &registry.base else {
-            checks.push(
-                Check::new(
-                    "config",
-                    Some(name),
-                    Status::Fail,
-                    "its index is not a sparse registry URL ending in /index/".into(),
-                )
-                .fix(format!("{} --force", init(name))),
-            );
             continue;
         };
-        checks.push(Check::new(
-            "config",
-            Some(name),
-            Status::Pass,
-            format!("{} uses {base}", config_path.display()),
-        ));
         let http = match target::http(base) {
             Ok(http) => http,
             Err(e) => {
@@ -206,42 +148,122 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
             }
             continue;
         }
-        checks.push(workflow(&git_root, name).unwrap_or_else(|| {
-            Check::new(
-                "workflow",
-                Some(name),
-                Status::Fail,
-                format!(
-                    "no workflow in {} runs `cargo publish --registry {name}`",
-                    git_root.join(".github/workflows").display()
-                ),
-            )
-            .fix(init(name))
-        }));
-        for package in publishable(project.as_ref()) {
-            checks.push(publish_restricted(package, name));
-            if let (true, Some(token)) = (reachable, &token) {
+        let Some(found) = publishing_checks(&git_root, &packages, name, &init(name)) else {
+            checks.push(not_published_here(name, &init(name)));
+            continue;
+        };
+        published_to.push(name);
+        checks.extend(found);
+        if let (true, Some(token)) = (reachable, &token) {
+            for package in &packages {
                 checks.push(published(&http, base, token, package, project.as_ref()));
             }
         }
     }
-    let registry = registries.first().map_or("<name>", |r| r.name.as_str());
-    let publishing = options
-        .crates
-        .is_empty()
-        .then_some(project.as_ref())
-        .flatten();
-    for package in publishable(publishing) {
-        checks.push(repository(package, remote.as_deref(), &init(registry)));
-    }
-    if let Some(project) = publishing {
-        checks.extend(lockfile(&project.root, &project.packages));
-        for package in publishable(Some(project)) {
-            checks.push(packaging(&project.root, package));
-        }
-    }
+    checks.extend(project_checks(
+        project.as_ref(),
+        &packages,
+        remote.as_deref(),
+        &published_to,
+        &init,
+        &packaging,
+    ));
     let ok = checks.iter().all(|c| c.status != Status::Fail);
     Report { checks, ok }
+}
+
+/// The checks of the project's own packages (`package.repository`, the lockfile, packaging). They apply only when
+/// the project publishes somewhere: `published_to` lists the registries it publishes to, and the first names the
+/// `init` a fix suggests. `packaging` checks that a package packages; it runs Cargo, so a test passes a stub.
+fn project_checks(
+    project: Option<&Project>,
+    packages: &[&Package],
+    remote: Option<&str>,
+    published_to: &[&str],
+    init: &dyn Fn(&str) -> String,
+    packaging: &dyn Fn(&Path, &Package) -> Check,
+) -> Vec<Check> {
+    let (Some(registry), Some(project)) = (published_to.first(), project) else {
+        return Vec::new();
+    };
+    let mut checks: Vec<Check> = packages
+        .iter()
+        .map(|p| repository(p, remote, &init(registry)))
+        .collect();
+    checks.extend(lockfile(&project.root, &project.packages));
+    checks.extend(packages.iter().map(|p| packaging(&project.root, p)));
+    checks
+}
+
+/// The registries to check (those named in `names`, or every one using the credential provider when none is), from
+/// Cargo's configuration `files` in precedence order (as `config_files` lists them), and the checks of that
+/// configuration.
+fn configuration(
+    files: &[PathBuf],
+    names: &[String],
+    init: &dyn Fn(&str) -> String,
+) -> (Vec<Check>, Vec<Registry>) {
+    let mut checks = Vec::new();
+    let configured = match read_configs(files) {
+        Ok(registries) => registries,
+        Err(detail) => {
+            checks.push(Check::new("config", None, Status::Fail, detail));
+            Vec::new()
+        }
+    };
+    let read = if files.is_empty() {
+        "no Cargo config file found".to_owned()
+    } else {
+        let files: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+        format!("read: {}", files.join(", "))
+    };
+    for name in names {
+        if !configured.iter().any(|r| &r.name == name) {
+            checks.push(
+                Check::new(
+                    "config",
+                    Some(name),
+                    Status::Fail,
+                    format!("no Cargo config file configures the registry {name} with {PROVIDER} ({read})"),
+                )
+                .fix(init(name)),
+            );
+        }
+    }
+    let registries: Vec<Registry> = configured
+        .into_iter()
+        .filter(|r| names.is_empty() || names.contains(&r.name))
+        .collect();
+    if registries.is_empty() && names.is_empty() {
+        checks.push(
+            Check::new(
+                "config",
+                None,
+                Status::Fail,
+                format!("no Cargo config file configures a registry with {PROVIDER} ({read})"),
+            )
+            .fix(init("<name>")),
+        );
+    }
+    for registry in &registries {
+        let name = registry.name.as_str();
+        checks.push(match &registry.base {
+            Some(base) => Check::new(
+                "config",
+                Some(name),
+                Status::Pass,
+                format!("{} uses {base}", registry.source.display()),
+            ),
+            None => Check::new(
+                "config",
+                Some(name),
+                Status::Fail,
+                "its index is not a sparse registry URL ending in /index/".into(),
+            )
+            .fix(format!("{} --force", init(name))),
+        });
+    }
+    (checks, registries)
 }
 
 /// Whether Cargo can package the crate: a manifest mistake such as a `license-file` that does not exist otherwise
@@ -352,43 +374,59 @@ fn publishable(project: Option<&Project>) -> impl Iterator<Item = &Package> {
         .filter(|p| !p.publish.as_ref().is_some_and(Vec::is_empty))
 }
 
-/// The registries in `.cargo/config.toml` that use the credential provider.
-pub fn read_config(path: &Path) -> Result<Vec<Registry>, String> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-    };
-    let doc: DocumentMut = text
-        .parse()
-        .map_err(|e| format!("{} is not valid TOML: {e}", path.display()))?;
-    let Some(registries) = doc.get("registries").and_then(|r| r.as_table_like()) else {
-        return Ok(Vec::new());
-    };
-    Ok(registries
-        .iter()
-        .filter_map(|(name, entry)| {
-            let entry = entry.as_table_like()?;
-            let provider = entry.get("credential-provider")?.as_value();
-            if !is_privatecrates_provider(provider) {
-                return None;
-            }
-            let command = provider
-                .and_then(|p| p.as_array())
-                .and_then(|a| a.get(0))
-                .and_then(|v| v.as_str());
-            Some(Registry {
-                name: name.to_owned(),
-                base: entry
-                    .get("index")
-                    .and_then(|i| i.as_str())
-                    .and_then(audience::base_url_from_index),
-                provider_path: command
-                    .filter(|c| c.contains(['/', '\\']))
-                    .map(PathBuf::from),
-            })
+/// Whether the project publishes to the registry `name`: a package lists it in `publish`, or a workflow of the
+/// repository publishes there.
+fn publishes_here(packages: &[&Package], name: &str, workflow_found: bool) -> bool {
+    workflow_found
+        || packages.iter().any(|p| {
+            p.publish
+                .as_ref()
+                .is_some_and(|list| list.iter().any(|r| r == name))
         })
-        .collect())
+}
+
+/// The checks of publishing to the registry `name` from the repository at `git_root`: its workflow, and each
+/// package's `publish`. `None` when nothing here publishes there, so that none of them applies.
+fn publishing_checks(
+    git_root: &Path,
+    packages: &[&Package],
+    name: &str,
+    init: &str,
+) -> Option<Vec<Check>> {
+    let workflow = workflow(git_root, name);
+    if !publishes_here(packages, name, workflow.is_some()) {
+        return None;
+    }
+    let workflow = workflow.unwrap_or_else(|| {
+        Check::new(
+            "workflow",
+            Some(name),
+            Status::Fail,
+            format!(
+                "no workflow in {} runs `cargo publish --registry {name}`",
+                git_root.join(".github/workflows").display()
+            ),
+        )
+        .fix(init)
+    });
+    Some(
+        std::iter::once(workflow)
+            .chain(packages.iter().map(|p| publish_restricted(p, name)))
+            .collect(),
+    )
+}
+
+/// Says why the publishing checks of the registry `name` were skipped, and how to start publishing there.
+fn not_published_here(name: &str, init: &str) -> Check {
+    Check::new(
+        "publishing",
+        Some(name),
+        Status::Pass,
+        format!(
+            "nothing here publishes to {name} (no package lists it in `publish`, and no workflow runs `cargo publish \
+             --registry {name}`), so the publishing checks are skipped. To publish a crate there, run: {init}"
+        ),
+    )
 }
 
 /// The credential provider is installed: on `PATH`, or where the configuration names it.
@@ -911,38 +949,50 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_registries_using_the_provider() {
+    fn the_users_cargo_config_is_read() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
-            &path,
+            home.join("config.toml"),
             "[registries.acme]\nindex = \"sparse+https://acme.privatecrates.dev/index/\"\n\
-             credential-provider = [\"cargo-credential-privatecrates\"]\n\n\
-             [registries.local]\nindex = \"sparse+http://acme.localhost:8080/index/\"\n\
-             credential-provider = [\"/opt/bin/cargo-credential-privatecrates\"]\n\n\
-             [registries.other]\nindex = \"sparse+https://other.example/index/\"\n\
-             credential-provider = \"cargo:token\"\n",
+             credential-provider = [\"cargo-credential-privatecrates\"]\n",
         )
         .unwrap();
-        let registries = read_config(&path).unwrap();
-        let names: Vec<_> = registries.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["acme", "local"]);
-        assert_eq!(
-            registries[0].base.as_deref(),
-            Some("https://acme.privatecrates.dev")
-        );
-        assert_eq!(registries[0].provider_path, None);
-        assert_eq!(
-            registries[1].provider_path.as_deref(),
-            Some(Path::new("/opt/bin/cargo-credential-privatecrates"))
-        );
+        let init = |name: &str| format!("init {name}");
+        // The files config_files lists for the project, without the real directories above the temporary one.
+        let files = config_files(&project, Some(&home));
+        let files: Vec<PathBuf> = files
+            .into_iter()
+            .filter(|f| f.starts_with(dir.path()))
+            .collect();
+        assert_eq!(files, [home.join("config.toml")]);
+        let (checks, registries) = configuration(&files, &[], &init);
+        assert!(checks.iter().all(|c| c.status != Status::Fail));
+        let pass = checks.iter().find(|c| c.check == "config").unwrap();
+        assert_eq!(pass.status, Status::Pass);
+        let file = home.join("config.toml").display().to_string();
+        assert!(pass.detail.starts_with(&file), "{}", pass.detail);
+        assert_eq!(registries.len(), 1);
+
+        // Named but configured nowhere: the message lists the files read.
+        let (checks, registries) = configuration(&files, &["globex".into()], &init);
+        assert!(registries.is_empty());
+        let fail = &checks[0];
+        assert_eq!(fail.status, Status::Fail);
+        assert!(fail.detail.contains(&file), "{}", fail.detail);
+
+        // No file at all.
+        let (checks, _) = configuration(&[], &[], &init);
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].status, Status::Fail);
         assert!(
-            read_config(&dir.path().join("missing.toml"))
-                .unwrap()
-                .is_empty()
+            checks[0].detail.contains("no Cargo config file found"),
+            "{}",
+            checks[0].detail
         );
-        std::fs::write(&path, "[registries").unwrap();
-        assert!(read_config(&path).is_err());
     }
 
     #[test]
@@ -964,6 +1014,7 @@ mod tests {
             name: "acme".into(),
             base: None,
             provider_path: Some(empty.path().join(PROVIDER)),
+            source: PathBuf::from(".cargo/config.toml"),
         };
         assert_eq!(provider(Some(&path), &[&configured]).status, Status::Fail);
         let configured = Registry {
@@ -1051,6 +1102,100 @@ mod tests {
 
     fn repository_status(package: Package, remote: Option<&str>) -> Status {
         repository(&package, remote, "cargo privatecrates init --registry acme").status
+    }
+
+    /// A repository with the given workflows, for the publishing checks.
+    fn repository_with(workflows: &[(&str, &str)]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".github/workflows");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in workflows {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        root
+    }
+
+    const INIT: &str = "cargo privatecrates init --registry acme";
+
+    #[test]
+    fn a_consumer_project_has_no_publishing_failure() {
+        let root = repository_with(&[]);
+        let consumer = package(None, None);
+        assert!(publishing_checks(root.path(), &[&consumer], "acme", INIT).is_none());
+        // Publishing elsewhere is not publishing here.
+        let elsewhere = package(None, Some(&["globex"]));
+        assert!(publishing_checks(root.path(), &[&elsewhere], "acme", INIT).is_none());
+        let skipped = not_published_here("acme", INIT);
+        assert_eq!(skipped.check, "publishing");
+        assert_eq!(skipped.status, Status::Pass);
+        assert!(skipped.detail.ends_with(INIT), "{}", skipped.detail);
+    }
+
+    #[test]
+    fn the_package_checks_run_only_for_a_project_that_publishes() {
+        let root = tempfile::tempdir().unwrap();
+        let project = Project {
+            root: root.path().to_owned(),
+            workspace: false,
+            packages: vec![package(None, None)],
+        };
+        let packages: Vec<&Package> = project.packages.iter().collect();
+        let init = |name: &str| format!("init {name}");
+        let remote = Some("https://github.com/acme/story-engine");
+        let packaging = |_: &Path, p: &Package| {
+            Check::new(
+                "package",
+                Some(p.name.as_str()),
+                Status::Pass,
+                "stub".into(),
+            )
+        };
+        let checks = |published_to: &[&str]| {
+            project_checks(
+                Some(&project),
+                &packages,
+                remote,
+                published_to,
+                &init,
+                &packaging,
+            )
+        };
+        // A consumer: no package's `repository`, lockfile or packaging is checked.
+        assert!(checks(&[]).is_empty());
+        let checks = checks(&["acme"]);
+        let repository = checks.iter().find(|c| c.check == "repository").unwrap();
+        assert_eq!(repository.fix.as_deref(), Some("init acme"));
+        let package = checks.iter().find(|c| c.check == "package").unwrap();
+        assert_eq!(package.detail, "stub");
+    }
+
+    #[test]
+    fn a_package_listing_the_registry_still_needs_a_workflow() {
+        let root = repository_with(&[]);
+        let publisher = package(None, Some(&["acme"]));
+        let checks = publishing_checks(root.path(), &[&publisher], "acme", INIT).unwrap();
+        let workflow = checks.iter().find(|c| c.check == "workflow").unwrap();
+        assert_eq!(workflow.status, Status::Fail);
+        assert_eq!(workflow.fix.as_deref(), Some(INIT));
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.check == "publish" && c.status == Status::Pass)
+        );
+    }
+
+    #[test]
+    fn a_workflow_without_id_token_write_still_fails() {
+        let root = repository_with(&[(
+            "release.yml",
+            "jobs:\n  p:\n    steps:\n      - run: cargo publish --registry acme\n",
+        )]);
+        // No package lists the registry: the workflow alone makes this a publisher.
+        let unrestricted = package(None, None);
+        let checks = publishing_checks(root.path(), &[&unrestricted], "acme", INIT).unwrap();
+        let status = |check| checks.iter().find(|c| c.check == check).unwrap().status;
+        assert_eq!(status("workflow"), Status::Fail);
+        assert_eq!(status("publish"), Status::Warn);
     }
 
     #[test]
