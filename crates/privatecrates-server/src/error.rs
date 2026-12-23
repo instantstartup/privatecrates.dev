@@ -821,6 +821,9 @@ impl From<RefreshError> for ApiError {
         match e {
             RefreshError::GitHub { source } => source.into(),
             RefreshError::Truncated => Self::internal("the storage tree is too large to list"),
+            RefreshError::ArchiveUnreadable { .. } => {
+                Self::internal("the storage repository's archive is not a readable tar.gz")
+            }
         }
     }
 }

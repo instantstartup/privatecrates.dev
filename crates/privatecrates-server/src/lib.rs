@@ -3,6 +3,7 @@
 pub mod account;
 pub mod auth;
 pub mod billing;
+mod capped_download;
 pub mod compliance;
 pub mod config;
 pub mod crate_file;
@@ -22,6 +23,7 @@ pub mod routes;
 pub mod search;
 pub mod session;
 pub mod status;
+mod storage_archive;
 pub mod telemetry;
 pub mod tenant;
 pub mod token_bucket;
