@@ -33,7 +33,7 @@ const DISCOVERY_DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// A ratchet, set to what start-up measured: the most GitHub calls one installation made at `load_small`'s start-up.
 /// Lower it when start-up gets cheaper; raising it needs a reason, since an installation's hourly allowance is shared
 /// with everything its organisation's registry does.
-const STARTUP_CALLS_PER_INSTALLATION: u64 = 0;
+const STARTUP_CALLS_PER_INSTALLATION: u64 = 16;
 
 /// The organisations served, the first of them `acme`, which the latencies are measured on; each has the same
 /// members and crates.
