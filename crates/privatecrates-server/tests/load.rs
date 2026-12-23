@@ -30,8 +30,8 @@ const PUBLISH_BYTES: usize = 5_000_000;
 /// Longer than any size takes: a start-up still running then is reported, not waited on.
 const DISCOVERY_DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// A ratchet, set to what start-up measured: the most GitHub calls one installation made at `load_small`'s start-up.
-/// Lower it when start-up gets cheaper; raising it needs a reason, since an installation's hourly allowance is shared
-/// with everything its organisation's registry does.
+/// Held exactly, so that a cheaper start-up lowers it; raising it needs a reason, since an installation's hourly
+/// allowance is shared with everything its organisation's registry does.
 const STARTUP_CALLS_PER_INSTALLATION: u64 = 32;
 
 /// The organisations served, the first of them `acme`, which the latencies are measured on; each has the same
@@ -358,9 +358,9 @@ async fn load_small() {
     let table = table(&row);
     println!("{table}");
     assert!(matches!(row.discovered, Some(Ok(()))), "{table}");
-    assert!(
-        row.most_per_installation <= STARTUP_CALLS_PER_INSTALLATION,
-        "start-up made more calls on one installation than its budget:\n{table}"
+    assert_eq!(
+        row.most_per_installation, STARTUP_CALLS_PER_INSTALLATION,
+        "start-up's calls on one installation moved from its budget:\n{table}"
     );
     // Cached reads cost no GitHub call (SPEC §8).
     assert_eq!(row.cached_calls, 0, "{table}");
