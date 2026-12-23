@@ -69,6 +69,39 @@ async fn handler_time_counts_the_requests_answered() {
 }
 
 #[tokio::test]
+async fn fail_next_still_answers_once() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    fake.fail_next("/installation/repositories", 502, &[], "bad gateway");
+    let statuses = [
+        get(&fake, "/installation/repositories", &token)
+            .await
+            .status(),
+        get(&fake, "/installation/repositories", &token)
+            .await
+            .status(),
+    ];
+    assert_eq!(statuses, [502, 200]);
+}
+
+#[tokio::test]
+async fn fail_every_answers_until_cleared() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    fake.fail_every("", 503, &[("retry-after", "30")], "down");
+    for _ in 0..3 {
+        let response = get(&fake, "/installation/repositories", &token).await;
+        assert_eq!(response.status(), 503);
+        assert_eq!(header(&response, "retry-after"), "30");
+    }
+    fake.clear_faults();
+    let response = get(&fake, "/installation/repositories", &token).await;
+    assert_eq!(response.status(), 200);
+}
+
+#[tokio::test]
 async fn an_installation_past_its_hourly_budget_is_refused_until_the_hour_resets() {
     let fake = FakeGitHub::start().await;
     let org = fake.add_org("acme", "acme");

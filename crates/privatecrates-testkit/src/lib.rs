@@ -209,7 +209,8 @@ struct World {
     refresh_tokens: HashMap<String, String>,
     web: Web,
     calls: Vec<String>,
-    /// Answers to give instead of the real ones, to the next requests whose path contains the pattern.
+    /// Answers to give instead of the real ones, to requests whose path contains the pattern: the first matching fault
+    /// answers, until its count runs out or [`FakeGitHub::clear_faults`].
     faults: Vec<Fault>,
     /// How far tests have moved the fake's clock past the time since it started.
     clock_offset: Duration,
@@ -219,11 +220,49 @@ struct World {
     refused_apps: HashSet<u64>,
 }
 
+#[derive(Clone)]
 struct Fault {
     path_part: String,
     status: StatusCode,
     headers: Vec<(String, String)>,
     body: String,
+    /// The requests it still answers; `None` answers every one until the faults are cleared.
+    count: Option<u32>,
+}
+
+impl Fault {
+    fn new(
+        path_part: &str,
+        status: u16,
+        headers: &[(&str, &str)],
+        body: &str,
+        count: Option<u32>,
+    ) -> Self {
+        Self {
+            path_part: path_part.into(),
+            status: StatusCode::from_u16(status).expect("a status"),
+            headers: headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            body: body.into(),
+            count,
+        }
+    }
+}
+
+/// The fault answering a request to `path`, if any, spending one of its count: one whose count reaches zero is
+/// removed.
+fn take_fault(faults: &mut Vec<Fault>, path: &str) -> Option<Fault> {
+    let at = faults.iter().position(|f| path.contains(&f.path_part))?;
+    match &mut faults[at].count {
+        Some(1) => Some(faults.remove(at)),
+        Some(n) => {
+            *n -= 1;
+            Some(faults[at].clone())
+        }
+        None => Some(faults[at].clone()),
+    }
 }
 
 impl World {
@@ -691,15 +730,22 @@ impl FakeGitHub {
     /// The next request whose path contains `path_part` gets this answer instead, as GitHub's rate limits and
     /// outages answer. Queued faults for the same path are used in order.
     pub fn fail_next(&self, path_part: &str, status: u16, headers: &[(&str, &str)], body: &str) {
-        self.world().faults.push(Fault {
-            path_part: path_part.into(),
-            status: StatusCode::from_u16(status).expect("a status"),
-            headers: headers
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
-            body: body.into(),
-        });
+        self.world()
+            .faults
+            .push(Fault::new(path_part, status, headers, body, Some(1)));
+    }
+
+    /// Every request whose path contains `path_part` (`""` for every path) gets this answer instead, until
+    /// [`Self::clear_faults`], as a GitHub outage answers. A fault queued earlier for the same path answers first.
+    pub fn fail_every(&self, path_part: &str, status: u16, headers: &[(&str, &str)], body: &str) {
+        self.world()
+            .faults
+            .push(Fault::new(path_part, status, headers, body, None));
+    }
+
+    /// Drops every queued fault: requests are answered as normal again.
+    pub fn clear_faults(&self) {
+        self.world().faults.clear();
     }
 
     /// Every request whose path contains `path_part` takes `delay` longer to answer, from now on.
@@ -1645,11 +1691,7 @@ async fn record_call(
             .filter(|(part, _)| path.contains(part.as_str()))
             .map(|(_, d)| *d)
             .sum::<Duration>();
-        let fault = w
-            .faults
-            .iter()
-            .position(|f| path.contains(&f.path_part))
-            .map(|i| w.faults.remove(i));
+        let fault = take_fault(&mut w.faults, path);
         (allowed, fault, delay)
     };
     tokio::time::sleep(delay).await;
