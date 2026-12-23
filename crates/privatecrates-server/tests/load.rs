@@ -218,7 +218,9 @@ async fn measure(size: &Size) -> Row {
     let state = h.state.clone();
     let discovery = tokio::spawn(async move { state.discover().await });
     let healthz = probe(h.client.get(h.apex("/healthz")), &discovery).await;
-    let index_read = probe(read(&names[0]), &discovery).await;
+    // Read by the probe, which may answer once discovery is done and cache it: it stays out of the cold reads.
+    let (probed, unread) = names.split_first().expect("crates to read");
+    let index_read = probe(read(probed), &discovery).await;
     let discovered = tokio::time::timeout(DISCOVERY_DEADLINE, discovery)
         .await
         .ok()
@@ -235,9 +237,10 @@ async fn measure(size: &Size) -> Row {
 
     // The reader's permissions, looked up once, so that the reads below time the index alone.
     h.get("/index/config.json", Some(&reader)).await;
-    let cold = timed(&h.fake, names.iter().map(|n| read(n))).await;
+    let cold = timed(&h.fake, unread.iter().map(|n| read(n))).await;
+    read(probed).send().await.unwrap().bytes().await.unwrap();
     let calls_before = h.fake.calls().len();
-    let cached = timed(&h.fake, (0..SAMPLES).map(|_| read(&names[0]))).await;
+    let cached = timed(&h.fake, (0..SAMPLES).map(|_| read(probed))).await;
     let cached_calls = h.fake.calls().len() - calls_before;
     let download = timed(
         &h.fake,
@@ -296,7 +299,8 @@ impl Probe {
 }
 
 impl Timed {
-    /// The p50 and p99, the fake's share of the time, and how many requests answered each status.
+    /// The p50 and p99, the fake's handler time summed over the requests' time, and how many requests answered each
+    /// status.
     fn cell(&self) -> String {
         let mut times = self.times.clone();
         times.sort();
@@ -368,7 +372,7 @@ async fn load_small() {
     let all = |status: u16, n: usize| BTreeMap::from([(status, n)]);
     let crates = SMALL.crates_per_org.min(SAMPLES);
     assert_eq!(row.cached.statuses, all(200, SAMPLES), "{table}");
-    assert_eq!(row.cold.statuses, all(200, crates), "{table}");
+    assert_eq!(row.cold.statuses, all(200, crates - 1), "{table}");
     assert_eq!(row.download.statuses, all(302, crates), "{table}");
     assert_eq!(row.publish.statuses, all(200, SMALL.publishes), "{table}");
 }
