@@ -519,7 +519,12 @@ const catalog: CatalogEntry[] = [
 	],
 	[
 		'billing::subscription_inactive',
-		'the {org} registry has stopped: the organisation has more members than PrivateCrates’ free limit, and no active trial or subscription. It ended, was cancelled or went unpaid, and the time builds could still read has passed. An organisation admin can subscribe at {account_url}',
+		'the {org} registry has stopped: the organisation has more members than PrivateCrates’ free limit, and its trial or subscription has ended, was cancelled or went unpaid. An organisation admin can subscribe at {account_url}',
+		402
+	],
+	[
+		'billing::trial_not_started',
+		'the {org} registry has stopped: the organisation has more members than PrivateCrates’ free limit, and its free trial has not started. An organisation admin can start it, with no card, at {account_url}',
 		402
 	],
 	['publish::ci_only', '{name} is published from CI only, so every version has verifiable provenance', 403],

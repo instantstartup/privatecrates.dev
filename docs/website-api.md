@@ -50,7 +50,8 @@ loading, trials, Checkout or portal, and `/webhooks/stripe` answers 404), and `/
   (*Terms* below). Until then an organisation over the limit is inactive, as any over the limit without a
   subscription is, with `billing::terms_not_accepted` (402) instead of `billing::subscription_inactive`: its detail
   names the version, the terms' URL and the account page. Accepting them (`POST /terms`) starts the trial or grace
-  period at once.
+  period at once. An organisation whose terms are accepted but whose trial has not started yet answers
+  `billing::trial_not_started` (402), pointing to the account page to start it.
 - **Growing past it again** after a trial or subscription ended: if the organisation was seen at the free limit
   after it ended, the server notes that on the Stripe customer (`metadata[free_after]` = the ended subscription's
   ID), and growing past the limit again starts a 14-day no-card grace period (`trial_period_days=14`,

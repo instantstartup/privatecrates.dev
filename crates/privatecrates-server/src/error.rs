@@ -55,8 +55,8 @@ pub enum ApiError {
     OidcTokenForPublishing,
 
     #[error(
-        "the OIDC token is invalid: {reason}; request a new token in the job, with the registry's URL as its \
-         audience"
+        "the OIDC token is invalid: {reason}; request a new one in the job, as the cargo-credential-privatecrates \
+         credential provider does, with the audience it uses"
     )]
     #[diagnostic(code(auth::oidc_token_invalid))]
     #[http_status(401)]
@@ -410,13 +410,25 @@ pub enum ApiError {
     WebhookPayloadInvalid { reason: String },
     // --- Billing ---
     #[error(
-        "the {org} registry has stopped: the organisation has more members than PrivateCrates' free limit, and no \
-         active trial or subscription. It ended, was cancelled or went unpaid, and the time builds could still \
-         read has passed. An organisation admin can subscribe at {account_url}"
+        "the {org} registry has stopped: the organisation has more members than PrivateCrates' free limit, and \
+         its trial or subscription has ended, was cancelled or went unpaid. An organisation admin can subscribe \
+         at {account_url}"
     )]
     #[diagnostic(code(billing::subscription_inactive))]
     #[http_status(402)]
     SubscriptionInactive {
+        org: String,
+        #[extension]
+        account_url: String,
+    },
+
+    #[error(
+        "the {org} registry has stopped: the organisation has more members than PrivateCrates' free limit, and \
+         its free trial has not started. An organisation admin can start it, with no card, at {account_url}"
+    )]
+    #[diagnostic(code(billing::trial_not_started))]
+    #[http_status(402)]
+    TrialNotStarted {
         org: String,
         #[extension]
         account_url: String,
@@ -469,7 +481,9 @@ pub enum ApiError {
         account_url: String,
     },
 
-    #[error("billing is not set up on this server; there is nothing to pay")]
+    #[error(
+        "billing is not set up on this server, so every registry on it is free; there is nothing to pay"
+    )]
     #[diagnostic(code(billing::not_configured))]
     #[http_status(503)]
     BillingNotConfigured,
@@ -940,7 +954,6 @@ mod tests {
         "install",
         "manage",
         "move",
-        "nothing",
         "open",
         "publish",
         "remove",
@@ -961,6 +974,9 @@ mod tests {
         "wait",
     ];
 
+    /// Phrases that tell the reader no step is needed, the one next step there is.
+    const NO_STEP_NEEDED: &[&str] = &["nothing to do", "nothing to pay"];
+
     fn api_errors() -> Vec<(String, String)> {
         apollo_errors::error_catalog()
             .into_iter()
@@ -970,16 +986,19 @@ mod tests {
             .collect()
     }
 
-    /// Whether some clause after the first holds one of `NEXT_STEPS` as a word.
+    /// Whether some clause after the first holds one of `NEXT_STEPS` as a word, or one of `NO_STEP_NEEDED`.
     fn names_a_next_step(message: &str) -> bool {
         message
             .split("; ")
             .flat_map(|clause| clause.split(". "))
             .skip(1)
-            .flat_map(|clause| {
-                clause.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+            .any(|clause| {
+                let clause = clause.to_lowercase();
+                NO_STEP_NEEDED.iter().any(|phrase| clause.contains(phrase))
+                    || clause
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+                        .any(|word| NEXT_STEPS.contains(&word))
             })
-            .any(|word| NEXT_STEPS.contains(&word.to_lowercase().as_str()))
     }
 
     /// A lint, not a proof: it finds a message with no instruction after what happened, and the reviewer reads
@@ -1015,6 +1034,8 @@ mod tests {
             ("the publish request body is truncated", false),
             ("{reason}", false),
             ("it was published; there is nothing to do", true),
+            ("it is free; nothing to pay", true),
+            ("it failed; nothing can be done", false),
             ("listed in publish_bots; nobody acts", false),
         ] {
             assert_eq!(names_a_next_step(message), expected, "{message}");

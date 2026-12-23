@@ -77,9 +77,19 @@ pub(crate) fn subscription_inactive(state: &AppState, tenant: &Tenant) -> ApiErr
 }
 
 /// Why a registry has stopped: an organisation over the free limit without a trial or subscription. When no admin
-/// has accepted the terms it can start neither, so the answer says so, and where to accept them.
+/// has accepted the terms it can start neither, so the answer says so, and where to accept them; when it never had
+/// a subscription, the next step is its free trial, not a paid one.
 pub(crate) async fn lapsed(state: &AppState, tenant: &Tenant) -> ApiError {
     if state.terms.accepted(tenant.org_id).await {
+        let plan = state
+            .plan(tenant.org_id, &tenant.org_login, tenant.personal)
+            .await;
+        if plan.trial_available {
+            return ApiError::TrialNotStarted {
+                org: tenant.org_login.clone(),
+                account_url: state.config.account_url(&tenant.org_login),
+            };
+        }
         return subscription_inactive(state, tenant);
     }
     ApiError::BillingTermsNotAccepted {

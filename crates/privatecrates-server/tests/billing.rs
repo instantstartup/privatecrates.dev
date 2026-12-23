@@ -180,7 +180,7 @@ async fn over_the_limit_without_a_subscription_is_inactive() {
 
     let response = h.get("/index/config.json", Some(&reader)).await;
     assert_eq!(response.status(), 402);
-    assert_eq!(error_code(response).await, "billing::subscription_inactive");
+    assert_eq!(error_code(response).await, "billing::trial_not_started");
     assert_eq!(publish(&h, repo, "0.1.0").await.status(), 402);
 
     let org = session_org(&h, &session).await;
