@@ -55,8 +55,35 @@ pub enum Error {
     #[error("`{command}` failed: {detail}")]
     Command { command: String, detail: String },
 
+    #[error(
+        "gh was not found. Install GitHub's CLI (https://cli.github.com) and run `gh auth login`{}",
+        on_github.as_ref().map(|url| format!(", or do it on GitHub: {url}")).unwrap_or_default()
+    )]
+    GhMissing { on_github: Option<String> },
+
+    /// A `gh` call run with the person's own login failed; `done` are those before it, which stay done.
+    #[error("`{command}` failed ({status}): {stderr}{}", already_done(done))]
+    GhFailed {
+        command: String,
+        status: std::process::ExitStatus,
+        stderr: String,
+        done: Vec<String>,
+    },
+
     #[error("{} exists and differs; {detail}. Run again with --force to replace it", path.display())]
     Conflict { path: PathBuf, detail: String },
+}
+
+/// What a failed run of `gh` calls had already done, and that running it again does only the rest.
+fn already_done(done: &[String]) -> String {
+    if done.is_empty() {
+        return String::new();
+    }
+    format!(
+        ". `{}` succeeded and stays done (a created repository exists now): run the same command again, and it runs \
+         only what is left",
+        done.join("`, `")
+    )
 }
 
 impl Error {

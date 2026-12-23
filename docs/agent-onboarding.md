@@ -10,8 +10,8 @@ on one.
 |---|---|---|
 | Sign in to PrivateCrates | agent, human approves once | `cargo privatecrates login`: the reader App's device flow, the same sign-in and token store as the credential provider |
 | Install the reader App | **human** | GitHub has no API to install an App: the agent shows the link (pre-filled) and waits |
-| Create the storage repository | agent | `gh repo create {org}/crates-store --private`, with the admin's own GitHub login |
-| Enable immutable releases | agent | `gh api -X PUT repos/{org}/crates-store/immutable-releases`, with the admin's rights, never our App's |
+| Create the storage repository | agent | `cargo privatecrates setup {org} --create-storage`, which runs `gh repo create {org}/crates-store --private` with the admin's own GitHub login (`--yes` once the admin agreed) |
+| Enable immutable releases | agent | the same command runs `gh api -X PUT repos/{org}/crates-store/immutable-releases`, with the admin's rights, never our App's |
 | Install the storage App on it | **human** | the pre-selected install link from the onboarding document |
 | Accept the terms | **human** | the agent shows the admin the terms link and asks them to accept on behalf of the organisation; it never accepts for them |
 | Choose the registry name | agent, once the admin accepted | `cargo privatecrates setup {org} --slug {slug} --accept-terms {version}` (records the acceptance, then our API creates `privatecrates.toml`) |

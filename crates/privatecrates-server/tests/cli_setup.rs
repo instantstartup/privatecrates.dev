@@ -20,8 +20,13 @@ async fn cli(config: &Path, args: &[&str]) -> Output {
 
 /// The same, with `gh api …/immutable-releases --jq .enabled` answering `enabled`.
 async fn cli_with_immutable_releases(config: &Path, args: &[&str], enabled: &str) -> Output {
+    cli_with_gh(config, args, &format!("echo {enabled}")).await
+}
+
+/// The same, with `gh` the shell script `script`.
+async fn cli_with_gh(config: &Path, args: &[&str], script: &str) -> Output {
     let gh = config.join("gh");
-    std::fs::write(&gh, format!("#!/bin/sh\necho {enabled}\n")).unwrap();
+    std::fs::write(&gh, format!("#!/bin/sh\n{script}\n")).unwrap();
     std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     tokio::process::Command::new(&*CLI)
         .arg("privatecrates")
@@ -329,6 +334,100 @@ async fn an_admin_sets_up_a_registry() {
     assert!(output.status.success());
     let output = cli(config.path(), &with_domain(&["setup", "globex"])).await;
     assert!(!output.status.success());
+}
+
+/// An admin of `globex` signed in, with neither App installed, so the storage repository is still to create.
+async fn admin_without_storage() -> (Harness, tempfile::TempDir, String) {
+    let h = Harness::start().await;
+    let globex = h.fake.add_org_without_apps("globex");
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &globex, "admin");
+    h.fake.set_device_flow_user(&token);
+    let config = tempfile::tempdir().unwrap();
+    let domain = h.apex("");
+    let output = cli(config.path(), &["login", "--domain", &domain]).await;
+    assert!(output.status.success(), "{output:?}");
+    (h, config, domain)
+}
+
+#[tokio::test]
+async fn setup_create_storage_runs_the_needed_gh_commands() {
+    let (_h, config, domain) = admin_without_storage().await;
+    let output = cli(
+        config.path(),
+        &["setup", "globex", "--domain", &domain, "--json"],
+    )
+    .await;
+    let install = step(&json(&output), "storage_app")["action_url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The stand-in for gh records each call, every argument in brackets.
+    let calls = config.path().join("calls");
+    let record = format!(
+        "for a in \"$@\"; do printf '[%s]' \"$a\" >> '{0}'; done; echo >> '{0}'",
+        calls.display()
+    );
+
+    // Without a terminal or --yes: the commands, and nothing run.
+    let args = ["setup", "globex", "--create-storage", "--domain", &domain];
+    let output = cli_with_gh(config.path(), &args, &record).await;
+    assert!(!output.status.success());
+    let text = stdout(&output);
+    assert!(
+        text.contains("With your own gh login, this runs:"),
+        "{text}"
+    );
+    assert!(text.contains("Nothing was run"), "{text}");
+    assert!(!calls.exists());
+
+    let args = [
+        "setup",
+        "globex",
+        "--create-storage",
+        "--yes",
+        "--domain",
+        &domain,
+    ];
+    let output = cli_with_gh(config.path(), &args, &record).await;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap(),
+        "[repo][create][globex/crates-store][--private][--description]\
+         [PrivateCrates registry storage: the index and crate releases]\n\
+         [api][-X][PUT][repos/globex/crates-store/immutable-releases]\n"
+    );
+    // Next, the person installs the storage App.
+    let text = stdout(&output);
+    assert!(text.contains(&install), "{install} in:\n{text}");
+}
+
+#[tokio::test]
+async fn setup_create_storage_reports_a_failed_gh_call() {
+    let (_h, config, domain) = admin_without_storage().await;
+    let output = cli_with_gh(
+        config.path(),
+        &[
+            "setup",
+            "globex",
+            "--create-storage",
+            "--yes",
+            "--domain",
+            &domain,
+        ],
+        "echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1",
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("`gh repo create globex/crates-store --private"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("HTTP 403: Must have admin rights to Repository."),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]

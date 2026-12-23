@@ -232,8 +232,28 @@ pub struct Setup {
     /// What the admin should know that no step says, such as the terms waiting to be accepted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// What `--create-storage` would run.
+    #[serde(skip)]
+    pub storage: StorageRun,
     #[serde(skip)]
     domain_flag: String,
+}
+
+/// The `gh` calls still needed to create the storage repository and turn on its immutable releases, run with the
+/// admin's own login by [`create_storage`].
+#[derive(Default)]
+pub struct StorageRun {
+    repository: String,
+    commands: Vec<Vec<String>>,
+    /// The storage repository step's link, for doing it in the browser instead.
+    on_github: Option<String>,
+}
+
+impl StorageRun {
+    /// The calls as a person types them.
+    pub fn lines(&self) -> Vec<String> {
+        self.commands.iter().map(|args| gh_line(args)).collect()
+    }
 }
 
 /// The current terms, as the account API reports them.
@@ -475,10 +495,14 @@ fn trial_email<'a>(options: &SetupOptions<'a>) -> Result<Option<&'a str>, Error>
     })
 }
 
+/// The `gh` to run: `PRIVATECRATES_GH`, for tests, or `gh` from the PATH.
+fn gh_program() -> std::ffi::OsString {
+    std::env::var_os("PRIVATECRATES_GH").unwrap_or_else(|| "gh".into())
+}
+
 /// Whether the repository has immutable releases on, asked with the admin's `gh` login; `None` if `gh` could not say.
 fn immutable_releases(repository: &str) -> Option<bool> {
-    let gh = std::env::var_os("PRIVATECRATES_GH").unwrap_or_else(|| "gh".into());
-    let output = std::process::Command::new(gh)
+    let output = std::process::Command::new(gh_program())
         .args([
             "api",
             &format!("repos/{repository}/immutable-releases"),
@@ -574,10 +598,16 @@ fn describe(
         .steps
         .iter()
         .any(|s| s.id == "storage_repo" && s.done());
-    let storage_lines: Vec<String> = storage_commands(repository, storage_repo_done, immutable)
-        .iter()
-        .map(|args| gh_line(args))
-        .collect();
+    let storage = StorageRun {
+        repository: repository.to_owned(),
+        commands: storage_commands(repository, storage_repo_done, immutable),
+        on_github: onboarding
+            .steps
+            .iter()
+            .find(|s| s.id == "storage_repo")
+            .and_then(|s| s.action_url.clone()),
+    };
+    let storage_lines = storage.lines();
     let settings_done = onboarding
         .steps
         .iter()
@@ -682,6 +712,7 @@ fn describe(
         terms: onboarding.terms,
         domain_flag: domain.flag(),
         performed,
+        storage,
     }
 }
 
@@ -832,6 +863,48 @@ fn repository_in(repository: &str, org: &str) -> bool {
     })
 }
 
+/// Runs the storage repository's `gh` calls with the person's own login, in order, stopping at the first that fails:
+/// never with our Apps, which cannot create repositories or change their settings.
+pub fn create_storage(setup: &Setup) -> Result<(), Error> {
+    let run = &setup.storage;
+    let org = &setup.org.login;
+    if !repository_in(&run.repository, org) {
+        return Err(Error::Invalid(format!(
+            "the server named `{}` as the storage repository, which is not a repository of {org}",
+            run.repository
+        )));
+    }
+    let mut done = Vec::new();
+    for args in &run.commands {
+        let command = gh_line(args);
+        let output = std::process::Command::new(gh_program())
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Error::GhMissing {
+                    on_github: run.on_github.clone(),
+                },
+                _ => Error::Command {
+                    command: command.clone(),
+                    detail: e.to_string(),
+                },
+            })?;
+        if !output.status.success() {
+            return Err(Error::GhFailed {
+                command,
+                status: output.status,
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                done,
+            });
+        }
+        done.push(command);
+    }
+    Ok(())
+}
+
 /// Commits the verifier workflow to the storage repository with the person's own `gh` login: never with our Apps,
 /// which cannot write workflows and should not maintain what checks them.
 pub fn add_verifier(verifier: &Verifier) -> Result<(), Error> {
@@ -930,6 +1003,7 @@ mod tests {
             },
             performed: Vec::new(),
             notes: Vec::new(),
+            storage: StorageRun::default(),
             domain_flag: String::new(),
         }
     }
