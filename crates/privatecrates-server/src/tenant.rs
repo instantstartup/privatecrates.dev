@@ -140,7 +140,7 @@ pub enum TenantError {
     #[error("the storage App must be installed on exactly one repository, not {count}")]
     #[diagnostic(code(tenant::storage_repositories))]
     StorageRepositories { count: usize },
-    #[error("privatecrates.toml is missing")]
+    #[error("privatecrates.toml is missing from the storage repository")]
     #[diagnostic(code(tenant::no_settings))]
     NoSettings,
     /// Names the file by its kind and the line, never its path or text: an owners file's path names its crate, and
@@ -154,6 +154,24 @@ pub enum TenantError {
     #[error("privatecrates.toml is invalid: {reason}")]
     #[diagnostic(code(tenant::invalid_settings))]
     InvalidSettings { reason: &'static str },
+    #[error("the storage repository could not be read")]
+    #[diagnostic(code(tenant::refresh))]
+    Refresh {
+        #[from]
+        source: RefreshError,
+    },
+}
+
+/// Why a storage repository's tree could not be read again. A file that doesn't parse is never one: a bad owners
+/// file is skipped, and settings are read only when a tenant is loaded.
+#[derive(Debug, Error, Diagnostic)]
+pub enum RefreshError {
+    #[error("a call to GitHub failed")]
+    #[diagnostic(code(tenant::github))]
+    GitHub {
+        #[from]
+        source: GitHubError,
+    },
     #[error("the storage repository's tree is too large to list")]
     #[diagnostic(code(tenant::tree_truncated))]
     Truncated,
@@ -312,7 +330,7 @@ impl Tenant {
     }
 
     /// Re-reads the storage repository's tree, if it changed. Cheap when nothing changed: a conditional request.
-    pub async fn refresh(&self, gh: &GitHub, blobs: &BlobCache) -> Result<(), TenantError> {
+    pub async fn refresh(&self, gh: &GitHub, blobs: &BlobCache) -> Result<(), RefreshError> {
         let token = self.storage_token(gh).await?;
         let etag = self.snapshot.read().expect("snapshot lock").etag.clone();
         let (tree, etag) = match gh
@@ -323,7 +341,7 @@ impl Tenant {
             Conditional::Modified { value, etag } => (value, etag),
         };
         if tree.truncated {
-            return Err(TenantError::Truncated);
+            return Err(RefreshError::Truncated);
         }
         let files: HashMap<String, String> = tree
             .tree
@@ -531,22 +549,16 @@ impl Tenants {
             .buffer_unordered(TENANT_CONCURRENCY)
             .collect()
             .await;
-        let mut found: HashMap<String, Arc<Tenant>> = HashMap::new();
+        let mut tenants = Vec::new();
         for (storage, result) in loaded {
             match result {
-                Ok(tenant) => {
-                    if let Some(other) = found.remove(&tenant.slug) {
-                        log::error!(org_id = tenant.org_id, other_org_id = other.org_id; "two organisations claim the same slug; serving neither");
-                        continue;
-                    }
-                    found.insert(tenant.slug.clone(), tenant);
-                }
+                Ok(tenant) => tenants.push(tenant),
                 Err(e) => {
                     log::warn!(org_id = storage.account.id, error:% = crate::log_chain::LogChain(&e); "organisation is not a working tenant");
                 }
             }
         }
-        Ok(found)
+        Ok(assign_slugs(&earlier, tenants))
     }
 
     /// Adds a tenant, making tenants known if they were not.
@@ -560,6 +572,36 @@ impl Tenants {
             by_slug.insert(tenant.slug.clone(), Arc::new(tenant));
         }
     }
+}
+
+/// Which tenant serves each slug when several organisations' settings name it: the organisation already serving it
+/// keeps it, and when none was, none of them is served.
+fn assign_slugs(
+    earlier: &[Arc<Tenant>],
+    tenants: Vec<Arc<Tenant>>,
+) -> HashMap<String, Arc<Tenant>> {
+    let mut claims: HashMap<String, Vec<Arc<Tenant>>> = HashMap::new();
+    for tenant in tenants {
+        claims.entry(tenant.slug.clone()).or_default().push(tenant);
+    }
+    let mut found = HashMap::new();
+    for (slug, mut claimants) in claims {
+        let serving = if claimants.len() == 1 {
+            claimants.pop()
+        } else {
+            let holder = earlier.iter().find(|t| t.slug == slug).map(|t| t.org_id);
+            holder
+                .and_then(|org_id| claimants.iter().position(|t| t.org_id == org_id))
+                .map(|i| claimants.swap_remove(i))
+        };
+        for refused in &claimants {
+            log::error!(org_id = refused.org_id, serving_org_id:? = serving.as_ref().map(|t| t.org_id); "organisation's slug is claimed by another; not serving it");
+        }
+        if let Some(tenant) = serving {
+            found.insert(slug, tenant);
+        }
+    }
+    found
 }
 
 async fn load(
@@ -802,6 +844,63 @@ pub(crate) mod tests {
                     assert_eq!(tenants.status(), Err(NotDiscovered::Discovering));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_slug_stays_with_the_organisation_already_serving_it() {
+        let org = |org_id: u64, slug: &str| {
+            Arc::new(Tenant {
+                org_id,
+                ..tenant(slug)
+            })
+        };
+        for (case, earlier, loaded, served) in [
+            ("one claim", vec![], vec![org(1, "a")], vec![("a", 1)]),
+            (
+                "the holder keeps its slug",
+                vec![org(1, "a")],
+                vec![org(1, "a"), org(2, "a")],
+                vec![("a", 1)],
+            ),
+            (
+                "the holder keeps its slug, listed second",
+                vec![org(1, "a")],
+                vec![org(2, "a"), org(1, "a")],
+                vec![("a", 1)],
+            ),
+            (
+                "the holder keeps its slug against two",
+                vec![org(1, "a")],
+                vec![org(2, "a"), org(1, "a"), org(3, "a")],
+                vec![("a", 1)],
+            ),
+            (
+                "newcomers on one free slug",
+                vec![],
+                vec![org(2, "a"), org(3, "a")],
+                vec![],
+            ),
+            (
+                "three newcomers on one free slug",
+                vec![org(1, "b")],
+                vec![org(1, "b"), org(2, "a"), org(3, "a"), org(4, "a")],
+                vec![("b", 1)],
+            ),
+            (
+                "a slug its holder gave up",
+                vec![org(1, "a")],
+                vec![org(1, "b"), org(2, "a")],
+                vec![("a", 2), ("b", 1)],
+            ),
+        ] {
+            let found: BTreeMap<String, u64> = assign_slugs(&earlier, loaded)
+                .into_iter()
+                .map(|(slug, t)| (slug, t.org_id))
+                .collect();
+            let served: BTreeMap<String, u64> =
+                served.into_iter().map(|(s, o)| (s.to_owned(), o)).collect();
+            assert_eq!(found, served, "{case}");
         }
     }
 

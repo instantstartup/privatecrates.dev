@@ -526,11 +526,6 @@ const catalog: CatalogEntry[] = [
 		409
 	],
 	[
-		'registry::storage_invalid',
-		"{problem} in the registry's storage repository, so the registry can't use it. An organisation administrator fixes it with a pull request there; requests work again once it is merged",
-		424
-	],
-	[
 		'billing::email_invalid',
 		'{email} is not a valid email address. Stripe sends the trial reminder and invoices there',
 		422
