@@ -769,6 +769,20 @@ struct Web {
     codes: HashMap<String, String>,
     /// Organisation ID → members beyond the users added with [`FakeGitHub::add_member`].
     other_members: HashMap<u64, u64>,
+    /// Organisation ID → the repositories its storage App installation was given, when not its storage repository.
+    storage_selection: HashMap<u64, StorageSelection>,
+}
+
+/// The repositories an organisation's storage App installation can see, as its admin chose them on GitHub.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StorageSelection {
+    /// Only the storage repository, as the setup checklist asks.
+    #[default]
+    StorageRepo,
+    /// Selected repositories, with none selected.
+    NoRepository,
+    /// All of the organisation's repositories.
+    AllRepositories,
 }
 
 impl FakeGitHub {
@@ -845,6 +859,11 @@ impl FakeGitHub {
             org.storage_installation
         };
         self.world().web.uninstalled.remove(&installation);
+    }
+
+    /// Changes which repositories `org`'s storage App installation can see.
+    pub fn set_storage_selection(&self, org: &Org, selection: StorageSelection) {
+        self.world().web.storage_selection.insert(org.id, selection);
     }
 
     /// Makes the user holding `token` a member of `org` with `role` (`admin` or `member`).
@@ -1180,13 +1199,23 @@ fn installation_app(w: &World, installation: u64) -> Option<(u64, &Org)> {
     })
 }
 
-/// The repositories an installation covers: the storage App only its storage repository; the reader App all.
+/// The repositories an installation covers: the storage App those of its [`StorageSelection`]; the reader App all.
 fn installation_repos(w: &World, installation: u64) -> Vec<u64> {
     let Some((app, org)) = installation_app(w, installation) else {
         return Vec::new();
     };
     if app == STORAGE_APP_ID {
-        return vec![org.storage_repo];
+        match w
+            .web
+            .storage_selection
+            .get(&org.id)
+            .copied()
+            .unwrap_or_default()
+        {
+            StorageSelection::StorageRepo => return vec![org.storage_repo],
+            StorageSelection::NoRepository => return Vec::new(),
+            StorageSelection::AllRepositories => {}
+        }
     }
     let mut ids: Vec<u64> = w
         .repos
