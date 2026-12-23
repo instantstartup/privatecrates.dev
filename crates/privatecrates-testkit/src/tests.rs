@@ -100,6 +100,14 @@ async fn peak_in_flight_counts_overlapping_requests() {
     assert_eq!(fake.peak_in_flight("/app/installations"), 5);
     assert_eq!(fake.peak_in_flight("/installation/repositories"), 1);
     assert_eq!(fake.peak_in_flight("/nowhere"), 0);
+
+    // Cleared with the calls: only what overlaps afterwards counts.
+    fake.clear_calls();
+    assert_eq!(fake.peak_in_flight("/app/installations"), 0);
+    let answers = tokio::join!(list(), list());
+    assert_eq!((answers.0.status(), answers.1.status()), (200, 200));
+    assert_eq!(fake.peak_in_flight("/app/installations"), 2);
+    assert_eq!(fake.calls().len(), 2);
 }
 
 #[tokio::test]

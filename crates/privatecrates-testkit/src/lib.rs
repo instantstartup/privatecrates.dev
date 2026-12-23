@@ -217,27 +217,34 @@ struct World {
     delays: Vec<(String, std::time::Duration)>,
     /// Apps whose JWTs are refused, as GitHub refuses a JWT signed with the wrong key or for the wrong App ID.
     refused_apps: HashSet<u64>,
-    /// Each request's start and end, in the order they happened, since the fake started: see
+    /// The requests since [`FakeGitHub::clear_calls`], and those still in flight, by when they began: see
     /// [`FakeGitHub::peak_in_flight`].
-    flights: Vec<Flight>,
+    flights: BTreeMap<u64, Flight>,
+    /// Orders every request's start and end, so that each key of `flights` is unique and survives a clear.
+    flight_clock: u64,
 }
 
-enum Flight {
-    /// A request on this path started being answered.
-    Began(String),
-    /// The request whose `Began` is at this place in `flights` was answered, or its caller went away.
-    Ended(usize),
+struct Flight {
+    path: String,
+    /// When it was answered, or its caller went away, on `flight_clock`; `None` while in flight.
+    ended: Option<u64>,
 }
 
 /// Records its request's end when dropped, so that a request its caller gave up on ends too.
 struct InFlight<'f> {
     fake: &'f FakeGitHub,
-    began: usize,
+    began: u64,
 }
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        self.fake.world().flights.push(Flight::Ended(self.began));
+        let mut w = self.fake.world();
+        let ended = w.flight_clock;
+        w.flight_clock += 1;
+        // A request in flight is never cleared, so its entry is there.
+        if let Some(flight) = w.flights.get_mut(&self.began) {
+            flight.ended = Some(ended);
+        }
     }
 }
 
@@ -635,8 +642,12 @@ impl FakeGitHub {
         self.world().calls.clone()
     }
 
+    /// Forgets the calls made so far, for [`Self::calls`] and [`Self::peak_in_flight`] alike; a request still in
+    /// flight still counts for the peak until it ends.
     pub fn clear_calls(&self) {
-        self.world().calls.clear();
+        let mut w = self.world();
+        w.calls.clear();
+        w.flights.retain(|_, flight| flight.ended.is_none());
     }
 
     /// Mints an Actions OIDC token, as GitHub would for a job.
@@ -753,19 +764,26 @@ impl FakeGitHub {
     }
 
     /// The most requests whose path contains `path_part` that were being answered at the same time, since the fake
-    /// started; a request delayed by [`Self::slow_down`] is being answered while it waits.
+    /// started or [`Self::clear_calls`]; a request delayed by [`Self::slow_down`] is being answered while it waits.
     pub fn peak_in_flight(&self, path_part: &str) -> usize {
         let w = self.world();
-        let on_path = |began: usize| matches!(&w.flights[began], Flight::Began(path) if path.contains(path_part));
+        // Each start counts one up and each end one down; ticks are unique, so the order is total.
+        let mut steps: Vec<(u64, bool)> = w
+            .flights
+            .iter()
+            .filter(|(_, flight)| flight.path.contains(path_part))
+            .flat_map(|(&began, flight)| {
+                std::iter::once((began, true)).chain(flight.ended.map(|ended| (ended, false)))
+            })
+            .collect();
+        steps.sort_unstable();
         let (mut now, mut peak) = (0usize, 0usize);
-        for (at, flight) in w.flights.iter().enumerate() {
-            match flight {
-                Flight::Began(_) if on_path(at) => {
-                    now += 1;
-                    peak = peak.max(now);
-                }
-                Flight::Ended(began) if on_path(*began) => now -= 1,
-                _ => {}
+        for (_, starts) in steps {
+            if starts {
+                now += 1;
+                peak = peak.max(now);
+            } else {
+                now -= 1;
             }
         }
         peak
@@ -1691,8 +1709,15 @@ async fn record_call(
             .iter()
             .position(|f| path.contains(&f.path_part))
             .map(|i| w.faults.remove(i));
-        let began = w.flights.len();
-        w.flights.push(Flight::Began(path.to_owned()));
+        let began = w.flight_clock;
+        w.flight_clock += 1;
+        w.flights.insert(
+            began,
+            Flight {
+                path: path.to_owned(),
+                ended: None,
+            },
+        );
         (allowed, fault, delay, began)
     };
     let _in_flight = InFlight { fake: &fake, began };
