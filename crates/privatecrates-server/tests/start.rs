@@ -160,10 +160,11 @@ async fn the_storage_app_refused_at_start() {
 
 #[tokio::test]
 async fn github_unreachable_at_start() {
-    // A port nobody listens on once the listener is dropped.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let api = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
+    // A port held by a socket that never listens: connections to it are refused, and no other
+    // test can bind it.
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let api = format!("http://{}", held.local_addr().unwrap());
     let site = website();
     let (h, discovered) = start(&site, |_, config| config.github_api = api.parse().unwrap()).await;
     assert!(
@@ -176,6 +177,7 @@ async fn github_unreachable_at_start() {
         "tenant discovery failed; see the log",
     )
     .await;
+    drop(held);
 }
 
 #[tokio::test]
