@@ -713,3 +713,58 @@ async fn create_portal(
     Json(json!({ "id": id, "url": format!("https://billing.stripe.com/p/session/{id}") }))
         .into_response()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fake with one subscription, reached by calling the handler, not over the network.
+    fn fake() -> (FakeStripe, String) {
+        let fake = FakeStripe {
+            world: Arc::default(),
+            url: String::new(),
+        };
+        let id = fake.add_subscription(100, "acme", "active");
+        (fake, id)
+    }
+
+    async fn update(fake: &FakeStripe, id: &str, form: &[(&str, &str)]) -> StatusCode {
+        let mut headers = HeaderMap::new();
+        let key = format!("Bearer {SECRET_KEY}");
+        headers.insert(header::AUTHORIZATION, key.parse().unwrap());
+        headers.insert("stripe-version", API_VERSION.parse().unwrap());
+        let form = form
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        update_subscription(
+            State(fake.clone()),
+            headers,
+            Path(id.to_owned()),
+            Form(form),
+        )
+        .await
+        .status()
+    }
+
+    #[tokio::test]
+    async fn subscription_updates_pause_and_resume_collection() {
+        let (fake, id) = fake();
+        let paused = || fake.subscriptions(100)[0]["pause_collection"].clone();
+        assert_eq!(paused(), Value::Null);
+
+        // Neither a quantity nor a pause: Stripe refuses an empty update.
+        let empty = update(&fake, &id, &[("proration_behavior", "none")]).await;
+        assert_eq!(empty, StatusCode::BAD_REQUEST);
+        assert!(fake.subscription_requests().is_empty());
+
+        let pause = [("pause_collection[behavior]", "void")];
+        assert_eq!(update(&fake, &id, &pause).await, StatusCode::OK);
+        assert_eq!(paused()["behavior"], "void");
+
+        let resume = [("pause_collection", "")];
+        assert_eq!(update(&fake, &id, &resume).await, StatusCode::OK);
+        assert_eq!(paused(), Value::Null);
+        assert_eq!(fake.subscription_requests().len(), 2);
+    }
+}
