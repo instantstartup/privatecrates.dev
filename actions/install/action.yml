@@ -1,0 +1,56 @@
+# Installs one of PrivateCrates' client tools into ~/.cargo/bin on a Linux runner: the release's archive for this
+# runner, checked against the release's SHA256SUMS and with `gh attestation verify` against the build attestation of
+# our release workflow at that version's tag, before it is extracted. Any failed check fails the step.
+#
+# A composite action that uses no other action and asks for no token or permission beyond the calling job's own
+# github.token. Pin it by full commit sha, never by tag:
+#
+#   - uses: instantstartup/privatecrates.dev/actions/install@<full commit sha>
+#     with: { version: "0.2.10" }
+name: Install a PrivateCrates tool
+description: >-
+  Installs cargo-credential-privatecrates, cargo-privatecrates or privatecrates-verify from a PrivateCrates release,
+  checked against the release's SHA256SUMS and its build attestation.
+inputs:
+  version:
+    description: The release version, without the leading v, for example 0.2.10.
+    required: true
+  tool:
+    description: One of cargo-credential-privatecrates, cargo-privatecrates, privatecrates-verify.
+    required: false
+    default: cargo-credential-privatecrates
+runs:
+  using: composite
+  steps:
+    - name: Install the tool (checksummed and attested)
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.version }}
+        TOOL: ${{ inputs.tool }}
+      run: |
+        set -euo pipefail
+        case "$TOOL" in
+          cargo-credential-privatecrates | cargo-privatecrates | privatecrates-verify) ;;
+          *)
+            echo "::error::tool must be one of cargo-credential-privatecrates, cargo-privatecrates, privatecrates-verify; got '$TOOL'"
+            exit 1
+            ;;
+        esac
+        if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::version must be a release version without the leading v, for example version: 0.2.10; got '$VERSION'"
+          exit 1
+        fi
+        if [ "$RUNNER_OS" != Linux ]; then
+          echo "::error::this action installs the Linux binary; on $RUNNER_OS use cargo install $TOOL --locked"
+          exit 1
+        fi
+        cd "$(mktemp -d)"
+        name=$TOOL-$(uname -m)-unknown-linux-gnu
+        base=https://github.com/instantstartup/privatecrates.dev/releases/download/v$VERSION
+        curl -fsSL --remote-name-all "$base/$name.tgz" "$base/SHA256SUMS"
+        sha256sum --check --ignore-missing SHA256SUMS
+        gh attestation verify "$name.tgz" --repo instantstartup/privatecrates.dev \
+          --signer-workflow instantstartup/privatecrates.dev/.github/workflows/release.yml --source-ref refs/tags/v$VERSION
+        tar -xzf "$name.tgz"
+        install -D "$name/$TOOL" ~/.cargo/bin/$TOOL
