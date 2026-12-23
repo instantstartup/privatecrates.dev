@@ -90,7 +90,7 @@ None holds work still worth keeping.
 | Branch | Verdict |
 |---|---|
 | `lane/ivory-island-river` | already on `dev`: #35 (one terms version; billing requires the terms) |
-| `lane/early-island-ember` | already on `dev`: #33 (`--space-price-note`) |
+| `lane/early-island-ember` | already on `dev`: #33 (`--space-price-note`); its `pnpm install` gate line is replaced by `scripts/pnpm.sh` |
 | `lane/hollow-oak-river` | already on `dev`: #34 (paid legal pages) |
 | `lane/bold-cedar-willow` | already on `dev`: #32 (the audit, its founder steps and copy fixes) |
 | `lane/vivid-lagoon-falcon` | already on `dev`: #31 (launch kit) |
@@ -99,9 +99,7 @@ None holds work still worth keeping.
 | `lane/noble-summit-falcon` | already on `dev`: #29 (configurable new-token limit) |
 | `lane/proud-pine-lagoon` | already on `dev`: #28 (local server-workspace gate) |
 | `lane/copper-quarry-badger` | already on `dev`: #25 (`deny.toml`, later changed by #65) |
-| `lane/lunar-glade-cedar` | already on `dev`: #16 |
-
-The branches' gate line for `pnpm install` is `scripts/pnpm.sh` on `dev` now.
+| `lane/lunar-glade-cedar` | already on `dev`: #16 (marketing-page length tokens) |
 
 All eleven branches are kept until the founder gives one yes to delete them together; nothing is deleted before
 that.
