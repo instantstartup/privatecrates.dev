@@ -2,16 +2,17 @@
 //!
 //! It models what the design depends on: installation and user permissions, SAML SSO refusals, blob shas and
 //! optimistic concurrency on file writes, draft and immutable releases with asset digests, signed download
-//! redirects, and Actions OIDC tokens.
+//! redirects, Actions OIDC tokens, and GitHub's REST rate limits per installation and user token (see
+//! [`ratelimit`]).
 
 // Handlers return ready-made error responses; their size does not matter in a test fake.
 #![allow(clippy::result_large_err)]
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     net::SocketAddr,
     sync::{Arc, Mutex, MutexGuard},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -30,9 +31,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 mod messages;
+pub mod ratelimit;
 pub mod stripe;
+#[cfg(test)]
+mod tests;
 
 pub use messages::{assert_next_steps, next_step};
+use ratelimit::{Admit, RateLimits};
 
 /// An RSA key generated for this test run: never written to disk or committed, so there is no key to leak or to
 /// trip secret scanners.
@@ -168,8 +173,21 @@ struct User {
 #[derive(Default)]
 struct World {
     next_id: u64,
+    /// Written by [`World::insert_org`] alone, which keeps the keys below with it.
     orgs: Vec<Org>,
+    /// Organisation ID → its place in `orgs`.
+    org_by_id: HashMap<u64, usize>,
+    /// (personal account, lower-case login) → its place in `orgs`.
+    org_by_login: HashMap<(bool, String), usize>,
+    /// Installation ID → (App ID, its account's place in `orgs`).
+    installations: HashMap<u64, (u64, usize)>,
+    /// Written by [`World::insert_repo`], [`World::rename_repo`] and [`World::remove_repo`] alone, which keep the
+    /// keys below with it.
     repos: HashMap<u64, Repo>,
+    /// (owner login, name) → repository ID.
+    repo_by_name: HashMap<(String, String), u64>,
+    /// Owner ID → its repositories' IDs.
+    repos_by_owner: HashMap<u64, BTreeSet<u64>>,
     blobs: HashMap<String, String>,
     users: HashMap<String, User>,
     /// Installation token → installation ID.
@@ -193,8 +211,8 @@ struct World {
     calls: Vec<String>,
     /// Answers to give instead of the real ones, to the next requests whose path contains the pattern.
     faults: Vec<Fault>,
-    /// The rate-limit allowance every answer reports, as `(remaining, limit)`.
-    allowance: Option<(u64, u64)>,
+    /// How far tests have moved the fake's clock past the time since it started.
+    clock_offset: Duration,
     /// Requests whose path contains the pattern take this long to answer, as large uploads do.
     delays: Vec<(String, std::time::Duration)>,
     /// Apps whose JWTs are refused, as GitHub refuses a JWT signed with the wrong key or for the wrong App ID.
@@ -213,11 +231,75 @@ impl World {
         self.next_id += 1;
         self.next_id
     }
+
+    fn insert_org(&mut self, org: Org) {
+        let at = self.orgs.len();
+        self.org_by_id.insert(org.id, at);
+        self.org_by_login
+            .insert((org.personal, org.login.to_ascii_lowercase()), at);
+        self.installations
+            .insert(org.reader_installation, (READER_APP_ID, at));
+        self.installations
+            .insert(org.storage_installation, (STORAGE_APP_ID, at));
+        self.orgs.push(org);
+    }
+
+    fn org(&self, id: u64) -> Option<&Org> {
+        self.org_by_id.get(&id).map(|&at| &self.orgs[at])
+    }
+
+    fn insert_repo(&mut self, repo: Repo) {
+        self.repo_by_name
+            .insert((repo.owner.clone(), repo.name.clone()), repo.id);
+        self.repos_by_owner
+            .entry(repo.owner_id)
+            .or_default()
+            .insert(repo.id);
+        self.repos.insert(repo.id, repo);
+    }
+
+    fn rename_repo(&mut self, id: u64, name: &str) {
+        let repo = self.repos.get_mut(&id).expect("known repository");
+        let old = (
+            repo.owner.clone(),
+            std::mem::replace(&mut repo.name, name.into()),
+        );
+        let new = (repo.owner.clone(), repo.name.clone());
+        if self.repo_by_name.get(&old) == Some(&id) {
+            self.repo_by_name.remove(&old);
+        }
+        self.repo_by_name.insert(new, id);
+    }
+
+    fn remove_repo(&mut self, id: u64) {
+        let Some(repo) = self.repos.remove(&id) else {
+            return;
+        };
+        let key = (repo.owner, repo.name);
+        if self.repo_by_name.get(&key) == Some(&id) {
+            self.repo_by_name.remove(&key);
+        }
+        if let Some(owned) = self.repos_by_owner.get_mut(&repo.owner_id) {
+            owned.remove(&id);
+        }
+    }
+
+    /// The repositories an account owns, in ID order.
+    fn owned_repos(&self, owner: u64) -> Vec<u64> {
+        self.repos_by_owner
+            .get(&owner)
+            .map_or_else(Vec::new, |ids| ids.iter().copied().collect())
+    }
 }
 
 #[derive(Clone)]
 pub struct FakeGitHub {
     world: Arc<Mutex<World>>,
+    /// Locked after `world` when both are held, never before it.
+    limits: Arc<Mutex<RateLimits>>,
+    started: Instant,
+    /// Unix seconds when the fake's clock read zero.
+    started_unix: u64,
     pub url: String,
 }
 
@@ -235,7 +317,13 @@ impl FakeGitHub {
             .await
             .expect("bind the fake GitHub");
         let url = format!("http://{}", listener.local_addr().expect("local address"));
-        let fake = Self { world, url };
+        let fake = Self {
+            world,
+            limits: Arc::default(),
+            started: Instant::now(),
+            started_unix: now(),
+            url,
+        };
         let app = router(fake.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
         fake
@@ -245,6 +333,16 @@ impl FakeGitHub {
         self.world.lock().expect("fake GitHub lock")
     }
 
+    /// The fake's clock: the time since it started, plus what tests moved it on by.
+    fn clock(&self, w: &World) -> Duration {
+        self.started.elapsed() + w.clock_offset
+    }
+
+    /// Unix seconds at `at` on the fake's clock.
+    fn unix(&self, at: Duration) -> u64 {
+        self.started_unix + whole_secs(at)
+    }
+
     /// Adds an organisation that has installed both Apps, with a storage repository containing `privatecrates.toml`.
     pub fn add_org(&self, login: &str, slug: &str) -> Org {
         let mut w = self.world();
@@ -252,17 +350,14 @@ impl FakeGitHub {
         let reader_installation = w.id();
         let storage_installation = w.id();
         let storage_repo = w.id();
-        w.repos.insert(
-            storage_repo,
-            Repo {
-                id: storage_repo,
-                owner_id: id,
-                owner: login.into(),
-                name: "crates-store".into(),
-                immutable_releases: true,
-                ..Repo::default()
-            },
-        );
+        w.insert_repo(Repo {
+            id: storage_repo,
+            owner_id: id,
+            owner: login.into(),
+            name: "crates-store".into(),
+            immutable_releases: true,
+            ..Repo::default()
+        });
         let org = Org {
             id,
             login: login.into(),
@@ -271,7 +366,7 @@ impl FakeGitHub {
             storage_repo,
             personal: false,
         };
-        w.orgs.push(org.clone());
+        w.insert_org(org.clone());
         drop(w);
         self.write_file(
             storage_repo,
@@ -284,26 +379,19 @@ impl FakeGitHub {
     pub fn add_repo(&self, org: &Org, name: &str) -> u64 {
         let mut w = self.world();
         let id = w.id();
-        w.repos.insert(
+        w.insert_repo(Repo {
             id,
-            Repo {
-                id,
-                owner_id: org.id,
-                owner: org.login.clone(),
-                name: name.into(),
-                ..Repo::default()
-            },
-        );
+            owner_id: org.id,
+            owner: org.login.clone(),
+            name: name.into(),
+            ..Repo::default()
+        });
         id
     }
 
     /// Renames a repository, keeping its ID, as GitHub does.
     pub fn rename_repo(&self, id: u64, name: &str) {
-        self.world()
-            .repos
-            .get_mut(&id)
-            .expect("known repository")
-            .name = name.into();
+        self.world().rename_repo(id, name);
     }
 
     /// Adds a user and returns a token of the given kind (`ghu_` for an App user token, `gho_` for OAuth).
@@ -329,15 +417,7 @@ impl FakeGitHub {
     /// push.
     /// Every repository of `org`, the storage repository included.
     pub fn org_repos(&self, org: &Org) -> Vec<u64> {
-        let mut ids: Vec<u64> = self
-            .world()
-            .repos
-            .values()
-            .filter(|r| r.owner_id == org.id)
-            .map(|r| r.id)
-            .collect();
-        ids.sort_unstable();
-        ids
+        self.world().owned_repos(org.id)
     }
 
     pub fn set_repo_role(&self, token: &str, repo: u64, role: &str) {
@@ -620,10 +700,21 @@ impl FakeGitHub {
         self.world().delays.push((path_part.into(), delay));
     }
 
-    /// Every answer from now on reports this much of the hourly allowance left, as GitHub's `x-ratelimit-*`
-    /// headers do.
+    /// From now on every installation and user token has `limit` calls an hour, with `remaining` of them left in its
+    /// current hour; each call then spends one, as GitHub's `x-ratelimit-*` headers report.
     pub fn set_allowance(&self, remaining: u64, limit: u64) {
-        self.world().allowance = Some((remaining, limit));
+        let now = self.clock(&self.world());
+        ratelimit::lock(&self.limits).set_budget(remaining, limit, now);
+    }
+
+    /// Moves the fake's clock on, as time passing would: rate-limit hours and minutes end by it.
+    pub fn advance_clock(&self, by: Duration) {
+        self.world().clock_offset += by;
+    }
+
+    /// The calls counted against `principal` so far, those its rate limits refused included.
+    pub fn calls_by(&self, principal: &ratelimit::Principal) -> u64 {
+        ratelimit::lock(&self.limits).calls_by(principal)
     }
 
     /// Refuses every JWT of the App with this ID from now on, or accepts them again.
@@ -782,6 +873,8 @@ struct Web {
     memberships: HashMap<u64, Vec<(u64, String)>>,
     /// Web flow code → the user token it exchanges for.
     codes: HashMap<String, String>,
+    /// Organisation ID → the IDs of the users added with [`FakeGitHub::add_member`], written with `memberships`.
+    members: HashMap<u64, HashSet<u64>>,
     /// Organisation ID → members beyond the users added with [`FakeGitHub::add_member`].
     other_members: HashMap<u64, u64>,
     /// Organisation ID → the repositories its storage App installation was given, when not its storage repository.
@@ -812,20 +905,17 @@ impl FakeGitHub {
             storage_repo: w.id(),
             personal: false,
         };
-        w.repos.insert(
-            org.storage_repo,
-            Repo {
-                id: org.storage_repo,
-                owner_id: org.id,
-                owner: login.into(),
-                name: "crates-store".into(),
-                immutable_releases: true,
-                ..Repo::default()
-            },
-        );
+        w.insert_repo(Repo {
+            id: org.storage_repo,
+            owner_id: org.id,
+            owner: login.into(),
+            name: "crates-store".into(),
+            immutable_releases: true,
+            ..Repo::default()
+        });
         w.web.uninstalled.insert(org.reader_installation);
         w.web.uninstalled.insert(org.storage_installation);
-        w.orgs.push(org.clone());
+        w.insert_org(org.clone());
         org
     }
 
@@ -845,17 +935,14 @@ impl FakeGitHub {
             storage_repo: w.id(),
             personal: true,
         };
-        w.repos.insert(
-            org.storage_repo,
-            Repo {
-                id: org.storage_repo,
-                owner_id: id,
-                owner: login,
-                name: "crates-store".into(),
-                immutable_releases: true,
-                ..Repo::default()
-            },
-        );
+        w.insert_repo(Repo {
+            id: org.storage_repo,
+            owner_id: id,
+            owner: login,
+            name: "crates-store".into(),
+            immutable_releases: true,
+            ..Repo::default()
+        });
         w.users
             .get_mut(token)
             .expect("the user exists")
@@ -863,7 +950,7 @@ impl FakeGitHub {
             .insert(org.storage_repo, true);
         w.web.uninstalled.insert(org.reader_installation);
         w.web.uninstalled.insert(org.storage_installation);
-        w.orgs.push(org.clone());
+        w.insert_org(org.clone());
         org
     }
 
@@ -890,6 +977,7 @@ impl FakeGitHub {
             .entry(user)
             .or_default()
             .push((org.id, role.into()));
+        w.web.members.entry(org.id).or_default().insert(user);
     }
 
     /// Another token of the same kind for the same user, as when they sign in on a second device.
@@ -992,10 +1080,7 @@ fn user_memberships(
         .get(&user.id)
         .into_iter()
         .flatten()
-        .filter_map(|(org, role)| {
-            let org = w.orgs.iter().find(|o| o.id == *org)?;
-            Some((org.clone(), role.clone()))
-        })
+        .filter_map(|(org, role)| Some((w.org(*org)?.clone(), role.clone())))
         .collect();
     Ok((user, memberships))
 }
@@ -1074,10 +1159,10 @@ fn account_installation(
         Err(e) => return e,
     };
     let installation = w
-        .orgs
-        .iter()
-        .find(|o| o.personal == personal && o.login.eq_ignore_ascii_case(org))
-        .map(|o| {
+        .org_by_login
+        .get(&(personal, org.to_ascii_lowercase()))
+        .map(|&at| {
+            let o = &w.orgs[at];
             let id = if app == READER_APP_ID {
                 o.reader_installation
             } else {
@@ -1162,30 +1247,65 @@ fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "message": message }))).into_response()
 }
 
-fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
-    let token = headers
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Requires authentication"))?;
+}
+
+/// Who a request's token names, borrowed from the world.
+enum Caller<'w> {
+    App(u64),
+    Installation(u64),
+    User(&'w User),
+}
+
+/// Why the fake refuses a request's token, as GitHub would.
+enum Refused {
+    Missing,
+    SsoBlocked,
+    BadJwt,
+    BadCredentials,
+}
+
+impl Refused {
+    fn response(self) -> Response {
+        match self {
+            Refused::Missing => error(StatusCode::UNAUTHORIZED, "Requires authentication"),
+            Refused::SsoBlocked => {
+                let mut response = error(
+                    StatusCode::FORBIDDEN,
+                    "Resource protected by organization SAML enforcement.",
+                );
+                response.headers_mut().insert(
+                    "x-github-sso",
+                    "required; url=https://github.com/orgs/acme/sso?authorization_request=abc"
+                        .parse()
+                        .expect("header"),
+                );
+                response
+            }
+            Refused::BadJwt => error(
+                StatusCode::UNAUTHORIZED,
+                "A JSON web token could not be decoded",
+            ),
+            Refused::BadCredentials => error(StatusCode::UNAUTHORIZED, "Bad credentials"),
+        }
+    }
+}
+
+fn caller<'w>(w: &'w World, headers: &HeaderMap) -> Result<Caller<'w>, Refused> {
+    let token = bearer(headers).ok_or(Refused::Missing)?;
     if let Some(&installation) = w.installation_tokens.get(token) {
-        return Ok(Principal::Installation(installation));
+        return Ok(Caller::Installation(installation));
     }
     if let Some(user) = w.users.get(token) {
-        if user.sso_blocked {
-            let mut response = error(
-                StatusCode::FORBIDDEN,
-                "Resource protected by organization SAML enforcement.",
-            );
-            response.headers_mut().insert(
-                "x-github-sso",
-                "required; url=https://github.com/orgs/acme/sso?authorization_request=abc"
-                    .parse()
-                    .expect("header"),
-            );
-            return Err(response);
-        }
-        return Ok(Principal::User(user.clone()));
+        return if user.sso_blocked {
+            Err(Refused::SsoBlocked)
+        } else {
+            Ok(Caller::User(user))
+        };
     }
     if token.starts_with("eyJ") {
         // An App JWT. The fake trusts the `iss` claim without checking the signature.
@@ -1197,33 +1317,143 @@ fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
             .unwrap_or_default();
         if let Some(app) = claims["iss"].as_str().and_then(|s| s.parse::<u64>().ok()) {
             if w.refused_apps.contains(&app) {
-                return Err(error(
-                    StatusCode::UNAUTHORIZED,
-                    "A JSON web token could not be decoded",
-                ));
+                return Err(Refused::BadJwt);
             }
-            return Ok(Principal::App(app));
+            return Ok(Caller::App(app));
         }
     }
-    Err(error(StatusCode::UNAUTHORIZED, "Bad credentials"))
+    Err(Refused::BadCredentials)
 }
 
-fn installation_app(w: &World, installation: u64) -> Option<(u64, &Org)> {
-    w.orgs.iter().find_map(|o| {
-        if o.reader_installation == installation {
-            Some((READER_APP_ID, o))
-        } else if o.storage_installation == installation {
-            Some((STORAGE_APP_ID, o))
-        } else {
-            None
-        }
+fn principal(w: &World, headers: &HeaderMap) -> Result<Principal, Response> {
+    Ok(match caller(w, headers).map_err(Refused::response)? {
+        Caller::App(app) => Principal::App(app),
+        Caller::Installation(installation) => Principal::Installation(installation),
+        Caller::User(user) => Principal::User(user.clone()),
     })
 }
 
+/// A request GitHub counts against a principal's rate limits.
+struct Counted {
+    principal: ratelimit::Principal,
+    hourly: u64,
+    /// The kind and ID GitHub names when the hour's budget is spent.
+    account: (&'static str, u64),
+}
+
+/// What a request counts against: its installation or user token. App JWTs and unauthenticated requests count
+/// against nothing, as on GitHub; a token the fake refuses is answered by its handler, uncounted.
+fn counted(w: &World, headers: &HeaderMap) -> Option<Counted> {
+    let token = bearer(headers)?;
+    match caller(w, headers).ok()? {
+        Caller::Installation(i) => {
+            let users = installation_app(w, i).map_or(0, |(_, org)| {
+                let added = w.web.members.get(&org.id).map_or(0, HashSet::len) as u64;
+                added
+                    + w.web
+                        .other_members
+                        .get(&org.id)
+                        .copied()
+                        .unwrap_or_default()
+            });
+            Some(Counted {
+                principal: ratelimit::Principal::Installation(i),
+                hourly: ratelimit::installation_limit(installation_repos(w, i).len(), users),
+                account: ("installation", i),
+            })
+        }
+        Caller::User(user) => Some(Counted {
+            principal: ratelimit::Principal::UserToken(token.to_owned()),
+            hourly: ratelimit::USER_TOKEN_LIMIT,
+            account: ("user", user.id),
+        }),
+        Caller::App(_) => None,
+    }
+}
+
+/// Whole seconds, rounded up.
+fn whole_secs(d: Duration) -> u64 {
+    d.as_secs() + u64::from(d.subsec_nanos() > 0)
+}
+
+/// GitHub's `x-ratelimit-*` headers, where the answer does not already carry them.
+fn write_allowance(headers: &mut HeaderMap, limit: u64, remaining: u64, used: u64, reset: u64) {
+    for (name, value) in [
+        ("x-ratelimit-limit", limit),
+        ("x-ratelimit-remaining", remaining),
+        ("x-ratelimit-used", used),
+        ("x-ratelimit-reset", reset),
+    ] {
+        headers.entry(name).or_insert(value.into());
+    }
+}
+
+/// GitHub's answer to a request its rate limits refuse.
+fn refusal(fake: &FakeGitHub, (kind, id): (&str, u64), admit: Admit) -> Option<Response> {
+    match admit {
+        Admit::Allowed { .. } => None,
+        Admit::Primary { limit, reset_at } => {
+            let mut response = error(
+                StatusCode::FORBIDDEN,
+                &format!("API rate limit exceeded for {kind} ID {id}."),
+            );
+            write_allowance(response.headers_mut(), limit, 0, limit, fake.unix(reset_at));
+            Some(response)
+        }
+        Admit::Secondary { retry_after } => {
+            let mut response = error(
+                StatusCode::FORBIDDEN,
+                "You have exceeded a secondary rate limit",
+            );
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, whole_secs(retry_after).max(1).into());
+            Some(response)
+        }
+    }
+}
+
+fn installation_app(w: &World, installation: u64) -> Option<(u64, &Org)> {
+    w.installations
+        .get(&installation)
+        .map(|&(app, at)| (app, &w.orgs[at]))
+}
+
+/// The repositories an installation covers, borrowed from the world: the owner's, or the one its selection names.
+enum Covered<'w> {
+    Owned(Option<&'w BTreeSet<u64>>),
+    Selected(Option<u64>),
+}
+
+impl Covered<'_> {
+    fn len(&self) -> u64 {
+        match self {
+            Covered::Owned(ids) => ids.map_or(0, |ids| ids.len() as u64),
+            Covered::Selected(id) => u64::from(id.is_some()),
+        }
+    }
+
+    fn contains(&self, repo: u64) -> bool {
+        match self {
+            Covered::Owned(ids) => ids.is_some_and(|ids| ids.contains(&repo)),
+            Covered::Selected(id) => *id == Some(repo),
+        }
+    }
+
+    /// In ID order.
+    fn iter(&self) -> impl Iterator<Item = u64> + '_ {
+        let (owned, selected) = match *self {
+            Covered::Owned(ids) => (ids, None),
+            Covered::Selected(id) => (None, id),
+        };
+        owned.into_iter().flatten().copied().chain(selected)
+    }
+}
+
 /// The repositories an installation covers: the storage App those of its [`StorageSelection`]; the reader App all.
-fn installation_repos(w: &World, installation: u64) -> Vec<u64> {
+fn installation_repos(w: &World, installation: u64) -> Covered<'_> {
     let Some((app, org)) = installation_app(w, installation) else {
-        return Vec::new();
+        return Covered::Selected(None);
     };
     if app == STORAGE_APP_ID {
         match w
@@ -1233,19 +1463,12 @@ fn installation_repos(w: &World, installation: u64) -> Vec<u64> {
             .copied()
             .unwrap_or_default()
         {
-            StorageSelection::StorageRepo => return vec![org.storage_repo],
-            StorageSelection::NoRepository => return Vec::new(),
+            StorageSelection::StorageRepo => return Covered::Selected(Some(org.storage_repo)),
+            StorageSelection::NoRepository => return Covered::Selected(None),
             StorageSelection::AllRepositories => {}
         }
     }
-    let mut ids: Vec<u64> = w
-        .repos
-        .values()
-        .filter(|r| r.owner_id == org.id)
-        .map(|r| r.id)
-        .collect();
-    ids.sort_unstable();
-    ids
+    Covered::Owned(w.repos_by_owner.get(&org.id))
 }
 
 fn repo_json(repo: &Repo, permissions: Option<(bool, bool)>) -> Value {
@@ -1263,10 +1486,9 @@ fn repo_json(repo: &Repo, permissions: Option<(bool, bool)>) -> Value {
 }
 
 fn find_repo(w: &World, owner: &str, name: &str) -> Option<u64> {
-    w.repos
-        .values()
-        .find(|r| r.owner == owner && r.name == name)
-        .map(|r| r.id)
+    w.repo_by_name
+        .get(&(owner.to_owned(), name.to_owned()))
+        .copied()
 }
 
 /// Checks that an installation token can use a repository.
@@ -1279,7 +1501,7 @@ fn storage_access(
     let repo =
         find_repo(w, owner, name).ok_or_else(|| error(StatusCode::NOT_FOUND, "Not Found"))?;
     match principal(w, headers)? {
-        Principal::Installation(i) if installation_repos(w, i).contains(&repo) => Ok((repo, i)),
+        Principal::Installation(i) if installation_repos(w, i).contains(repo) => Ok((repo, i)),
         _ => Err(error(StatusCode::NOT_FOUND, "Not Found")),
     }
 }
@@ -1380,22 +1602,36 @@ async fn record_call(
     next: axum::middleware::Next,
 ) -> Response {
     let call = format!("{} {}", request.method(), request.uri().path());
-    let (fault, allowance, delay) = {
+    let (allowed, fault, delay) = {
         let mut w = fake.world();
         w.calls.push(call);
+        let mut allowed = None;
+        if let Some(counted) = counted(&w, request.headers()) {
+            let (admit, in_flight) = RateLimits::admit_shared(
+                &fake.limits,
+                counted.principal,
+                counted.hourly,
+                request.method(),
+                fake.clock(&w),
+            );
+            if let Some(refused) = refusal(&fake, counted.account, admit) {
+                return refused;
+            }
+            allowed = Some((admit, in_flight));
+        }
         let path = request.uri().path();
         let delay = w
             .delays
             .iter()
             .filter(|(part, _)| path.contains(part.as_str()))
             .map(|(_, d)| *d)
-            .sum::<std::time::Duration>();
+            .sum::<Duration>();
         let fault = w
             .faults
             .iter()
             .position(|f| path.contains(&f.path_part))
             .map(|i| w.faults.remove(i));
-        (fault, w.allowance, delay)
+        (allowed, fault, delay)
     };
     tokio::time::sleep(delay).await;
     let mut response = match fault {
@@ -1411,15 +1647,24 @@ async fn record_call(
         }
         None => next.run(request).await,
     };
-    if let Some((remaining, limit)) = allowance {
-        let headers = response.headers_mut();
-        headers
-            .entry("x-ratelimit-remaining")
-            .or_insert(remaining.into());
-        headers.entry("x-ratelimit-limit").or_insert(limit.into());
-        headers
-            .entry("x-ratelimit-reset")
-            .or_insert((now() + 3600).into());
+    // The request stays in flight until its answer is made, and its guard dropped with `allowed` below.
+    if let Some((
+        Admit::Allowed {
+            limit,
+            remaining,
+            used,
+            reset_at,
+        },
+        _in_flight,
+    )) = allowed
+    {
+        write_allowance(
+            response.headers_mut(),
+            limit,
+            remaining,
+            used,
+            fake.unix(reset_at),
+        );
     }
     response
 }
@@ -1488,7 +1733,7 @@ async fn installation_repositories(
     };
     let repos: Vec<Value> = installation_repos(&w, installation)
         .iter()
-        .map(|id| repo_json(&w.repos[id], None))
+        .map(|id| repo_json(&w.repos[&id], None))
         .collect();
     Json(json!({ "total_count": repos.len(), "repositories": paginate(&repos, &page) }))
         .into_response()
@@ -1519,8 +1764,8 @@ async fn user_installation_repositories(
         .iter()
         .filter_map(|r| {
             user.repos
-                .get(r)
-                .map(|push| repo_json(&w.repos[r], Some((true, *push))))
+                .get(&r)
+                .map(|push| repo_json(&w.repos[&r], Some((true, *push))))
         })
         .collect();
     if repos.is_empty() {
@@ -1556,7 +1801,7 @@ async fn repository_by_id(
             Some(push) => Json(repo_json(repo, Some((true, *push)))).into_response(),
             None => error(StatusCode::NOT_FOUND, "Not Found"),
         },
-        Ok(Principal::Installation(i)) if installation_repos(&w, i).contains(&id) => {
+        Ok(Principal::Installation(i)) if installation_repos(&w, i).contains(id) => {
             Json(repo_json(repo, None)).into_response()
         }
         Ok(_) => error(StatusCode::NOT_FOUND, "Not Found"),
@@ -2155,7 +2400,7 @@ impl FakeGitHub {
 
     /// Deletes a repository, as its administrator could on GitHub.
     pub fn delete_repo(&self, repo: u64) {
-        self.world().repos.remove(&repo);
+        self.world().remove_repo(repo);
     }
 }
 

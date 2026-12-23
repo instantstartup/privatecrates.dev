@@ -1,0 +1,153 @@
+//! The fake answered through its HTTP routes, as the services under test call it.
+
+use std::time::Duration;
+
+use base64::Engine;
+use serde_json::{Value, json};
+
+use crate::{FakeGitHub, Org, STORAGE_APP_ID, StorageSelection, ratelimit::Principal};
+
+/// An App JWT for `app`: the fake reads its `iss` claim without checking the signature.
+fn app_jwt(app: u64) -> String {
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(json!({ "iss": app.to_string() }).to_string());
+    format!("eyJhbGciOiJSUzI1NiJ9.{claims}.unsigned")
+}
+
+async fn installation_token(fake: &FakeGitHub, app: u64, installation: u64) -> String {
+    let response = reqwest::Client::new()
+        .post(format!(
+            "{}/app/installations/{installation}/access_tokens",
+            fake.url
+        ))
+        .bearer_auth(app_jwt(app))
+        .send()
+        .await
+        .expect("the fake answers");
+    assert_eq!(response.status(), 201);
+    let body: Value = response.json().await.expect("a JSON answer");
+    body["token"].as_str().expect("a token").to_owned()
+}
+
+async fn get(fake: &FakeGitHub, path: &str, token: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .get(format!("{}{path}", fake.url))
+        .bearer_auth(token)
+        .send()
+        .await
+        .expect("the fake answers")
+}
+
+async fn get_json(fake: &FakeGitHub, path: &str, token: &str) -> Value {
+    let response = get(fake, path, token).await;
+    assert_eq!(response.status(), 200, "GET {path}");
+    response.json().await.expect("a JSON answer")
+}
+
+fn header<'r>(response: &'r reqwest::Response, name: &str) -> &'r str {
+    response.headers()[name].to_str().expect("a text header")
+}
+
+#[tokio::test]
+async fn an_installation_past_its_hourly_budget_is_refused_until_the_hour_resets() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    fake.set_allowance(2, 5_000);
+
+    let mut resets = Vec::new();
+    for (remaining, used) in [("1", "4999"), ("0", "5000")] {
+        let response = get(&fake, "/installation/repositories", &token).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(header(&response, "x-ratelimit-limit"), "5000");
+        assert_eq!(header(&response, "x-ratelimit-remaining"), remaining);
+        assert_eq!(header(&response, "x-ratelimit-used"), used);
+        resets.push(header(&response, "x-ratelimit-reset").to_owned());
+    }
+
+    let refused = get(&fake, "/installation/repositories", &token).await;
+    assert_eq!(refused.status(), 403);
+    assert_eq!(header(&refused, "x-ratelimit-remaining"), "0");
+    resets.push(header(&refused, "x-ratelimit-reset").to_owned());
+    assert_eq!(resets[0], resets[1]);
+    assert_eq!(resets[1], resets[2], "the refusal names the hour's reset");
+    let body: Value = refused.json().await.expect("a JSON answer");
+    assert_eq!(
+        body["message"],
+        format!(
+            "API rate limit exceeded for installation ID {}.",
+            org.storage_installation
+        )
+    );
+
+    fake.advance_clock(Duration::from_secs(3_600));
+    let response = get(&fake, "/installation/repositories", &token).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(header(&response, "x-ratelimit-remaining"), "4999");
+    let reset: u64 = header(&response, "x-ratelimit-reset")
+        .parse()
+        .expect("seconds");
+    let first: u64 = resets[0].parse().expect("seconds");
+    assert!(reset >= first + 3_600, "a new hour: {reset} after {first}");
+
+    assert_eq!(
+        fake.calls_by(&Principal::Installation(org.storage_installation)),
+        4
+    );
+}
+
+async fn repository_ids(fake: &FakeGitHub, token: &str) -> Vec<u64> {
+    get_json(fake, "/installation/repositories?per_page=100", token).await["repositories"]
+        .as_array()
+        .expect("repositories")
+        .iter()
+        .map(|r| r["id"].as_u64().expect("an ID"))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_installation_finds_its_own_repositories_among_two_thousand_organisations() {
+    let fake = FakeGitHub::start().await;
+    let orgs: Vec<Org> = (0..2_000)
+        .map(|i| fake.add_org(&format!("org-{i}"), &format!("slug-{i}")))
+        .collect();
+    let (org, neighbour) = (&orgs[1_234], &orgs[1_235]);
+    fake.set_storage_selection(org, StorageSelection::AllRepositories);
+    let engine = fake.add_repo(org, "engine");
+    let tools = fake.add_repo(org, "tools");
+    fake.add_repo(neighbour, "engine");
+
+    let jwt = app_jwt(STORAGE_APP_ID);
+    let installation = get_json(&fake, "/orgs/ORG-1234/installation", &jwt).await;
+    assert_eq!(installation["id"], org.storage_installation);
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+
+    assert_eq!(
+        repository_ids(&fake, &token).await,
+        [org.storage_repo, engine, tools]
+    );
+    assert_eq!(
+        get_json(&fake, "/repos/org-1234/engine", &token).await["id"],
+        engine
+    );
+    assert_eq!(
+        get(&fake, "/repos/org-1235/engine", &token).await.status(),
+        404
+    );
+
+    fake.rename_repo(engine, "motor");
+    assert_eq!(
+        get(&fake, "/repos/org-1234/engine", &token).await.status(),
+        404
+    );
+    assert_eq!(
+        get_json(&fake, "/repos/org-1234/motor", &token).await["id"],
+        engine
+    );
+
+    fake.delete_repo(tools);
+    assert_eq!(
+        repository_ids(&fake, &token).await,
+        [org.storage_repo, engine]
+    );
+}
