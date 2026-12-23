@@ -2570,6 +2570,7 @@ dependencies = [
  "privatecrates-common",
  "privatecrates-testkit",
  "privatecrates-verify",
+ "proptest",
  "reqwest",
  "semver",
  "serde",

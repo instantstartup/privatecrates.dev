@@ -10,8 +10,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bind = config.bind;
     let state = Arc::new(AppState::new(config)?);
     state.terms.records().migrate().await?;
-    state.discover().await?;
-    log::info!(tenants = state.tenants.all().len(); "tenants discovered");
     state.billing.load().await?;
     spawn_refresh(state.clone());
     let listener = tokio::net::TcpListener::bind(bind).await?;

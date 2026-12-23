@@ -7,6 +7,7 @@ pub mod compliance;
 pub mod config;
 pub mod crate_file;
 pub mod crates_io;
+pub mod discovery;
 pub mod error;
 pub mod github;
 pub mod members;
@@ -117,6 +118,8 @@ pub struct AppState {
     pub terms: Terms,
     /// When the server started, in Unix seconds.
     pub started_at: u64,
+    /// Whether tenants are known yet. Written only by [`AppState::discover`].
+    pub readiness: tokio::sync::watch::Sender<discovery::Readiness>,
 }
 
 impl AppState {
@@ -160,13 +163,26 @@ impl AppState {
             compliance: compliance::Compliance::default(),
             terms: Terms::new(records),
             started_at: github::now_secs(),
+            readiness: tokio::sync::watch::Sender::new(discovery::Readiness::Discovering),
             config,
         })
     }
 
-    /// Discovers tenants and loads their storage repositories.
+    /// Discovers tenants and loads their storage repositories, and records the outcome in `readiness`.
     pub async fn discover(&self) -> Result<(), GitHubError> {
-        self.tenants.discover(&self.gh, &self.blobs).await
+        let outcome = self.tenants.discover(&self.gh, &self.blobs).await;
+        let mut became_ready = false;
+        self.readiness.send_if_modified(|readiness| {
+            let was = *readiness;
+            *readiness = discovery::next(was, outcome.as_ref().map(|_| ()));
+            became_ready =
+                was != discovery::Readiness::Ready && *readiness == discovery::Readiness::Ready;
+            was != *readiness
+        });
+        if became_ready {
+            log::info!(tenants = self.tenants.all().len(); "tenants discovered");
+        }
+        outcome
     }
 
     /// An organisation's member count, or `None` when unknown (see [`members::Members::count`]).
@@ -319,6 +335,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         u64::try_from(state.config.max_crate_bytes).unwrap_or(u64::MAX) + PUBLISH_OVERHEAD;
     Router::new()
         .route("/healthz", get(routes::healthz))
+        .with_state(state.clone())
         .fallback(move |request: Request| {
             let (apex, tenant, state) = (apex.clone(), tenant.clone(), state.clone());
             async move {
@@ -483,9 +500,10 @@ fn tenant_router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-/// Keeps tenants, their storage snapshots, subscriptions and member counts fresh, and starts the trials of tenants
-/// that grew past the free member limit. Webhooks (SPEC §7, and Stripe's) make most of this unnecessary; the timers
-/// remain as the backstop, for instance for a webhook that reached an instance being replaced by a deploy.
+/// Discovers tenants, at once and then retrying until it succeeds (see [`discovery::keep_discovering`]), and keeps
+/// them, their storage snapshots, subscriptions and member counts fresh, and starts the trials of tenants that grew
+/// past the free member limit. Webhooks (SPEC §7, and Stripe's) make most of this unnecessary; the timers remain as
+/// the backstop, for instance for a webhook that reached an instance being replaced by a deploy.
 pub fn spawn_refresh(state: Arc<AppState>) {
     let subscriptions = state.clone();
     tokio::spawn(async move {
@@ -513,16 +531,20 @@ pub fn spawn_refresh(state: Arc<AppState>) {
             storage.refresh_storage().await;
         }
     });
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(state.config.tenant_refresh);
-        tick.tick().await;
-        loop {
-            tick.tick().await;
-            if let Err(e) = state.discover().await {
-                log::warn!(error:% = e; "tenant discovery failed");
+    let every = state.config.tenant_refresh;
+    tokio::spawn(discovery::keep_discovering(
+        move |retry_in| {
+            let state = state.clone();
+            async move {
+                let outcome = state.discover().await;
+                if let Err(e) = &outcome {
+                    discovery::log_failure(&state.gh, e, retry_in);
+                }
+                outcome
             }
-        }
-    });
+        },
+        every,
+    ));
 }
 
 #[cfg(test)]

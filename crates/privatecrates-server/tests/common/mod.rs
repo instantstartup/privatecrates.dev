@@ -13,6 +13,7 @@ use privatecrates_common::{TERMS_VERSION, audience, sha256_hex};
 use privatecrates_server::{
     AppState,
     config::{self, AppConfig, Config, StripeConfig},
+    github::GitHubError,
     records::{self, Acceptance, Via},
     router,
     token_bucket::TokenBucketConfig,
@@ -66,6 +67,23 @@ impl Harness {
     }
 
     pub async fn start_with(options: Options) -> Self {
+        let (harness, discovered) = Self::launch(options, |_, _| {}).await;
+        discovered.unwrap();
+        harness
+    }
+
+    /// Starts the server once `prepare` has set up the fake GitHub and the config, and returns what its first
+    /// discovery gave rather than unwrapping it: the server serves whatever state that left it in.
+    pub async fn start_prepared(
+        prepare: impl FnOnce(&FakeGitHub, &mut Config),
+    ) -> (Self, Result<(), GitHubError>) {
+        Self::launch(Options::default(), prepare).await
+    }
+
+    async fn launch(
+        options: Options,
+        prepare: impl FnOnce(&FakeGitHub, &mut Config),
+    ) -> (Self, Result<(), GitHubError>) {
         let fake = FakeGitHub::start().await;
         let stripe = match options.stripe {
             true => Some(FakeStripe::start().await),
@@ -76,7 +94,7 @@ impl Harness {
             .await
             .unwrap();
         let port = listener.local_addr().unwrap().port();
-        let config = Config {
+        let mut config = Config {
             bind: SocketAddr::from(([127, 0, 0, 1], port)),
             base_domain: format!("localhost:{port}"),
             public_scheme: "http".into(),
@@ -122,8 +140,9 @@ impl Harness {
             tenant_refresh: Duration::from_secs(600),
             storage_refresh: Duration::from_secs(60),
         };
+        prepare(&fake, &mut config);
         let state = Arc::new(AppState::new(config).unwrap());
-        state.discover().await.unwrap();
+        let discovered = state.discover().await;
         state.billing.load().await.unwrap();
         let app = router(state.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
@@ -138,14 +157,15 @@ impl Harness {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
-        Self {
+        let harness = Self {
             fake,
             stripe,
             org,
             state,
             port,
             client,
-        }
+        };
+        (harness, discovered)
     }
 
     /// Records that an admin of `acme` accepted the current terms, as setting its registry up does today: the

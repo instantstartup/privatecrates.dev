@@ -20,6 +20,7 @@ use crate::{
     AppState,
     auth::{Caller, Credential, Resolver},
     billing::Standing,
+    discovery::Readiness,
     error::ApiError,
     publish,
     tenant::{Tenant, index_path},
@@ -35,8 +36,9 @@ pub fn request_host(headers: &HeaderMap, uri: &Uri) -> Option<String> {
 }
 
 /// The tenant a request is for, from its `Host` header. A name with no registry gets an empty stand-in, so that
-/// nobody can learn which organisations use PrivateCrates by probing names (SPEC §6.7). Nothing about the
-/// subscription is checked here, before the caller is known; see `caller` and `publish`.
+/// nobody can learn which organisations use PrivateCrates by probing names (SPEC §6.7). Until tenants are first
+/// discovered no name is known, so every name answers the same 503 rather than a stand-in's "no such registry".
+/// Nothing about the subscription is checked here, before the caller is known; see `caller` and `publish`.
 pub struct TenantHost(pub Arc<Tenant>);
 
 impl FromRequestParts<Arc<AppState>> for TenantHost {
@@ -51,6 +53,9 @@ impl FromRequestParts<Arc<AppState>> for TenantHost {
             .config
             .slug_for_host(&host)
             .ok_or(ApiError::NotFound)?;
+        if *state.readiness.borrow() != Readiness::Ready {
+            return Err(ApiError::GitHubAppUnavailable);
+        }
         let tenant = state
             .tenants
             .get(slug)
@@ -167,8 +172,9 @@ fn github_client(state: &AppState) -> Json<serde_json::Value> {
     }))
 }
 
-pub async fn healthz() -> &'static str {
-    "ok"
+/// 200 once tenants have been discovered, else 503 with why. Reads the recorded readiness: no GitHub call.
+pub async fn healthz(State(state): State<Arc<AppState>>) -> (StatusCode, &'static str) {
+    state.readiness.borrow().health()
 }
 
 pub async fn config_json(
