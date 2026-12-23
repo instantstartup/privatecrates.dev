@@ -506,9 +506,12 @@ impl Tenants {
     #[cfg(test)]
     pub fn insert(&self, tenant: Tenant) {
         let mut slot = self.by_slug.write().expect("tenants lock");
-        let mut by_slug = std::mem::replace(&mut *slot, Ok(HashMap::new())).unwrap_or_default();
-        by_slug.insert(tenant.slug.clone(), Arc::new(tenant));
-        *slot = Ok(by_slug);
+        if slot.is_err() {
+            *slot = Ok(HashMap::new());
+        }
+        if let Ok(by_slug) = &mut *slot {
+            by_slug.insert(tenant.slug.clone(), Arc::new(tenant));
+        }
     }
 }
 
