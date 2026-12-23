@@ -166,6 +166,7 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
         remote.as_deref(),
         &published_to,
         &init,
+        &packaging,
     ));
     let ok = checks.iter().all(|c| c.status != Status::Fail);
     Report { checks, ok }
@@ -173,13 +174,14 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Report {
 
 /// The checks of the project's own packages (`package.repository`, the lockfile, packaging). They apply only when
 /// the project publishes somewhere: `published_to` lists the registries it publishes to, and the first names the
-/// `init` a fix suggests.
+/// `init` a fix suggests. `packaging` checks that a package packages; it runs Cargo, so a test passes a stub.
 fn project_checks(
     project: Option<&Project>,
     packages: &[&Package],
     remote: Option<&str>,
     published_to: &[&str],
     init: &dyn Fn(&str) -> String,
+    packaging: &dyn Fn(&Path, &Package) -> Check,
 ) -> Vec<Check> {
     let (Some(registry), Some(project)) = (published_to.first(), project) else {
         return Vec::new();
@@ -1140,12 +1142,31 @@ mod tests {
         let packages: Vec<&Package> = project.packages.iter().collect();
         let init = |name: &str| format!("init {name}");
         let remote = Some("https://github.com/acme/story-engine");
+        let packaging = |_: &Path, p: &Package| {
+            Check::new(
+                "package",
+                Some(p.name.as_str()),
+                Status::Pass,
+                "stub".into(),
+            )
+        };
+        let checks = |published_to: &[&str]| {
+            project_checks(
+                Some(&project),
+                &packages,
+                remote,
+                published_to,
+                &init,
+                &packaging,
+            )
+        };
         // A consumer: no package's `repository`, lockfile or packaging is checked.
-        assert!(project_checks(Some(&project), &packages, remote, &[], &init).is_empty());
-        let checks = project_checks(Some(&project), &packages, remote, &["acme"], &init);
+        assert!(checks(&[]).is_empty());
+        let checks = checks(&["acme"]);
         let repository = checks.iter().find(|c| c.check == "repository").unwrap();
         assert_eq!(repository.fix.as_deref(), Some("init acme"));
-        assert!(checks.iter().any(|c| c.check == "package"));
+        let package = checks.iter().find(|c| c.check == "package").unwrap();
+        assert_eq!(package.detail, "stub");
     }
 
     #[test]
