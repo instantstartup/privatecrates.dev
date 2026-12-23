@@ -72,8 +72,8 @@
 			<h1>Trust centre</h1>
 			<p class="lede">
 				What we hold, who else touches it, and how you can check us. The short answer: your crates live in
-				your own GitHub organisation. We store only a record of who accepted our terms, and fingerprints of the
-				provenance we have verified.
+				your own GitHub organisation. We store only a record of who accepted our terms, and fingerprints of
+				the provenance we have verified.
 			</p>
 		</div>
 		<Lighthouse class="hero-art" />
