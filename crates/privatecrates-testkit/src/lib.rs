@@ -1598,10 +1598,18 @@ async fn collaborator_permission(
     .into_response()
 }
 
+#[derive(Deserialize)]
+struct TreeQuery {
+    recursive: Option<String>,
+}
+
+/// A branch's tree: with `recursive`, every file; without it, as on GitHub, the root's entries alone, each directory
+/// one `tree` entry.
 async fn tree(
     State(fake): State<FakeGitHub>,
     headers: HeaderMap,
     Path((owner, name, _branch)): Path<(String, String, String)>,
+    Query(query): Query<TreeQuery>,
 ) -> Response {
     let w = fake.world();
     let (repo, _) = match storage_access(&w, &headers, &owner, &name) {
@@ -1620,10 +1628,27 @@ async fn tree(
     {
         return StatusCode::NOT_MODIFIED.into_response();
     }
-    let tree: Vec<Value> = files
-        .iter()
-        .map(|(path, sha)| json!({ "path": path, "type": "blob", "sha": sha }))
-        .collect();
+    let tree: Vec<Value> = if query.recursive.is_some() {
+        files
+            .iter()
+            .map(|(path, sha)| json!({ "path": path, "type": "blob", "sha": sha }))
+            .collect()
+    } else {
+        let mut root = BTreeMap::new();
+        for (path, sha) in files.iter() {
+            match path.split_once('/') {
+                Some((dir, _)) => root.insert(
+                    dir.to_owned(),
+                    json!({ "path": dir, "type": "tree", "sha": hex::encode(Sha256::digest(dir)) }),
+                ),
+                None => root.insert(
+                    path.clone(),
+                    json!({ "path": path, "type": "blob", "sha": sha }),
+                ),
+            };
+        }
+        root.into_values().collect()
+    };
     (
         [(header::ETAG, etag)],
         Json(json!({ "tree": tree, "truncated": false })),

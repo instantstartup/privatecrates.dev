@@ -4,7 +4,7 @@ mod common;
 
 use common::{Harness, cookie, error_code};
 use privatecrates_common::TERMS_VERSION;
-use privatecrates_server::records::Accepted;
+use privatecrates_server::{github::AppKind, records::Accepted};
 use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID, StorageSelection};
 use serde_json::{Value, json};
 
@@ -495,6 +495,37 @@ async fn onboarding_storage_app_sees_wrong_repositories() {
     let step = storage_app().await;
     assert_eq!(step["status"], "done");
     assert_eq!(step.get("warning"), None);
+}
+
+#[tokio::test]
+async fn the_settings_check_reads_the_root_of_a_tree_alone() {
+    let h = Harness::start().await;
+    h.fake.write_file(h.org.storage_repo, "src/deep/lib.rs", "");
+    let token = h
+        .state
+        .gh
+        .installation_token(AppKind::Storage, h.org.storage_installation)
+        .await
+        .unwrap();
+    let root = h
+        .state
+        .gh
+        .root_entries(&token, &format!("{}/crates-store", h.org.login), "main")
+        .await
+        .unwrap();
+    let entries: Vec<(&str, &str)> = root
+        .iter()
+        .map(|e| (e.path.as_str(), e.kind.as_str()))
+        .collect();
+    assert!(
+        entries.contains(&("privatecrates.toml", "blob")),
+        "{entries:?}"
+    );
+    assert!(entries.contains(&("src", "tree")), "{entries:?}");
+    assert!(
+        !entries.iter().any(|(path, _)| path.contains('/')),
+        "{entries:?}"
+    );
 }
 
 #[tokio::test]

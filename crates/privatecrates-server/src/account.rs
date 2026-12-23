@@ -29,9 +29,7 @@ use crate::{
     billing::{self, OrgPlan, Plan, Subscription, trial_length},
     compliance,
     error::ApiError,
-    github::{
-        Account, AppKind, Conditional, FileWrite, GitHubError, Membership, Organization, Repo, User,
-    },
+    github::{Account, AppKind, FileWrite, GitHubError, Membership, Organization, Repo, User},
     records::{self, Acceptance, Via},
     session::{self, Session, clear_session_cookie},
     tenant::{SETTINGS_PATH, Tenant, is_reserved, slug_is_valid},
@@ -397,19 +395,21 @@ impl Step {
     }
 }
 
-/// Whether the storage repository has a settings file.
+/// Whether a repository holds a settings file at its root. It reads the root alone: the repository may be any of the
+/// organisation's, however large.
 async fn has_settings(state: &AppState, token: &str, repo: &Repo) -> Result<bool, ApiError> {
-    let tree = match state
+    let root = match state
         .gh
-        .tree(token, &repo.full_name, &repo.default_branch, None)
+        .root_entries(token, &repo.full_name, &repo.default_branch)
         .await
     {
-        Ok(Conditional::Modified { value, .. }) => value,
-        Ok(Conditional::NotModified) => return Ok(false),
+        Ok(root) => root,
         Err(GitHubError::NotFound) => return Ok(false),
         Err(e) => return Err(e.into()),
     };
-    Ok(tree.tree.iter().any(|e| e.path == SETTINGS_PATH))
+    Ok(root
+        .iter()
+        .any(|e| e.path == SETTINGS_PATH && e.kind == "blob"))
 }
 
 /// Where an organisation installs one of our Apps.
