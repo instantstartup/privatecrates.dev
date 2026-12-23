@@ -20,31 +20,35 @@ interface Attempt {
 	text503?: string;
 }
 
+/**
+ * What to do with the body: drop it, parse a 2xx as JSON, or read the start of a 503 (`/healthz` says there why the
+ * server is not ready).
+ */
+type BodyUse = 'cancel' | 'json' | 'text503';
+
 async function attempt(
 	fetcher: Fetch,
 	url: string,
 	timeoutMs: number,
 	check: (res: Response) => string | undefined,
-	wantJson: boolean,
-	/** Read the start of a 503's body: `/healthz` says there why the server is not ready. */
-	wantText503 = false,
+	body: BodyUse,
 ): Promise<Attempt> {
 	const started = Date.now();
 	try {
 		const res = await fetcher(url, {
-			headers: { 'user-agent': USER_AGENT, accept: wantJson ? 'application/json' : '*/*' },
+			headers: { 'user-agent': USER_AGENT, accept: body === 'json' ? 'application/json' : '*/*' },
 			redirect: 'manual',
 			signal: AbortSignal.timeout(timeoutMs),
 		});
 		let json: unknown;
 		let text503: string | undefined;
-		if (wantJson && res.ok) {
+		if (body === 'json' && res.ok) {
 			try {
 				json = await res.json();
 			} catch {
 				json = undefined;
 			}
-		} else if (wantText503 && res.status === 503) {
+		} else if (body === 'text503' && res.status === 503) {
 			// A body cut off mid-read gives no reason, and the 503 is judged as any other.
 			text503 = await readHealthzBody(res).catch(() => undefined);
 		} else {
@@ -79,7 +83,7 @@ export async function observe(
 ): Promise<Observation> {
 	const apex = `https://${env.apex}`;
 	const [healthz, status, canary] = await Promise.all([
-		withRetry(() => attempt(fetcher, `${apex}/healthz`, timeoutMs, expectOk, false, true)),
+		withRetry(() => attempt(fetcher, `${apex}/healthz`, timeoutMs, expectOk, 'text503')),
 		withRetry(() =>
 			attempt(
 				fetcher,
@@ -87,11 +91,11 @@ export async function observe(
 				timeoutMs,
 				// 404 is "missing", judged below, not a failure.
 				(res) => (res.status === 200 || res.status === 404 ? undefined : `HTTP ${res.status}`),
-				true,
+				'json',
 			),
 		),
 		withRetry(() =>
-			attempt(fetcher, `https://${env.canary}.${env.apex}/index/config.json`, timeoutMs, expectCargo401, false),
+			attempt(fetcher, `https://${env.canary}.${env.apex}/index/config.json`, timeoutMs, expectCargo401, 'cancel'),
 		),
 	]);
 
@@ -122,7 +126,7 @@ export async function fetchUpstream(
 	timeoutMs: number,
 	fetchedAt: string,
 ): Promise<UpstreamSnapshot> {
-	const got = await attempt(fetcher, url, timeoutMs, expectOk, true);
+	const got = await attempt(fetcher, url, timeoutMs, expectOk, 'json');
 	if (!got.result.ok) return unavailable(provider, pageUrl, fetchedAt, got.result.error ?? 'failed');
 	return parseSummary(provider, pageUrl, fetchedAt, got.json);
 }
