@@ -96,11 +96,12 @@ On a machine that has never used PrivateCrates (a fresh container works: `docker
 ## 6. Billing
 
 On dev, with `FREE_MEMBER_LIMIT=0` (0.1), the organisation is billable. On production, run this section only with
-an organisation of more than 5 members; otherwise, check only that the plan step says "Free: n of 5 members".
+an organisation of more than 5 members; otherwise, check only that the checklist lists no plan step and the registry
+panel says "n of 5 members, so `$ORG` is on the free plan".
 
 - [ ] 6.1 Account page → the plan step. **Expect:** a **Billing email** field and a button to start the free trial,
-      with no card asked for. Enter an email you can read and start the trial. **Expect:** the plan reads as a
-      trial with the days left and the price after it.
+      with no card asked for. Enter an email you can read and start the trial. **Expect:** the plan step leaves the
+      checklist, and the registry panel reads as a trial with the days left and the price after it.
 - [ ] 6.2 In the Stripe Dashboard (test mode on dev), *Customers*. **Expect:** a customer named after `$ORG` with your
       email, and a subscription in **trialing**, with quantity equal to the billed members.
 - [ ] 6.3 **Add a card** opens the Stripe portal. On dev, add `4242 4242 4242 4242`, any future expiry, any CVC.

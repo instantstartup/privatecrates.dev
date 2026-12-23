@@ -96,7 +96,6 @@ export interface Session {
 export type StepStatus = 'done' | 'todo' | 'blocked';
 
 export interface Step {
-	/** `plan` was called `subscription` by older servers. */
 	id: 'reader_app' | 'storage_repo' | 'storage_app' | 'settings' | 'plan' | string;
 	status: StepStatus;
 	action_url?: string;

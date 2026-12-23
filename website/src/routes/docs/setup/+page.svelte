@@ -63,17 +63,18 @@
 		<code>your-name.privatecrates.dev</code>, and is saved as <code>privatecrates.toml</code> in the storage
 		repository. In the same step you accept the <a href={TERMS_PATH}>terms</a> on behalf of your organisation.
 	</li>
-	<li>
-		{#if PREVIEW}
-			<strong>Plan.</strong> Nothing to choose: every organisation is free during the preview. See
-			<a href="/pricing">pricing</a> for what is planned from general availability.
-		{:else}
-			<strong>Choose a plan.</strong> Organisations with {FREE_MEMBER_LIMIT} or fewer members are free, with nothing
-			to choose. Larger ones start a {TRIAL_MONTHS}-month free trial with one click and no card; see
+	{#if !PREVIEW}
+		<li>
+			<strong>Start the {TRIAL_MONTHS}-month free trial</strong>, with one click and no card, if the
+			organisation has more than {FREE_MEMBER_LIMIT} members. Smaller organisations and personal accounts are free,
+			and the checklist has no step for them. See
 			<a href="/pricing">pricing</a>.
-		{/if}
-	</li>
+		</li>
+	{/if}
 </ol>
+{#if PREVIEW}
+	<p>No plan to choose: every organisation is free during the preview (<a href="/pricing">pricing</a>).</p>
+{/if}
 
 <h3 id="settings-file">The settings file</h3>
 <p>

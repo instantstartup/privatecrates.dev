@@ -113,7 +113,7 @@ For an organisation of 5 or fewer members, as admin (a GitHub organisation owner
 | 14 | `/account` | **Install the storage App on GitHub ↗** | GitHub's install page with the organisation and `crates-store` pre-selected (`suggested_target_id`, `repository_ids[]` in `storage_app_step`) |
 | 15 | GitHub | **Install** | |
 | 16 | browser | back to the tab | step 3 is done when the App sees exactly one repository |
-| 17–18 | `/account` | the name is filled in (the organisation's login, `suggested_slug`); tick the terms box; **Create registry** | the storage App commits `privatecrates.toml`; discovery runs; "Every step is done. Opening your registry…"; the plan step is done (free, or "Free during the preview") |
+| 17–18 | `/account` | the name is filled in (the organisation's login, `suggested_slug`); tick the terms box; **Create registry** | the storage App commits `privatecrates.toml`; discovery runs; "Every step is done. Opening your registry…"; the plan step is done (free, or "Free during the preview"), so the checklist does not list it |
 
 About **18 clicks over 10 pages**, 6 of them GitHub's, plus whatever GitHub adds itself (a password or two-factor
 prompt before an install, the organisation picker when the person is in several). That fits the setup page's "about
@@ -182,7 +182,8 @@ until the terms are accepted (`billing::terms_not_accepted`; `keep_billing_in_st
 - **Could go:** the separate storage-repository step, if the storage App's install page created the repository; it
   cannot, by design: creating repositories needs administration rights, which could also turn immutable releases off
   (`storage_repo_step`'s comment, SPEC §6.1). The plan step for an organisation of 5 or fewer members asks nothing
-  of the person and is already done by itself.
+  of the person and is already done by itself, so neither the checklist nor `cargo privatecrates setup` lists it (the
+  onboarding document keeps it).
 - **The buyer must still:** have an organisation owner install two Apps; keep the storage App on that one
   repository; turn on immutable releases; accept the terms; over 5 members, give a billing email and later a card;
   read the billing inbox (trial reminders, failed payments); and change settings and owners files by pull request.
@@ -311,9 +312,9 @@ own tokens on every machine (test `account::signing_out_everywhere_ends_every_de
 
 ### Someone paying, cancelling, or with a failed card
 
-**Now (`PREVIEW` on):** every organisation is free. The checklist's plan step reads "Plan: free during the preview";
-the registry panel shows "Free during the preview" with a link to the planned pricing (`RegistryPanel.svelte`); the
-organisation list has one "Free during the preview" line in place of plan badges (`OrgList.svelte`). There is no
+**Now (`PREVIEW` on):** every organisation is free. The checklist lists no plan step (it is done, with nothing to
+choose); the registry panel shows "Free during the preview" with a link to the planned pricing (`RegistryPanel.svelte`);
+the organisation list has one "Free during the preview" line in place of plan badges (`OrgList.svelte`). There is no
 trial, card, subscribe or billing button; the server refuses those calls with `409 billing::preview` and never calls
 Stripe (test `billing::the_preview_is_free_and_never_calls_stripe`).
 

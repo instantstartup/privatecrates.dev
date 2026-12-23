@@ -16,8 +16,9 @@
 	import { FREE_MEMBER_LIMIT, TRIAL_MONTHS } from '$lib/site';
 	import { setupPrompt } from '$lib/snippets';
 	import ErrorNotice from './ErrorNotice.svelte';
-	import { baseDomain, formatDate, plural } from './format';
+	import { baseDomain, plural } from './format';
 	import SlugForm from './SlugForm.svelte';
+	import { isPlanStep, listedSteps } from './steps';
 	import TrialForm from './TrialForm.svelte';
 
 	interface Props {
@@ -105,37 +106,11 @@
 					: null
 	);
 
+	const shown = $derived(listedSteps(doc.steps, planOf(org), preview));
+
 	function planCopy(step: Step): StepCopy {
-		if (org.personal)
-			return {
-				title: 'Plan: free, always',
-				body: 'Personal accounts are always free: nothing to choose.'
-			};
-		if (preview)
-			return {
-				title: 'Plan: free during the preview',
-				// The server's detail says "Free during the preview.", which the title already does.
-				body: 'Nothing to choose: billing is off until general availability.'
-			};
-		const plan = planOf(org);
-		if (step.status === 'done') {
-			if (plan === 'free')
-				return {
-					title: 'Plan: free',
-					body:
-						members === null
-							? `Free for organisations with up to ${limit} members.`
-							: `Free: ${members} of ${limit} members. Every feature, no card.`
-				};
-			if (plan === 'trial') {
-				const ends = formatDate(org.trial_ends_at ?? org.tenant?.trial_ends_at);
-				return {
-					title: 'Plan: free trial',
-					body: step.detail ?? (ends ? `Your free trial runs until ${ends}.` : 'Your free trial has started.')
-				};
-			}
-			return { title: 'Plan', body: step.detail ?? '' };
-		}
+		// Listed once done only when past due: the server's detail says what to do.
+		if (step.status === 'done') return { title: 'Plan', body: step.detail ?? '' };
 		const count = members === null ? 'This organisation' : `${plural(members, 'member')}:`;
 		if (planAction === 'trial')
 			return {
@@ -155,7 +130,7 @@
 	}
 
 	function stepCopy(step: Step): StepCopy {
-		if (step.id === 'plan' || step.id === 'subscription') return planCopy(step);
+		if (isPlanStep(step)) return planCopy(step);
 		if (step.id === 'settings' && terms) return copy.settingsWithTerms;
 		if (step.id === 'storage_app' && step.warning) return copy.storageAppAccess;
 		return (
@@ -193,8 +168,8 @@
 		})
 	);
 
-	const current = $derived(doc.steps.find((s) => s.status === 'todo')?.id ?? null);
-	const doneCount = $derived(doc.steps.filter((s) => s.status === 'done').length);
+	const current = $derived(shown.find((s) => s.status === 'todo')?.id ?? null);
+	const doneCount = $derived(shown.filter((s) => s.status === 'done').length);
 
 	// GitHub steps open in a new tab; when the user comes back to this one, check what they did there.
 	let awaitingGitHub = $state(false);
@@ -240,7 +215,7 @@
 <section class="checklist" aria-labelledby="checklist-{doc.org.login}">
 	<div class="head">
 		<h3 id="checklist-{doc.org.login}">Set up {doc.org.login}</h3>
-		<p class="progress">{doneCount} of {doc.steps.length} steps done</p>
+		<p class="progress">{doneCount} of {shown.length} steps done</p>
 	</div>
 
 	{#if !admin}
@@ -251,7 +226,7 @@
 	{/if}
 
 	<ol>
-		{#each doc.steps as step, i (step.id)}
+		{#each shown as step, i (step.id)}
 			{@const c = stepCopy(step)}
 			{@const isCurrent = step.id === current && admin}
 			<li class={['step', step.status, isCurrent && 'current']}>
@@ -273,7 +248,7 @@
 							({step.status === 'done' ? 'done' : step.status === 'blocked' ? 'needs an admin' : 'to do'})
 						</span>
 					</h4>
-					{#if step.id === 'plan' || step.id === 'subscription'}
+					{#if isPlanStep(step)}
 						<!-- Built from the server's detail where there is one (see planCopy). -->
 						{#if c.body}<p>{c.body}</p>{/if}
 					{:else if step.status !== 'done'}
@@ -296,7 +271,7 @@
 									onsaved={onchange}
 									bind:slug={chosenSlug}
 								/>
-							{:else if step.id === 'plan' || step.id === 'subscription'}
+							{:else if isPlanStep(step)}
 								{#if planError}
 									<ErrorNotice error={planError} title={planErrorTitle} />
 								{/if}
@@ -346,7 +321,7 @@
 		{/each}
 	</ol>
 
-	{#if admin && doneCount < doc.steps.length}
+	{#if admin && doneCount < shown.length}
 		<AgentPrompt id="agent-{doc.org.login}" title="Set up with your AI agent" prompt={agentPrompt}>
 			<p>
 				Or hand the rest to Claude Code or another coding agent. This prompt is filled in for
@@ -359,7 +334,7 @@
 		</AgentPrompt>
 	{/if}
 
-	{#if doneCount === doc.steps.length}
+	{#if doneCount === shown.length}
 		<p class="all-done" role="status">
 			Every step is done. Opening your registry…
 			<button class="btn btn-quiet" type="button" onclick={onrefresh} disabled={refreshing}>
