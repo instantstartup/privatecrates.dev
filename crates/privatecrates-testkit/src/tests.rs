@@ -49,6 +49,16 @@ fn header<'r>(response: &'r reqwest::Response, name: &str) -> &'r str {
 }
 
 #[tokio::test]
+async fn handler_time_counts_the_requests_answered() {
+    let fake = FakeGitHub::start().await;
+    assert_eq!(fake.handler_time(), Duration::ZERO);
+    let org = fake.add_org("acme", "acme");
+    assert_eq!(fake.handler_time(), Duration::ZERO, "setup answers nothing");
+    installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    assert!(fake.handler_time() > Duration::ZERO);
+}
+
+#[tokio::test]
 async fn an_installation_past_its_hourly_budget_is_refused_until_the_hour_resets() {
     let fake = FakeGitHub::start().await;
     let org = fake.add_org("acme", "acme");
