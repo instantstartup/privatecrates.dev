@@ -21,6 +21,7 @@
 	import Seo from '$lib/components/Seo.svelte';
 	import Crane from '$lib/illustrations/Crane.svelte';
 	import { PREVIEW, PRICE_PHRASE, TERMS_PATH, TRIAL_MONTHS } from '$lib/site';
+	import { CONTACT_EMAIL } from '$lib/trust';
 
 	type View = { kind: 'loading' } | { kind: 'failed'; error: ApiError } | { kind: 'ready'; session: Session };
 
@@ -348,7 +349,8 @@
 									<Callout tone="warn" role="status" title="Stripe has not confirmed yet">
 										<p>
 											Checkout finished, but the subscription has not reached us. Reload this page in a
-											minute; if it still shows as not set up, contact support.
+											minute; if it still shows as not set up, email
+											<a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a> naming your GitHub organisation.
 										</p>
 									</Callout>
 								{/if}
