@@ -30,4 +30,9 @@ async fn app_calls_stay_within_their_bound_while_tenants_load_widely() {
         app <= APP_CALL_CONCURRENCY,
         "{app} App calls at once, past {APP_CALL_CONCURRENCY}"
     );
+    let tenants = h.fake.peak_in_flight("/installation/repositories");
+    assert!(
+        tenants > APP_CALL_CONCURRENCY,
+        "only {tenants} organisations loading at once, no wider than the App's calls"
+    );
 }

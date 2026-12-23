@@ -114,8 +114,12 @@ pub struct Tenant {
     pub personal: bool,
 }
 
-/// How many organisations load or refresh at once.
-pub const TENANT_CONCURRENCY: usize = 4;
+/// How many organisations load or refresh at once. Each spends its own installations' allowances, so they load wide:
+/// start-up takes about (organisations / this) x one organisation's calls in a row x GitHub's latency, until the
+/// App's own calls, held to `github::APP_CALL_CONCURRENCY`, are the limit (docs/load-test.md). With
+/// [`BLOB_CONCURRENCY`] files each, at most 256 GitHub requests are in flight from loads and refreshes, half the
+/// requests the server itself takes at once, so a refresh running beside serving keeps to a share it can afford.
+pub const TENANT_CONCURRENCY: usize = 32;
 /// How many of one registry's files are fetched at once.
 const BLOB_CONCURRENCY: usize = 8;
 
