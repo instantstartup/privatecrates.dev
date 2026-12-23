@@ -33,7 +33,11 @@ we are down. DNS is already on Cloudflare.
 - **Attribution**: when one of ours is degraded and a component it depends on is degraded at GitHub (or Stripe), the
   page says so first and links GitHub's incident: "Publishing degraded: GitHub Actions is having an incident (link).
   Registry reads are unaffected." When the server's own GitHub error rate is high but GitHub reports nothing yet, it
-  says "Errors calling GitHub's API" rather than blaming us or them.
+  says "Errors calling GitHub's API" rather than blaming us or them. A `/healthz` `503` with one of its known reasons
+  means the server is up but has not yet discovered its tenants through GitHub: the website is degraded rather than
+  down (its account pages wait), and the other components on our server are in outage. Starting up, or GitHub
+  refusing our Reader or Storage App (our configuration), is ours; a discovery failure is GitHub's when GitHub reports
+  a problem with a dependency of that component we call, and ours otherwise. Any other `503` is ours.
 - **History**: 90 days of per-minute probe results, summarised per day (a bar per day, like Statuspage), in
   Cloudflare D1 (or KV). **Incidents**: written by us, as Markdown files in `status/incidents/` deployed with the
   Worker (title, start, end, affected components, updates); shown on the page, with an Atom feed at `/feed.xml`.
