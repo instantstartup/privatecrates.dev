@@ -139,10 +139,11 @@ Columns, one row per phase: each kind of request's p50 / p99 and statuses, the G
 and how many refusals carried `Retry-After`.
 
 `github_degraded` asserts that in the down and rate limited phases the warmed index reads answer 200 and the warmed
-downloads 302 with no GitHub call. In the rate limited phase, the reads that need GitHub answer 503 with
-`Retry-After` (SPEC §8), and the CI job's exchange answers 200: it checks the job's token against GitHub's published
-signing keys, which no allowance counts. In the down phase, what the requests that need GitHub answer is printed,
-not asserted. In the slow phase every request answers as when GitHub is well.
+downloads 302 with no GitHub call. In the down phase, every request that needs GitHub answers 503 with `Retry-After`
+(SPEC §8), the CI job's exchange included: it can't fetch GitHub's signing keys. The reads take about 1.5 s, the two
+retries of GitHub's 503 before the server gives up. In the rate limited phase, the reads that need GitHub answer 503
+with `Retry-After`, and the CI job's exchange answers 200: it checks the job's token against GitHub's published
+signing keys, which no allowance counts. In the slow phase every request answers as when GitHub is well.
 
 How long the warmed answers keep coming without GitHub is not measured: it follows the caches' lifetimes, not
 anything this test waits for. A reader's permissions last `PERMISSION_TTL_SECS` (SPEC §8), an index file until the
