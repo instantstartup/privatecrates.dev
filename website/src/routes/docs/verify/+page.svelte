@@ -25,8 +25,8 @@
 	Add this workflow to the storage repository itself. The <a href="/account">account page</a> offers it once
 	your registry holds its first published crate: <strong>Add it on GitHub</strong> opens the file, filled in,
 	for you to commit with your own account. From a terminal, <code>{cli('add-verifier acme')}</code> commits it
-	with your own <code>gh</code> login. We never add it ourselves: our storage App cannot write workflows, and
-	should not maintain what checks it.
+	with your own <code>gh</code> login. We never add it ourselves: our storage App cannot write workflows, and should
+	not maintain what checks it.
 </p>
 <CodeBlock
 	caption="crates-store/.github/workflows/privatecrates-verify.yml"

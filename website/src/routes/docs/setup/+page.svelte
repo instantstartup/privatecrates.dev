@@ -144,8 +144,8 @@
 <CodeBlock caption="Cargo.toml" code={publishTarget('acme')} />
 <p>
 	Then <a href="/docs/ci">set up CI</a> and <a href="/docs/publishing">publish from a tag</a>. After the first
-	publish, the <a href="/account">account page</a> offers the <a href="/docs/verify">verifier</a>, which checks
-	everything we write to your storage repository.
+	publish, the <a href="/account">account page</a> offers the <a href="/docs/verify">verifier</a>, which
+	checks everything we write to your storage repository.
 </p>
 
 <h2 id="other-tokens">Using gh or a personal access token instead</h2>
