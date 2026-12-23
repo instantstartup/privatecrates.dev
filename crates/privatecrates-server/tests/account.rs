@@ -721,6 +721,43 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
 }
 
 #[tokio::test]
+async fn onboarding_names_settings_that_made_no_registry() {
+    let h = Harness::start().await;
+    // Two organisations claim one free name at once, so neither is served.
+    let globex = h.fake.add_org_without_apps("globex");
+    let initech = h.fake.add_org_without_apps("initech");
+    for org in [&globex, &initech] {
+        h.fake.write_file(
+            org.storage_repo,
+            "privatecrates.toml",
+            "slug = \"shared\"\n",
+        );
+        h.fake.install_app(org, READER_APP_ID);
+        h.fake.install_app(org, STORAGE_APP_ID);
+    }
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &globex, "admin");
+    let session = h.sign_in(&token).await;
+    let warning = "The registry shared named in privatecrates.toml couldn't be set up. Choose another registry \
+                   name with a pull request to globex/crates-store, or write to support@privatecrates.dev to keep \
+                   this one.";
+    // Reloading changes nothing: each load says what to do.
+    for _ in 0..2 {
+        let doc: Value = h
+            .api_get("/api/orgs/globex/onboarding", &session)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let step = &doc["steps"][3];
+        assert_eq!(step["id"], "settings");
+        assert_eq!(step["status"], "todo");
+        assert_eq!(step["warning"], warning);
+    }
+    assert!(h.state.tenants.get("shared").unwrap().is_none());
+}
+
+#[tokio::test]
 async fn onboarding_serves_existing_settings_with_a_free_name() {
     let h = Harness::start().await;
     let globex = h.fake.add_org_without_apps("globex");

@@ -432,22 +432,25 @@ async fn settings_file(
     ))
 }
 
-/// Why an existing settings file made no registry, for the administrator who must change it: it doesn't parse, or
-/// its registry name is held by another organisation's registry. `None` when neither holds.
-fn settings_problem(
-    state: &AppState,
-    repo: &str,
-    content: &[u8],
-) -> Result<Option<String>, ApiError> {
-    Ok(match parse_settings(content) {
-        Err(e) => Some(format!("{e}. Fix it with a pull request to {repo}.")),
-        Ok(settings) => state.tenants.get(&settings.slug)?.map(|_| {
-            format!(
-                "The registry name {} in privatecrates.toml is already taken. Choose another with a pull \
-                 request to {repo}.",
-                settings.slug
-            )
-        }),
+/// Why an existing settings file made no registry, for the administrator who must change it. Read after a discovery
+/// that left the organisation without a registry, so nothing is pending: the file doesn't parse, its registry name
+/// is held by another organisation's registry, or the registry couldn't be set up from it. The last says nothing of
+/// why, as that may be another organisation's claim on the same name.
+fn settings_problem(state: &AppState, repo: &str, content: &[u8]) -> Result<String, ApiError> {
+    let settings = match parse_settings(content) {
+        Err(e) => return Ok(format!("{e}. Fix it with a pull request to {repo}.")),
+        Ok(settings) => settings,
+    };
+    let slug = settings.slug;
+    Ok(match state.tenants.get(&slug)? {
+        Some(_) => format!(
+            "The registry name {slug} in privatecrates.toml is already taken. Choose another with a pull \
+             request to {repo}."
+        ),
+        None => format!(
+            "The registry {slug} named in privatecrates.toml couldn't be set up. Choose another registry name \
+             with a pull request to {repo}, or write to support@privatecrates.dev to keep this one."
+        ),
     })
 }
 
@@ -517,18 +520,12 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             .map(|(repo, content)| settings_problem(state, &repo, &content))
             .transpose()?
         {
-            Some(Some(problem)) => Step::new(
+            Some(problem) => Step::new(
                 "settings",
                 false,
                 "Fix privatecrates.toml with a pull request.",
             )
             .warning(problem),
-            Some(None) => Step::new(
-                "settings",
-                false,
-                "privatecrates.toml is in the storage repository, but its registry is not served yet. Reload \
-                 this page in a minute.",
-            ),
             None => Step::new("settings", false, "Choose your registry name."),
         },
     };
