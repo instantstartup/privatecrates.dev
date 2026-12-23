@@ -89,21 +89,22 @@
 		<tbody>
 			<tr><td><code>--registry</code></td><td>required</td><td>Your registry’s base URL.</td></tr>
 			<tr>
-				<td><code>--repo</code></td><td><code>GITHUB_REPOSITORY</code></td><td
-					>The storage repository, <code>owner/name</code>.</td
-				>
+				<td><code>--repo</code></td><td><code>GITHUB_REPOSITORY</code></td><td>
+					The storage repository, <code>owner/name</code>.
+				</td>
 			</tr>
-			<tr
-				><td><code>--token</code></td><td><code>GITHUB_TOKEN</code></td><td
-					>A token that can read the storage repository.</td
-				></tr
-			>
-			<tr><td><code>--clone</code></td><td><code>.</code></td><td>The local clone, with full history.</td></tr
-			>
 			<tr>
-				<td><code>--state</code></td><td><code>.privatecrates-verify.json</code></td><td
-					>Where to record what has been verified.</td
-				>
+				<td><code>--token</code></td><td><code>GITHUB_TOKEN</code></td><td>
+					A token that can read the storage repository.
+				</td>
+			</tr>
+			<tr>
+				<td><code>--clone</code></td><td><code>.</code></td><td>The local clone, with full history.</td>
+			</tr>
+			<tr>
+				<td><code>--state</code></td><td><code>.privatecrates-verify.json</code></td><td>
+					Where to record what has been verified.
+				</td>
 			</tr>
 			<tr><td><code>--json</code></td><td>off</td><td>Print findings as JSON.</td></tr>
 		</tbody>

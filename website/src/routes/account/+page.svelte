@@ -272,12 +272,13 @@
 							target="_blank"
 							rel="noopener noreferrer"
 							onclick={() => (awaitingInstall = true)}
-							>Set up a new organisation<span class="new-tab" aria-hidden="true">↗</span><span
+						>
+							Set up a new organisation<span class="new-tab" aria-hidden="true">↗</span><span
 								class="visually-hidden"
 							>
-								(opens in a new tab)</span
-							></a
-						>
+								(opens in a new tab)
+							</span>
+						</a>
 					</div>
 					<p class="fine">
 						GitHub opens in a new tab: choose the organisation and approve the install (it needs an
@@ -303,12 +304,13 @@
 								target="_blank"
 								rel="noopener noreferrer"
 								onclick={() => (awaitingInstall = true)}
-								>Set up a new organisation<span class="new-tab" aria-hidden="true">↗</span><span
+							>
+								Set up a new organisation<span class="new-tab" aria-hidden="true">↗</span><span
 									class="visually-hidden"
 								>
-									(opens in a new tab)</span
-								></a
-							>
+									(opens in a new tab)
+								</span>
+							</a>
 							<p class="fine">
 								Installs the reader App on another organisation, or on your personal account, in a new tab.
 							</p>
@@ -378,9 +380,13 @@
 							{:else if onboardingError}
 								<ErrorNotice error={onboardingError} title="The set-up checklist could not be loaded">
 									<p>
-										<button class="btn btn-quiet" type="button" onclick={() => loadOnboarding(selected.login)}
-											>Try again</button
+										<button
+											class="btn btn-quiet"
+											type="button"
+											onclick={() => loadOnboarding(selected.login)}
 										>
+											Try again
+										</button>
 									</p>
 								</ErrorNotice>
 							{:else if onboarding}

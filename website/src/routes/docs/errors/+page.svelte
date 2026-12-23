@@ -102,10 +102,11 @@
 					{#each filtered as entry (entry.code)}
 						<tr id={entry.code}>
 							<th scope="row"><code>{entry.code}</code></th>
-							<td
-								>{#each parts(entry.message) as p, i (i)}{#if p.field}<em class="field">{p.text}</em
-										>{:else}{p.text}{/if}{/each}</td
-							>
+							<td>
+								{#each parts(entry.message) as p, i (i)}{#if p.field}<em class="field">
+											{p.text}
+										</em>{:else}{p.text}{/if}{/each}
+							</td>
 							<td class="num">{entry.http_status}</td>
 						</tr>
 					{/each}

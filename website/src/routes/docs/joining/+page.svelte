@@ -44,10 +44,10 @@
 <h2 id="editors">Editors and background builds</h2>
 <p>
 	Editors such as rust-analyzer run Cargo in the background, with no terminal to show a sign-in code. Rather
-	than wait for an approval nobody can see, the build stops at once with <em
-		>not signed in … run
-		<code>cargo login --registry {slug}</code> in a terminal</em
-	>. Run that once, then reload the editor. The same applies to coding agents.
+	than wait for an approval nobody can see, the build stops at once with <em>
+		not signed in … run
+		<code>cargo login --registry {slug}</code> in a terminal
+	</em>. Run that once, then reload the editor. The same applies to coding agents.
 </p>
 
 <h2 id="not-found">A crate is “not found”</h2>

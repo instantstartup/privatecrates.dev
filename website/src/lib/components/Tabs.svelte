@@ -60,8 +60,10 @@
 			aria-selected={selected === tab.id}
 			tabindex={selected === tab.id ? 0 : -1}
 			onclick={() => (selected = tab.id)}
-			onkeydown={(e) => onkeydown(e, i)}>{tab.label}</button
+			onkeydown={(e) => onkeydown(e, i)}
 		>
+			{tab.label}
+		</button>
 	{/each}
 </div>
 

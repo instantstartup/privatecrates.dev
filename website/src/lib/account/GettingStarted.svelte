@@ -44,10 +44,9 @@
 		<div>
 			<h3 id="ready-{org}">Your registry is ready</h3>
 			<p class="url">
-				<a href={tenant.registry_url}
-					>{urlParts.scheme}<wbr />{#each urlParts.labels as label, i (i)}{#if i > 0}<wbr
-							/>{/if}{label}{/each}</a
-				>
+				<a href={tenant.registry_url}>
+					{urlParts.scheme}<wbr />{#each urlParts.labels as label, i (i)}{#if i > 0}<wbr />{/if}{label}{/each}
+				</a>
 			</p>
 			<p class="intro">
 				Five steps take a crate from a repository in <strong>{org}</strong> to a build that depends on it.

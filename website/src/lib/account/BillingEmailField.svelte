@@ -57,9 +57,9 @@
 	{#if serverProblem}
 		<p class="problem" id="billing-email-problem-{org}" role="alert">
 			{serverProblem.detail}
-			<span class="code"
-				>(<a href="/docs/errors#billing::email_invalid"><code>billing::email_invalid</code></a>)</span
-			>
+			<span class="code">
+				(<a href="/docs/errors#billing::email_invalid"><code>billing::email_invalid</code></a>)
+			</span>
 		</p>
 	{:else if touched && problem}
 		<p class="problem" id="billing-email-problem-{org}">{problem}</p>

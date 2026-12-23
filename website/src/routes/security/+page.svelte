@@ -142,9 +142,9 @@
 				</li>
 			</ul>
 			<p>
-				The same contact is published in <a href="/.well-known/security.txt" data-sveltekit-reload
-					>/.well-known/security.txt</a
-				>. For how the service is secured, see the <a href="/trust">trust centre</a> and the
+				The same contact is published in <a href="/.well-known/security.txt" data-sveltekit-reload>
+					/.well-known/security.txt
+				</a>. For how the service is secured, see the <a href="/trust">trust centre</a> and the
 				<a href="/docs/security">security model</a>.
 			</p>
 		</TocLayout>
