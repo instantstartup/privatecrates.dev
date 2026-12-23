@@ -2,6 +2,7 @@
 	import Callout from '$lib/components/Callout.svelte';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import Seo from '$lib/components/Seo.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 	import {
 		cargoConfig,
 		dependency,
@@ -124,8 +125,8 @@
 <CodeBlock caption="Cargo.toml" code={dependency('acme')} />
 <p>
 	The first time Cargo needs a token, the provider prints a code and opens GitHub’s device sign-in. Approve it
-	in the browser and you are done: the refresh token goes into your operating system’s keyring, and the 8-hour
-	access token is refreshed silently from then on.
+	in the browser and you are done: the refresh token goes into your operating system’s keyring
+	(<a href="#per-os">where, on each OS</a>), and the 8-hour access token is refreshed silently from then on.
 </p>
 <CodeBlock caption="shell" code={loginCommands('acme')} />
 
@@ -135,6 +136,63 @@
 		stolen, it could not read code, crates or anything else.
 	</p>
 </Callout>
+
+<h3 id="per-os">Where the token is kept, on each operating system</h3>
+<p>The provider and <code>cargo privatecrates</code> share one store.</p>
+<TableScroll label="Where the token is kept, on each operating system">
+	<table>
+		<thead>
+			<tr>
+				<th scope="col"><span class="visually-hidden">Detail</span></th>
+				<th scope="col">Linux</th>
+				<th scope="col">macOS</th>
+				<th scope="col">Windows</th>
+			</tr>
+		</thead>
+		<tbody>
+			<tr>
+				<th scope="row">Prebuilt binary</th>
+				<td>x86_64 and aarch64, glibc</td>
+				<td>x86_64 and aarch64</td>
+				<td>x86_64</td>
+			</tr>
+			<tr>
+				<th scope="row">Otherwise builds from source</th>
+				<td>musl (Alpine) and every other target, with <code>cargo install … --locked</code></td>
+				<td>—</td>
+				<td>ARM64, with <code>cargo install … --locked</code></td>
+			</tr>
+			<tr>
+				<th scope="row">Token kept in</th>
+				<td>the Secret Service over D-Bus (GNOME Keyring, KWallet)</td>
+				<td>the login Keychain</td>
+				<td>Credential Manager</td>
+			</tr>
+			<tr>
+				<th scope="row">Without a keyring</th>
+				<td>
+					<code>credentials.json</code> in the config directory, readable only by you, with a note on
+					stderr: the usual case over SSH, in containers and in WSL
+				</td>
+				<td><code>credentials.json</code> in the config directory, readable only by you</td>
+				<td><code>credentials.json</code> in the config directory, in your own profile</td>
+			</tr>
+			<tr>
+				<th scope="row">Config directory</th>
+				<td><code>$XDG_CONFIG_HOME/privatecrates</code>, or <code>~/.config/privatecrates</code></td>
+				<td><code>~/.config/privatecrates</code>, or <code>$XDG_CONFIG_HOME/privatecrates</code> when set</td>
+				<td><code>%APPDATA%\privatecrates</code></td>
+			</tr>
+		</tbody>
+	</table>
+</TableScroll>
+<p>
+	The config directory also holds sign-ins still waiting for approval.
+	<code>PRIVATECRATES_CREDENTIAL_STORE=file</code> forces the file store, for example in a container where a
+	keyring is present but locked, and every keyring failure message names this setting;
+	<code>PRIVATECRATES_CREDENTIAL_STORE=keyring</code> forces the keyring, and any other value is an error.
+	<code>PRIVATECRATES_CONFIG_DIR</code> moves the config directory, ahead of every other location.
+</p>
 
 <h3>4. Make crates publishable</h3>
 <p>
