@@ -60,6 +60,7 @@ tokio = { version = "1.53.3", features = ["test-util"] }
 # Full debug info made the parallel links run out of memory, so keep only
 # line tables for our code (backtraces keep file:line) and none for dependencies.
 [profile.test]
+# Build-machine memory reading; this line is dropped before staging.
 debug = "line-tables-only"
 
 [profile.test.package."*"]
