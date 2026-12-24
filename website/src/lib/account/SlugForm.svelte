@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { api, ApiError, type Onboarding, type Terms } from '$lib/api';
+	import { TRIAL_MONTHS } from '$lib/site';
+	import BillingEmailField, { aboutBillingEmail, missingBillingEmail } from './BillingEmailField.svelte';
 	import ErrorNotice from './ErrorNotice.svelte';
 	import TermsCheckbox from './TermsCheckbox.svelte';
 	import { baseDomain } from './format';
@@ -16,6 +18,11 @@
 		 * is created. Absent from servers older than the terms, which then ask for nothing.
 		 */
 		terms?: Terms;
+		/**
+		 * The no-card free trial the organisation can start: the form then asks for the billing email and starts it with
+		 * the registry. `price` is what it will pay per month after the trial, at its member count.
+		 */
+		trial?: { price: number };
 	}
 
 	let {
@@ -23,6 +30,7 @@
 		suggested = '',
 		onsaved,
 		terms,
+		trial,
 		// The suggestion only seeds the field.
 		slug = $bindable(untrack(() => suggested.toLowerCase()))
 	}: Props = $props();
@@ -51,6 +59,12 @@
 	let saving = $state(false);
 	let error = $state<ApiError | null>(null);
 	let input: HTMLInputElement | undefined = $state();
+	// Prefilled with nothing: we do not know the user's email, and the billing contact may be someone else.
+	let email = $state('');
+	let emailTouched = $state(false);
+	let emailField: BillingEmailField | undefined = $state();
+	/** The address's own error shows under its field. */
+	const otherError = $derived(aboutBillingEmail(error) ? null : error);
 
 	const domain = baseDomain();
 
@@ -73,11 +87,27 @@
 			input?.focus();
 			return;
 		}
+		if (trial) {
+			emailTouched = true;
+			if (missingBillingEmail(email)) {
+				await tick();
+				emailField?.focus();
+				return;
+			}
+		}
 		if (waitingForTerms) return;
 		saving = true;
 		error = null;
 		try {
-			onsaved(await api.saveSettings(org, slug.trim(), terms?.version, publishing === 'machines'));
+			onsaved(
+				await api.saveSettings(
+					org,
+					slug.trim(),
+					terms?.version,
+					publishing === 'machines',
+					trial ? email.trim() : undefined
+				)
+			);
 		} catch (e) {
 			error = e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
 		} finally {
@@ -143,6 +173,16 @@
 			</a>
 		</p>
 	</fieldset>
+	{#if trial}
+		<BillingEmailField
+			bind:this={emailField}
+			{org}
+			bind:email
+			bind:touched={emailTouched}
+			{error}
+			onedit={() => (error = null)}
+		/>
+	{/if}
 	{#if terms}
 		<TermsCheckbox
 			{org}
@@ -151,8 +191,8 @@
 			describedby={waitingForTerms ? `slug-wait-${org}` : undefined}
 		/>
 	{/if}
-	{#if error}
-		<ErrorNotice {error} title="The name was not saved" />
+	{#if otherError}
+		<ErrorNotice error={otherError} title="The name was not saved" />
 	{/if}
 	<div class="submit">
 		<button
@@ -161,8 +201,20 @@
 			disabled={saving || waitingForTerms}
 			aria-describedby={waitingForTerms ? `slug-wait-${org}` : undefined}
 		>
-			{saving ? 'Creating registry…' : 'Create registry'}
+			{#if saving}
+				Creating registry…
+			{:else if trial}
+				Create registry and start {TRIAL_MONTHS}-month free trial
+			{:else}
+				Create registry
+			{/if}
 		</button>
+		{#if trial}
+			<span class="fine">
+				No card needed. Afterwards ${trial.price} a month at your current size; add a card any time under Manage
+				billing. One free trial per organisation.
+			</span>
+		{/if}
 		<!-- Kept in place (and only emptied), so ticking the box does not move the button. -->
 		<p class="wait" id="slug-wait-{org}" aria-live="polite">
 			{waitingForTerms ? 'Tick the box above to accept the terms, then create the registry.' : ''}
@@ -209,7 +261,8 @@
 		align-items: center;
 		gap: var(--space-3) var(--space-4);
 	}
-	.wait {
+	.wait,
+	.fine {
 		font-size: var(--text-meta);
 		color: var(--ink-muted);
 	}

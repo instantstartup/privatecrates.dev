@@ -29,7 +29,10 @@
 		/** Re-reads the onboarding document (after a step done on GitHub). */
 		onrefresh: () => Promise<void>;
 		onchange: (doc: Onboarding) => void;
-		/** Called after the free trial starts, with the new onboarding document already passed to onchange. */
+		/**
+		 * Called after the free trial starts, with the registry or from the plan step, with the new onboarding document
+		 * already passed to onchange.
+		 */
 		ontrialstarted?: () => void;
 		refreshing: boolean;
 		/** The terms to accept with the registry name (session.terms). */
@@ -99,16 +102,17 @@
 
 	const limit = $derived(org.free_member_limit ?? FREE_MEMBER_LIMIT);
 	const members = $derived(org.members ?? null);
-	/** What the plan step offers an admin, per docs/website-api.md. */
-	const planAction = $derived<'trial' | 'checkout' | null>(
-		preview
-			? null
-			: org.trial_available
-				? 'trial'
-				: planOf(org) === 'inactive' && hasSubscription(org)
-					? 'checkout'
-					: null
-	);
+	/** The free trial an admin can start, per docs/website-api.md. */
+	const trialAvailable = $derived(!preview && !!org.trial_available);
+	const registryCreated = $derived(doc.steps.some((s) => s.id === 'settings' && s.status === 'done'));
+	/**
+	 * What the plan step offers an admin. Until the registry exists, the settings form starts the trial with it; a
+	 * trial still available once it exists means Stripe refused it then, so the plan step offers it again.
+	 */
+	const planAction = $derived.by<'trial' | 'checkout' | null>(() => {
+		if (trialAvailable) return registryCreated ? 'trial' : null;
+		return !preview && planOf(org) === 'inactive' && hasSubscription(org) ? 'checkout' : null;
+	});
 
 	const shown = $derived(listedSteps(doc.steps, planOf(org), preview));
 
@@ -116,7 +120,7 @@
 		// Listed once done only when past due: the server's detail says what to do.
 		if (step.status === 'done') return { title: 'Plan', body: step.detail ?? '' };
 		const count = members === null ? 'This organisation' : `${plural(members, 'member')}:`;
-		if (planAction === 'trial')
+		if (trialAvailable)
 			return {
 				title: `Start your ${TRIAL_MONTHS}-month free trial`,
 				body:
@@ -165,7 +169,7 @@
 				...s,
 				action_url: s.action_url ? new URL(s.action_url, location.origin).href : undefined
 			})),
-			plan: planAction === 'trial' ? 'trial' : planAction === 'checkout' ? 'subscribe' : null,
+			plan: trialAvailable ? 'trial' : planAction === 'checkout' ? 'subscribe' : null,
 			personal: org.personal ?? false,
 			terms,
 			preview
@@ -209,6 +213,11 @@
 
 	function toApiError(e: unknown): ApiError {
 		return e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
+	}
+
+	function saved(created: Onboarding) {
+		onchange(created);
+		if (trialAvailable) ontrialstarted?.();
 	}
 
 	function trialStarted(started: Onboarding) {
@@ -292,7 +301,8 @@
 									org={doc.org.login}
 									suggested={doc.suggested_slug}
 									{terms}
-									onsaved={onchange}
+									trial={trialAvailable ? { price: priceOf(org) } : undefined}
+									onsaved={saved}
 									bind:slug={chosenSlug}
 								/>
 							{:else if isPlanStep(step)}

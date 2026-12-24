@@ -294,12 +294,21 @@ export const api = {
 	 * Creates the registry: its name, and whether developers may publish from their own machines
 	 * (`allow_manual_publish` in privatecrates.toml). `acceptTerms` is the current terms version, which an admin
 	 * accepted on behalf of the organisation; the server refuses without it (`account::terms_not_accepted`).
+	 * `billingEmail` starts the no-card free trial with them, when one is available, for Stripe's reminder; the
+	 * registry is created whatever the trial does, and the plan step says whether it started.
 	 */
-	saveSettings: (login: string, slug: string, acceptTerms?: string, allowManualPublish = false) =>
+	saveSettings: (
+		login: string,
+		slug: string,
+		acceptTerms?: string,
+		allowManualPublish = false,
+		billingEmail?: string
+	) =>
 		request<Onboarding>('POST', `${org(login)}/settings`, {
 			slug,
 			allow_manual_publish: allowManualPublish,
-			...(acceptTerms ? { accept_terms: acceptTerms } : {})
+			...(acceptTerms ? { accept_terms: acceptTerms } : {}),
+			...(billingEmail ? { billing_email: billingEmail } : {})
 		}),
 	/**
 	 * Accepts the current terms for an existing registry (admin only); returns nothing the page needs. Billing waits

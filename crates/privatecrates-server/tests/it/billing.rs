@@ -6,6 +6,7 @@ use crate::common::{Crate, Harness, Options, READER_WEBHOOK_SECRET, error_code, 
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::AppState;
 use privatecrates_testkit::stripe::{self, FakeStripe};
+use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID};
 use serde_json::{Value, json};
 
 fn now() -> u64 {
@@ -313,6 +314,132 @@ async fn the_terms_take_the_trials_billing_email() {
         session_org(&h, &session).await["billing_email_missing"],
         false
     );
+}
+
+/// Signs in the admin of `globex`, which has installed both Apps and has no registry yet, with `others` more
+/// members.
+async fn setup_globex(h: &Harness, others: u64) -> (Org, String) {
+    let globex = h.fake.add_org_without_apps("globex");
+    h.fake.install_app(&globex, READER_APP_ID);
+    h.fake.install_app(&globex, STORAGE_APP_ID);
+    let admin = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&admin, &globex, "admin");
+    h.fake.add_org_members(&globex, others);
+    let session = h.sign_in(&admin).await;
+    (globex, session)
+}
+
+/// `POST /api/orgs/globex/settings` naming the registry and accepting the terms, with `billing_email` when given.
+async fn settings(h: &Harness, session: &str, billing_email: Option<Value>) -> reqwest::Response {
+    let mut body = json!({ "slug": "globex", "accept_terms": TERMS_VERSION });
+    if let Some(email) = billing_email {
+        body["billing_email"] = email;
+    }
+    h.api_post("/api/orgs/globex/settings", session)
+        .body(body.to_string())
+        .send()
+        .await
+        .unwrap()
+}
+
+/// The onboarding document's step with `id`.
+fn step(doc: &Value, id: &str) -> Value {
+    doc["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["id"] == id)
+        .unwrap()
+        .clone()
+}
+
+/// The settings that name the registry and accept the terms start the trial with the billing email sent with them;
+/// an address it refuses records nothing and writes nothing.
+#[tokio::test]
+async fn the_settings_take_the_trials_billing_email() {
+    let (h, stripe) = start().await;
+    let (globex, session) = setup_globex(&h, 11).await;
+
+    for email in [json!(""), json!("billing"), json!(42)] {
+        let response = settings(&h, &session, Some(email.clone())).await;
+        assert_eq!(response.status(), 400, "{email}");
+        assert_eq!(error_code(response).await, "billing::email_invalid");
+    }
+    assert!(!h.state.terms.accepted(globex.id).await);
+    assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
+    assert!(
+        h.fake
+            .file(globex.storage_repo, "privatecrates.toml")
+            .is_none()
+    );
+    assert!(stripe.customers().is_empty());
+
+    let response = settings(&h, &session, Some(json!(BILLING_EMAIL))).await;
+    assert_eq!(response.status(), 200);
+    let doc: Value = response.json().await.unwrap();
+    assert_eq!(step(&doc, "plan")["status"], "done");
+    let [customer]: [Value; 1] = stripe.customers().try_into().unwrap();
+    assert_eq!(customer["email"], BILLING_EMAIL);
+    let [subscription]: [Value; 1] = stripe.subscriptions(globex.id).try_into().unwrap();
+    assert_eq!(subscription["status"], "trialing");
+    let org = session_org(&h, &session).await;
+    assert_eq!(org["plan"], "trial");
+    assert_eq!(org["billing_email_missing"], false);
+}
+
+/// Without a billing email the settings start no trial, so that the `/trial` request that follows them, as the
+/// command line's set-up sends, has the email; and a free organisation's email starts nothing.
+#[tokio::test]
+async fn the_settings_without_an_email_start_no_trial() {
+    let (h, stripe) = start().await;
+    let (globex, session) = setup_globex(&h, 11).await;
+    let response = settings(&h, &session, None).await;
+    assert_eq!(response.status(), 200);
+    let doc: Value = response.json().await.unwrap();
+    assert_eq!(step(&doc, "plan")["status"], "todo");
+    assert!(stripe.subscriptions(globex.id).is_empty());
+    assert_eq!(session_org(&h, &session).await["trial_available"], true);
+
+    let (h, stripe) = start().await;
+    let (globex, session) = setup_globex(&h, 4).await;
+    let response = settings(&h, &session, Some(json!(BILLING_EMAIL))).await;
+    assert_eq!(response.status(), 200);
+    let doc: Value = response.json().await.unwrap();
+    assert_eq!(step(&doc, "plan")["status"], "done");
+    assert!(h.state.tenants.by_org(globex.id).unwrap().is_some());
+    assert!(stripe.customers().is_empty());
+}
+
+/// Once the settings file is written, the request succeeds whatever happens to the trial: one Stripe refused is
+/// still to start, and the refresh starts it for the customer that has the email; with Stripe down the registry
+/// exists all the same.
+#[tokio::test]
+async fn the_settings_succeed_whatever_the_trial_does() {
+    let (h, stripe) = start().await;
+    let (globex, session) = setup_globex(&h, 11).await;
+    stripe.fail_next_on("/v1/subscriptions", 1);
+    let response = settings(&h, &session, Some(json!(BILLING_EMAIL))).await;
+    assert_eq!(response.status(), 200);
+    let doc: Value = response.json().await.unwrap();
+    assert_eq!(step(&doc, "plan")["status"], "todo");
+    assert!(stripe.subscriptions(globex.id).is_empty());
+    stripe.forget_idempotency_keys();
+    let tenant = h.state.tenants.by_org(globex.id).unwrap().unwrap();
+    h.state.keep_billing_in_step(&tenant).await;
+    let [customer]: [Value; 1] = stripe.customers().try_into().unwrap();
+    assert_eq!(customer["email"], BILLING_EMAIL);
+    assert_eq!(stripe.subscriptions(globex.id).len(), 1);
+
+    let (h, stripe) = start().await;
+    let (globex, session) = setup_globex(&h, 11).await;
+    stripe.fail_next(usize::MAX);
+    let response = settings(&h, &session, Some(json!(BILLING_EMAIL))).await;
+    assert_eq!(response.status(), 200);
+    let doc: Value = response.json().await.unwrap();
+    assert_eq!(doc["terms"]["accepted"], true);
+    assert_eq!(step(&doc, "plan")["status"], "todo");
+    assert!(h.state.tenants.by_org(globex.id).unwrap().is_some());
+    assert!(stripe.customers().is_empty());
 }
 
 /// Once the terms are recorded, the request succeeds whatever happens to the trial: one started first by someone else
