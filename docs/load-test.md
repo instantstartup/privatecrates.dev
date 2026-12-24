@@ -70,7 +70,8 @@ Latencies are measured on the first organisation, one request after another, by 
 - **cold read p50 / p99**: each crate's index file read once, up to 199 crates: all but the one the start-up probe
   read, which that probe may have cached.
 - **download p50 / p99**: each crate's download, answered with a redirect to the asset.
-- **5 MB publish p50 / p99**: a 5 MB `.crate` published from CI with a bound OIDC token.
+- **5 MB publish p50 / p99**: a 5 MB `.crate` published from CI with a bound OIDC token, after the fake's clock is moved
+  past the minute, so the publishes are measured without the per-minute budget the reads and downloads spent.
 - **calls by cached reads**: GitHub calls made by the 200 cached reads; SPEC §8 expects none.
 
 Each latency cell also gives the fake's share, the time it spent in its own handlers summed over every GitHub call

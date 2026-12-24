@@ -145,6 +145,8 @@ async fn measure(size: &Size) -> Row {
         }),
     )
     .await;
+    // The publishes are measured on their own, not under the per-minute budget the reads and downloads spent.
+    h.fake.advance_clock(Duration::from_secs(60));
 
     let big = h.repo("big");
     let publishes: Vec<_> = (0..size.publishes)
