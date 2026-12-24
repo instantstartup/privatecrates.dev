@@ -10,7 +10,17 @@ use privatecrates_server::{
     tenant::{DiscoveryError, NotDiscovered, Tenants},
 };
 use privatecrates_testkit::{Org, STORAGE_APP_ID};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    future::poll_fn,
+    pin::pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::Poll,
+    time::Duration,
+};
 use tokio::time::timeout;
 
 /// Organisations loaded: several times both bounds, so that either one held too wide shows.
@@ -170,12 +180,66 @@ async fn a_discovery_started_during_another_records_the_later_state() {
     hold.until_held(1).await;
 
     h.fake.uninstall_app(&h.org, STORAGE_APP_ID);
-    let state = h.state.clone();
-    let second = tokio::spawn(async move { state.discover().await });
+    let records = Watched {
+        records: h.state.terms.records(),
+        read: AtomicBool::new(false),
+    };
+    let mut second = pin!(
+        h.state
+            .tenants
+            .discover(&h.state.gh, &h.state.blobs, &records)
+    );
+    // One poll takes the second discovery as far as it goes without waiting: to its first read of the records,
+    // unless it waits for the first discovery to end.
+    let polled = poll_fn(|cx| Poll::Ready(second.as_mut().poll(cx))).await;
+    assert!(polled.is_pending());
+    assert!(
+        !records.read.load(Ordering::SeqCst),
+        "the second discovery read the records while the first was running"
+    );
+
     hold.release();
     first.await.unwrap().unwrap();
-    second.await.unwrap().unwrap();
+    second.await.unwrap();
     assert!(h.state.tenants.by_org(h.org.id).unwrap().is_none());
+}
+
+/// Records that note when a discovery first reads them.
+struct Watched<'a> {
+    records: &'a dyn Records,
+    read: AtomicBool,
+}
+
+#[async_trait]
+impl Records for Watched<'_> {
+    async fn migrate(&self) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn accept(&self, _: &Acceptance<'_>) -> Result<bool, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn acceptance(&self, _: u64, _: &str) -> Result<Option<Accepted>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn provenance_verified(&self, _: &[u8; 32]) -> Result<bool, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_provenance_verified(&self, _: &[u8; 32]) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError> {
+        self.read.store(true, Ordering::SeqCst);
+        self.records.slug_holders().await
+    }
+
+    async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError> {
+        self.records.set_slug_holders(changes).await
+    }
 }
 
 /// Records whose database can't be reached: every call fails.
