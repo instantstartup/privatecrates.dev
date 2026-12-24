@@ -263,6 +263,14 @@ top):
 | Settings → Deploy → Serverless (App Sleeping) | off | off |
 | Settings → Region | `us-east4` | `europe-west4` (Netherlands) |
 
+Wait for CI holds a deployment until the commit's GitHub check suites have finished, and skips the commit when one
+fails ("Skipped - CI check suite failed") [R3]. It treats a *cancelled* suite as finished, and deploys the commit
+unchecked. GitHub keeps one waiting run per concurrency group and cancels it when a newer run joins the group [G5]. So
+[`ci.yml`](../.github/workflows/ci.yml) gives each push to `dev` and `main` a group of its own (the commit), and a newer
+push never cancels an older push's run. Only pull-request, manual and scheduled runs share a group per ref, and a
+pending one of those is replaced when a newer one overtakes it. On `main`, the repository's required status checks
+accept only a passing check (success, neutral, or a skipped job), so a cancelled or missing check refuses the update.
+
 The build and deploy settings come from [`railway.json`](../railway.json) in the repository and override the
 dashboard [R2]: Dockerfile builder, health check `GET /healthz` (up to 120 s; it answers 200 `ok` once the first tenant
 discovery has succeeded, and 503 before that; 120 s covers the start-up of about 1,500 organisations with 2x margin
@@ -879,6 +887,9 @@ Consulted in September 2026.
   <https://docs.github.com/en/webhooks/webhook-events-and-payloads>
 - [G4] GitHub, *Generating a user access token for a GitHub App* (device flow must be enabled in settings; expiring
   tokens): <https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app>
+- [G5] GitHub Actions, *Control the concurrency of workflows and jobs* (one running and one pending run per group; a
+  newer pending run cancels the older):
+  <https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs>
 - [S1] Stripe API: products <https://docs.stripe.com/api/products/create>, prices
   <https://docs.stripe.com/api/prices/create>
 - [S2] Stripe, API versions: <https://docs.stripe.com/upgrades>

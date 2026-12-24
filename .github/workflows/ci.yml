@@ -11,8 +11,11 @@ on:
 permissions:
   contents: read
 
+# A push to dev or main is deployed once its checks pass (Railway's "Wait for CI"), and GitHub cancels a
+# waiting run when a newer one joins its group. So each pushed commit has a group of its own, and only
+# pull requests (and manual or scheduled runs) share one per ref.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'latest' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
