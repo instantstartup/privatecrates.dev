@@ -376,7 +376,6 @@ async fn load_10000() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "on demand: see docs/load-test.md"]
 async fn load_one_large_org() {
     run(&Size {
         name: "1 org: 1,000 devs, 5,000 crates",
