@@ -106,13 +106,22 @@ async fn github(
     let duplicate = delivery
         .as_ref()
         .is_some_and(|id| state.webhook_deliveries.contains_key(id));
-    log::info!(event, duplicate; "accepted a GitHub webhook delivery");
     if duplicate {
+        log::info!(event, duplicate; "accepted a GitHub webhook delivery");
         return Ok(StatusCode::NO_CONTENT);
     }
-    handle(&state, header("x-github-event").unwrap_or_default(), &body)
+    let handled = handle(&state, header("x-github-event").unwrap_or_default(), &body)
         .await
-        .map_err(refused)?;
+        .map_err(refused);
+    // One line per delivery: an unreadable body was logged as refused, while another failure to handle it leaves
+    // the delivery accepted.
+    if !handled
+        .as_ref()
+        .is_err_and(|err| refusal_message(err).is_some())
+    {
+        log::info!(event, duplicate; "accepted a GitHub webhook delivery");
+    }
+    handled?;
     // Recorded only once handled, so that a redelivery of a failed event is not ignored.
     if let Some(id) = delivery {
         state.webhook_deliveries.insert(id, ()).await;

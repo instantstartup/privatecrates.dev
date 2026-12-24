@@ -46,8 +46,11 @@ async fn refused_deliveries_are_counted_in_the_status() {
         .await
         .unwrap();
     assert_eq!(error_code(unsigned).await, "webhook::signature_invalid");
+    // Signed, but not a payload: refused once `handle` reads it.
+    let unreadable = webhook(&h, "installation", "d-4", &json!("not a payload")).await;
+    assert_eq!(error_code(unreadable).await, "webhook::payload_invalid");
     let refused = webhooks().await;
-    assert_eq!(refused["refused_since_start"], 2, "{refused}");
+    assert_eq!(refused["refused_since_start"], 3, "{refused}");
     assert!(
         refused["last_refused_at"].as_str().unwrap().ends_with('Z'),
         "{refused}"
@@ -58,7 +61,7 @@ async fn refused_deliveries_are_counted_in_the_status() {
         .github_webhook(STORAGE_WEBHOOK_SECRET, "ping", "d-3", &zen)
         .await;
     assert_eq!(storage.status(), 204);
-    assert_eq!(webhooks().await["refused_since_start"], 2);
+    assert_eq!(webhooks().await["refused_since_start"], 3);
 }
 
 /// A crate published from `acme/story-engine`, and the index path to read it at.
