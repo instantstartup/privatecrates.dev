@@ -191,9 +191,14 @@ there is one.
     { "id": "immutable_releases", "status": "unchecked", "detail": "Before your first publish, turn on immutable releases in acme/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.", "action_url": "https://github.com/acme/crates-store/settings" }
   ],
   "suggested_slug": "acme",
+  "new_registries_paused": false,
   "terms": { "version": "2026-11-01", "url": "https://privatecrates.dev/legal/terms", "accepted": false }
 }
 ```
+`new_registries_paused` is `true` when the server pauses new registries (`NEW_REGISTRIES_PAUSED`, docs/deploy.md §7)
+and this organisation has no registry: the `settings` step can't be done, so the website says new registries are
+paused in its place and offers no form. It is `false` for an organisation with a registry, whatever the server says.
+
 Only org admins can act; members see the same checklist with `todo` steps `blocked` and a note to ask an admin.
 
 `unchecked` is a step PrivateCrates cannot check, which holds nothing back: the registry is shown, and members are
@@ -226,17 +231,18 @@ one crate, read from the server's copy of the storage repository's tree. The web
 ### `POST /api/orgs/{org}/settings` `{"slug": "acme", "accept_terms": "2026-11-01", "allow_manual_publish": false, "billing_email": "billing@acme.example"}`
 Admin only. `allow_manual_publish` (optional, default `false`) is the admin's choice of whether crates may also be
 published from developers' machines; it is written to `privatecrates.toml` as the default for every repository.
-Validates the slug (format, reserved), then `accept_terms` (`account::terms_not_accepted` 400), then that the
-organisation has no registry and the slug is not taken. It records the admin's acceptance of the terms first (if that
-fails, `records::unavailable` 503 and nothing is created), then has the storage App **create** `privatecrates.toml` in
-the storage repository (creation only; refused if it exists). Returns the onboarding document. `billing_email` is
-optional (missing or `null`); when it is sent it is checked right after `accept_terms`, as for `/trial`
-(`billing::email_invalid` 400, nothing recorded or created), and once the file is written, if the organisation's trial
-is available, the trial starts with that address as the Stripe customer's email, as `POST /terms` starts it. An email
-sent for an organisation with no trial to start (free, or during the preview) is ignored. Once the file is written the
-request succeeds whatever the trial does: a trial Stripe refused is logged, the document's `plan` step shows it still
-`todo`, and `POST /trial` or the next refresh starts it. Without `billing_email` no trial starts here, so a
-`POST /trial` that follows it (as the command line's set-up sends) starts it with its email.
+Checks first that the organisation has no registry (`account::settings_exist` 409), then that new registries are not
+paused (`account::new_registries_paused` 403, nothing recorded or created). Validates the slug (format, reserved), then
+`accept_terms` (`account::terms_not_accepted` 400), then that the slug is not taken. It records the admin's acceptance
+of the terms first (if that fails, `records::unavailable` 503 and nothing is created), then has the storage App
+**create** `privatecrates.toml` in the storage repository (creation only; refused if it exists). Returns the onboarding
+document. `billing_email` is optional (missing or `null`); when it is sent it is checked right after `accept_terms`, as
+for `/trial` (`billing::email_invalid` 400, nothing recorded or created), and once the file is written, if the
+organisation's trial is available, the trial starts with that address as the Stripe customer's email, as `POST /terms`
+starts it. An email sent for an organisation with no trial to start (free, or during the preview) is ignored. Once the
+file is written the request succeeds whatever the trial does: a trial Stripe refused is logged, the document's `plan`
+step shows it still `todo`, and `POST /trial` or the next refresh starts it. Without `billing_email` no trial starts
+here, so a `POST /trial` that follows it (as the command line's set-up sends) starts it with its email.
 
 ### `POST /api/orgs/{org}/terms` `{"accept_terms": "2026-11-01", "billing_email": "billing@acme.example"}`
 Admin only. For a registry set up before the terms, or before their current version: records the admin's acceptance.
