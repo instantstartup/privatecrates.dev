@@ -3,7 +3,7 @@
 `crates/privatecrates-server/tests/it/load/` measures how the server grows with the organisations it serves: how long
 its first discovery takes, how much memory and how many GitHub calls that costs, whether it answers while discovering,
 and the latency targets of SPEC §8 (cached requests under 20 ms, cold ones under 500 ms, a 5 MB publish under 5 s)
-under no other load.
+with no other load running.
 
 What its numbers mean for how far the registry scales, and what it costs to run, is in [scaling.md](scaling.md).
 
