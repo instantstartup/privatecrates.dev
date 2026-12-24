@@ -802,12 +802,16 @@ async fn the_price_follows_the_members_in_steps() {
     assert_eq!(stripe.subscription_requests().len(), sent);
 
     // 51 members: the next step, $250 a month in 25 units of the one $10 price.
-    h.fake.add_org_members(&h.org, 35);
-    membership_changed(&h, "member_added", "add-4").await;
+    for n in 4..39 {
+        h.fake.add_org_members(&h.org, 1);
+        membership_changed(&h, "member_added", &format!("add-{n}")).await;
+    }
     assert_eq!(quantity(), 25);
     assert_eq!(session_org(&h, &session).await["monthly_price_usd"], 250);
-    h.fake.remove_org_members(&h.org, 35);
-    membership_changed(&h, "member_removed", "remove-bulk").await;
+    for n in 0..35 {
+        h.fake.remove_org_members(&h.org, 1);
+        membership_changed(&h, "member_removed", &format!("shrink-{n}")).await;
+    }
     assert_eq!(quantity(), 10);
 
     // Back to 5 members: free, and the subscription costs nothing until it grows again.
