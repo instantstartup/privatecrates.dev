@@ -682,9 +682,12 @@ async fn a_crash_before_the_index_append_is_recovered() {
 }
 
 #[tokio::test]
-async fn publish_lists_one_page_of_releases() {
+async fn publish_lists_one_page_of_releases_and_leaves_an_older_draft() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");
+    // Seeded first, so it is older than the 150 releases after it and off the newest page.
+    h.fake
+        .add_draft_release(h.org.storage_repo, "story_engine-0.1.0");
     for i in 0..150 {
         h.fake.add_release(
             h.org.storage_repo,
@@ -707,6 +710,16 @@ async fn publish_lists_one_page_of_releases() {
         .filter(|c| c.starts_with("GET /repos/") && c.ends_with("/releases"))
         .count();
     assert_eq!(lists, 1);
+    assert_eq!(
+        h.fake.drafts(h.org.storage_repo),
+        vec!["story_engine-0.1.0".to_string()]
+    );
+    assert!(
+        h.fake
+            .releases(h.org.storage_repo)
+            .iter()
+            .any(|(tag, immutable, _)| tag == "story_engine-0.1.0" && *immutable)
+    );
 }
 
 #[tokio::test]
