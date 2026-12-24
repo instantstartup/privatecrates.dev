@@ -1,6 +1,6 @@
 //! The website's sign-in, session and account API (docs/website-api.md).
 
-use crate::common::{Crate, Harness, cookie, error_code};
+use crate::common::{Crate, Harness, Options, cookie, error_code};
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::{github::AppKind, records::Accepted};
 use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID, StorageSelection};
@@ -633,6 +633,13 @@ async fn settings_create_the_registry() {
     let response = settings(&member, "globex").await.unwrap();
     assert_eq!(response.status(), 403);
     assert_eq!(error_code(response).await, "account::admin_required");
+    let doc: Value = h
+        .api_get("/api/orgs/globex/onboarding", &admin)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(doc["new_registries_paused"], false);
     for (slug, status, code) in [
         ("Globex", 400, "account::slug_invalid"),
         ("-globex", 400, "account::slug_invalid"),
@@ -888,6 +895,76 @@ async fn storage_must_be_ready_before_settings() {
         .unwrap();
     assert_eq!(response.status(), 409);
     assert_eq!(error_code(response).await, "account::storage_not_ready");
+}
+
+#[tokio::test]
+async fn paused_registries_refuse_new_ones_and_keep_existing_ones() {
+    let h = Harness::start_with(Options {
+        new_registries_paused: true,
+        ..Options::default()
+    })
+    .await;
+    let globex = h.fake.add_org_without_apps("globex");
+    h.fake.install_app(&globex, READER_APP_ID);
+    h.fake.install_app(&globex, STORAGE_APP_ID);
+    let globex_admin = h.fake.add_user("carol", "ghu_", &[]);
+    h.fake.add_member(&globex_admin, &globex, "admin");
+    let globex_member = h.fake.add_user("dave", "ghu_", &[]);
+    h.fake.add_member(&globex_member, &globex, "member");
+    let globex_admin = h.sign_in(&globex_admin).await;
+    let globex_member = h.sign_in(&globex_member).await;
+    let (_, acme_admin) = admin(&h).await;
+    let settings = |org: &str, session: &str| {
+        h.api_post(&format!("/api/orgs/{org}/settings"), session)
+            .body(json!({ "slug": "globex", "accept_terms": TERMS_VERSION }).to_string())
+            .send()
+    };
+    let onboarding = |org: &'static str, session: String| {
+        let h = &h;
+        async move {
+            let response = h
+                .api_get(&format!("/api/orgs/{org}/onboarding"), &session)
+                .await;
+            response.json::<Value>().await.unwrap()
+        }
+    };
+
+    // A member is told only that an admin is needed.
+    let response = settings("globex", &globex_member).await.unwrap();
+    assert_eq!(response.status(), 403);
+    assert_eq!(error_code(response).await, "account::admin_required");
+
+    // An organisation without a registry is refused before anything is written, and told so on the setup page.
+    let response = settings("globex", &globex_admin).await.unwrap();
+    assert_eq!(response.status(), 403);
+    assert_eq!(error_code(response).await, "account::new_registries_paused");
+    assert!(
+        h.fake
+            .file(globex.storage_repo, "privatecrates.toml")
+            .is_none()
+    );
+    assert!(!h.state.terms.accepted(globex.id).await);
+    assert_eq!(
+        onboarding("globex", globex_admin).await["new_registries_paused"],
+        true
+    );
+
+    // An organisation with a registry sees no change: it reads and publishes, and its settings still exist.
+    assert_eq!(
+        onboarding("acme", acme_admin.clone()).await["new_registries_paused"],
+        false
+    );
+    let response = settings("acme", &acme_admin).await.unwrap();
+    assert_eq!(response.status(), 409);
+    assert_eq!(error_code(response).await, "account::settings_exist");
+    let repo = h.repo("story-engine");
+    let krate = Crate::new("story_engine", "0.1.0", "acme/story-engine");
+    h.publish_from_ci("acme/story-engine", repo, &krate).await;
+    let reader = h.fake.add_user("erin", "ghu_", &[(repo, false)]);
+    let response = h.get("/index/st/or/story_engine", Some(&reader)).await;
+    assert_eq!(response.status(), 200);
+    let line: Value = serde_json::from_str(response.text().await.unwrap().trim()).unwrap();
+    assert_eq!(line["vers"], "0.1.0");
 }
 
 #[tokio::test]

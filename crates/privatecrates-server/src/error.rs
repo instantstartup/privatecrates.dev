@@ -636,6 +636,14 @@ pub enum ApiError {
     },
 
     #[error(
+        "new registries are paused for now; existing registries are unaffected. Write to \
+         support@privatecrates.dev to be told when they open"
+    )]
+    #[diagnostic(code(account::new_registries_paused))]
+    #[http_status(403)]
+    NewRegistriesPaused,
+
+    #[error(
         "creating a registry needs an organisation admin to accept the PrivateCrates terms; read them at \
          {terms_url}, then send `accept_terms` with the current version, {version}"
     )]
