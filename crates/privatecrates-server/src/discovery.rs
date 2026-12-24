@@ -4,14 +4,35 @@
 //! registry hosts and the account API answer 503, and `/healthz`, derived from `Tenants`, says why; after that, a
 //! failed discovery keeps the last known tenants serving.
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
-use axum::http::StatusCode;
+use axum::{
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::Next,
+    response::Response,
+};
 
 use crate::{
+    AppState,
     github::{AppKind, GitHub, GitHubError},
     tenant::NotDiscovered,
 };
+
+/// Middleware for routes that need tenants: holds the request until the first discovery ends, at most
+/// `Config::first_discovery_wait`, so a request that reaches a server still starting is answered rather than refused.
+/// Past the wait the route's lookups refuse as before. Never on `/healthz`, which deploys wait on.
+pub async fn wait_for_first_discovery(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    state
+        .tenants
+        .first_discovery(state.config.first_discovery_wait)
+        .await;
+    next.run(request).await
+}
 
 /// What `/healthz` answers for `Tenants::status`. Deploys wait for its 200, so a server that has never known its
 /// tenants never replaces one that does.

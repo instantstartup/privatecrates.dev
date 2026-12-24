@@ -458,10 +458,20 @@ fn apex_router(state: Arc<AppState>) -> Router {
     }
     router
         .route("/api/v1/auth", get(routes::apex_auth_info))
-        .merge(account::routes(state.clone()))
+        .merge(
+            account::routes(state.clone()).route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                discovery::wait_for_first_discovery,
+            )),
+        )
         .merge(billing::routes())
         .merge(status::routes())
-        .merge(webhooks::routes())
+        .merge(
+            webhooks::routes().route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                discovery::wait_for_first_discovery,
+            )),
+        )
         .fallback(website::serve)
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -501,6 +511,10 @@ fn tenant_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/oidc/exchange", post(routes::oidc_exchange))
         .route("/api/v1/auth", get(routes::auth_info))
         .merge(search::routes())
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            discovery::wait_for_first_discovery,
+        ))
         .with_state(state)
 }
 

@@ -158,6 +158,7 @@ impl Harness {
             new_tokens: NEW_TOKENS,
             tenant_refresh: Duration::from_secs(600),
             storage_refresh: Duration::from_secs(60),
+            first_discovery_wait: config::FIRST_DISCOVERY_WAIT,
         };
         prepare(&fake, &mut config);
         let state = Arc::new(AppState::new(config).unwrap());

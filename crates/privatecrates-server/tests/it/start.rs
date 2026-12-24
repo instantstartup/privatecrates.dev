@@ -73,6 +73,61 @@ async fn a_registry_with_many_crates_loads_with_one_archive_call() {
     }
 }
 
+/// A registry request that reaches a server still on its first discovery is answered once that discovery ends, not
+/// refused.
+#[tokio::test]
+async fn a_registry_request_during_the_first_discovery_waits_for_it() {
+    let h = Harness::start_undiscovered(|_, _| {}).await;
+    let repo = h.repo("story-engine");
+    let member = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
+    // The discovery is held at GitHub until it is surely running, and let go as the read is sent: the read meets it
+    // still running, with most of its GitHub calls ahead of it.
+    let installations = h.fake.hold("/app/installations");
+    let state = h.state.clone();
+    let discovery = tokio::spawn(async move { state.discover().await });
+    installations.until_held(1).await;
+    let discovered = async {
+        installations.release();
+        discovery.await.unwrap()
+    };
+    let (response, discovered) =
+        tokio::join!(h.get("/index/config.json", Some(&member)), discovered);
+    discovered.unwrap();
+    assert_eq!(response.status(), 200);
+}
+
+#[tokio::test]
+async fn past_the_wait_a_registry_request_says_when_to_retry() {
+    let h = Harness::start_undiscovered(|_, config| {
+        config.first_discovery_wait = Duration::from_millis(50)
+    })
+    .await;
+    let repo = h.repo("story-engine");
+    let member = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
+    let response = h.get("/index/config.json", Some(&member)).await;
+    assert_eq!(response.status(), 503);
+    assert_eq!(response.headers()["retry-after"], "1");
+    assert_eq!(error_code(response).await, "server::starting");
+}
+
+/// `/healthz`, which deploys wait on, says at once that discovery is running: it never waits for it.
+#[tokio::test]
+async fn healthz_does_not_wait_for_the_first_discovery() {
+    let h = Harness::start_undiscovered(|_, config| {
+        config.first_discovery_wait = Duration::from_secs(30)
+    })
+    .await;
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        h.client.get(h.apex("/healthz")).send(),
+    )
+    .await
+    .expect("/healthz answers without waiting for the first discovery")
+    .unwrap();
+    assert_eq!(response.status(), 503);
+    assert_eq!(response.text().await.unwrap(), "discovering tenants");
+}
+
 /// A website directory with a home page.
 fn website() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
