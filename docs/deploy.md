@@ -883,7 +883,7 @@ address, when a deployment **crashes** after reaching its restart limit [R3], an
 
 ## 15. Sources
 
-Consulted in September 2026.
+Consulted in September 2026, except [S8], consulted in December 2026.
 
 - [R1] Railway, *Working with Domains* (custom domains, wildcard domains, Cloudflare, plan limits):
   <https://docs.railway.com/networking/domains/working-with-domains>
