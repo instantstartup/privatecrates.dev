@@ -55,6 +55,15 @@ pub enum GitHubError {
     #[error("GitHub refused the {app} App's credentials")]
     #[diagnostic(code(github::app_refused))]
     AppRefused { app: AppKind },
+    /// GitHub refused the Reader App's client id or secret in a web sign-in's code exchange: this environment's are
+    /// wrong. Nothing the user did.
+    #[error("GitHub refused the Reader App's client secret")]
+    #[diagnostic(code(github::client_secret_refused))]
+    ClientSecretRefused,
+    /// GitHub accepted the client secret but not the code: it is unknown, used or expired.
+    #[error("GitHub rejected the sign-in code")]
+    #[diagnostic(code(github::code_rejected))]
+    CodeRejected,
     #[error("not found")]
     #[diagnostic(code(github::not_found))]
     NotFound,
@@ -874,10 +883,7 @@ impl GitHub {
                 access_token,
                 expires_in: response.expires_in,
             }),
-            // GitHub answers 200 with an error code, such as `bad_verification_code`.
-            None => Err(GitHubError::Unexpected {
-                reason: response.error.unwrap_or_else(|| "no access token".into()),
-            }),
+            None => Err(web_flow_error(response.error)),
         }
     }
 
@@ -1600,10 +1606,96 @@ pub fn now_secs() -> u64 {
         .as_secs()
 }
 
+/// The error of a web-flow code exchange that GitHub answered 200 with its `error` code and no token.
+fn web_flow_error(code: Option<String>) -> GitHubError {
+    match code.as_deref() {
+        Some("incorrect_client_credentials") => GitHubError::ClientSecretRefused,
+        Some("bad_verification_code") => GitHubError::CodeRejected,
+        _ => GitHubError::Unexpected {
+            reason: code.unwrap_or_else(|| "no access token".into()),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::http_error::tests::{refused_request, undecodable_answer};
+
+    #[tokio::test]
+    async fn the_web_flow_exchange_tells_a_refused_secret_from_a_rejected_code() {
+        use privatecrates_testkit::{FakeGitHub, READER_CLIENT_ID, READER_CLIENT_SECRET};
+        let fake = FakeGitHub::start().await;
+        let mut config = crate::config::tests::config("privatecrates.dev");
+        config.github_api = fake.url.parse().unwrap();
+        config.github_web = fake.url.parse().unwrap();
+        let key = privatecrates_testkit::app_private_key().as_bytes().to_vec();
+        config.reader_app.private_key_pem = key.clone();
+        config.storage_app.private_key_pem = key;
+        let gh = GitHub::new(&config).unwrap();
+        let token = fake.add_user("alice", "ghu_", &[]);
+        let code = fake.web_flow_code(&token);
+        let callback = "https://privatecrates.dev/auth/github/callback";
+
+        let accepted = gh
+            .exchange_code(READER_CLIENT_ID, READER_CLIENT_SECRET, &code, callback)
+            .await;
+        assert_eq!(accepted.unwrap().access_token, token);
+        let (secret_refused, code_rejected) =
+            (GitHubError::ClientSecretRefused, GitHubError::CodeRejected);
+        for (id, secret, code, refused) in [
+            (READER_CLIENT_ID, "wrong", "made-up", &secret_refused),
+            (
+                "Iv1.wrong",
+                READER_CLIENT_SECRET,
+                "made-up",
+                &secret_refused,
+            ),
+            (
+                READER_CLIENT_ID,
+                READER_CLIENT_SECRET,
+                "made-up",
+                &code_rejected,
+            ),
+            // A code is used once.
+            (
+                READER_CLIENT_ID,
+                READER_CLIENT_SECRET,
+                &code,
+                &code_rejected,
+            ),
+        ] {
+            let Err(e) = gh.exchange_code(id, secret, code, callback).await else {
+                panic!("{id} {secret} {code}: GitHub accepted the exchange");
+            };
+            assert_eq!(
+                std::mem::discriminant(&e),
+                std::mem::discriminant(refused),
+                "{id} {secret} {code}: {e:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn web_flow_error_codes_are_typed() {
+        let error = |code: Option<&str>| web_flow_error(code.map(str::to_owned));
+        assert!(matches!(
+            error(Some("incorrect_client_credentials")),
+            GitHubError::ClientSecretRefused
+        ));
+        assert!(matches!(
+            error(Some("bad_verification_code")),
+            GitHubError::CodeRejected
+        ));
+        assert!(matches!(
+            error(Some("unverified_user_email")),
+            GitHubError::Unexpected { reason } if reason == "unverified_user_email"
+        ));
+        assert!(matches!(
+            error(None),
+            GitHubError::Unexpected { reason } if reason == "no access token"
+        ));
+    }
 
     #[tokio::test]
     async fn http_errors_hold_no_url_or_body() {

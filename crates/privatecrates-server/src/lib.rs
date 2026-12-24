@@ -25,6 +25,7 @@ mod request_limits;
 pub mod routes;
 pub mod search;
 pub mod session;
+pub mod sign_in_check;
 pub mod status;
 mod storage_archive;
 pub mod telemetry;
@@ -124,6 +125,8 @@ pub struct AppState {
     pub terms: Terms,
     /// When the server started, in Unix seconds.
     pub started_at: u64,
+    /// Whether GitHub accepts the Reader App's client secret.
+    pub sign_in: sign_in_check::SignInCheck,
 }
 
 impl AppState {
@@ -168,6 +171,7 @@ impl AppState {
             compliance: compliance::Compliance::default(),
             terms: Terms::new(records),
             started_at: github::now_secs(),
+            sign_in: sign_in_check::SignInCheck::default(),
             config,
         })
     }
@@ -510,7 +514,8 @@ fn tenant_router(state: Arc<AppState>) -> Router {
 /// Discovers tenants, at once and then retrying until it succeeds (see [`discovery::keep_discovering`]), and keeps
 /// them, their storage snapshots, subscriptions and member counts fresh, and starts the trials of tenants that grew
 /// past the free member limit. Webhooks (SPEC §7, and Stripe's) make most of this unnecessary; the timers remain as
-/// the backstop, for instance for a webhook that reached an instance being replaced by a deploy.
+/// the backstop, for instance for a webhook that reached an instance being replaced by a deploy. Also checks the
+/// Reader App's client secret (see [`sign_in_check`]).
 pub fn spawn_refresh(state: Arc<AppState>) {
     let subscriptions = state.clone();
     tokio::spawn(async move {
@@ -542,6 +547,11 @@ pub fn spawn_refresh(state: Arc<AppState>) {
             storage.refresh_storage().await;
         }
     });
+    let sign_in = state.clone();
+    tokio::spawn(sign_in_check::keep_checking(move || {
+        let state = sign_in.clone();
+        async move { sign_in_check::check_once(&state).await }
+    }));
     let every = state.config.tenant_refresh;
     let logged = state.clone();
     tokio::spawn(discovery::keep_discovering(
