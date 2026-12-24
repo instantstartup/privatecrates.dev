@@ -682,6 +682,52 @@ async fn a_crash_before_the_index_append_is_recovered() {
 }
 
 #[tokio::test]
+async fn publish_lists_one_page_of_releases() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    for i in 0..150 {
+        h.fake.add_release(
+            h.org.storage_repo,
+            &format!("seed-{i}"),
+            &format!("seed-{i}.crate"),
+            b"seed",
+        );
+    }
+    h.fake.clear_calls();
+    h.publish_from_ci(
+        "acme/story-engine",
+        repo,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
+    let lists = h
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("GET /repos/") && c.ends_with("/releases"))
+        .count();
+    assert_eq!(lists, 1);
+}
+
+#[tokio::test]
+async fn publish_deletes_a_recent_stale_draft() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    h.fake
+        .add_draft_release(h.org.storage_repo, "story_engine-0.1.0");
+    h.publish_from_ci(
+        "acme/story-engine",
+        repo,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
+    assert!(h.fake.drafts(h.org.storage_repo).is_empty());
+    let releases = h.fake.releases(h.org.storage_repo);
+    assert_eq!(releases.len(), 1);
+    assert_eq!(releases[0].0, "story_engine-0.1.0");
+}
+
+#[tokio::test]
 async fn name_clashes_with_crates_io() {
     let h = Harness::start().await;
     let repo = h.repo("serde");
