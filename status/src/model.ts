@@ -31,6 +31,8 @@ export interface ComponentDefinition {
 	registryHost: boolean;
 	/** Degraded when the server's `/api/status` fails (it is served by the same apex as the website). */
 	statusEndpoint?: boolean;
+	/** Down when the server reports GitHub refusing its sign-in client secret (`/api/status` `sign_in.state`). */
+	signInSecret?: boolean;
 	provider?: Provider;
 	dependencies: UpstreamDependency[];
 	/** The worst state an upstream problem alone can cause (reads only need GitHub on cold caches). */
@@ -81,6 +83,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
 		detail: 'Signing in with GitHub, and Cargo tokens',
 		server: true,
 		registryHost: false,
+		signInSecret: true,
 		provider: 'github',
 		dependencies: [{ name: 'API Requests', observed: true }],
 	},

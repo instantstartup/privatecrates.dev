@@ -41,7 +41,8 @@ we are down. DNS is already on Cloudflare.
   a problem with a dependency of that component we call, and ours otherwise. The website takes a discovery failure as
   GitHub's when GitHub reports a problem with any dependency the server calls for the other components, and stays
   degraded either way. Another failure of ours beside it, such as a failing `/api/status`, keeps a component ours.
-  Any other `503` is ours.
+  Any other `503` is ours. When the server's own check of its GitHub sign-in client (its `/api/status`
+  `sign_in.state`) is `refused`, Sign-in is in outage, ours whatever GitHub says.
 - **History**: 90 days of per-minute probe results, summarised per day (a bar per day, like Statuspage), in
   Cloudflare D1 (or KV). **Incidents**: written by us, as Markdown files in `status/incidents/` deployed with the
   Worker (title, start, end, affected components, updates); shown on the page, with an Atom feed at `/feed.xml`.

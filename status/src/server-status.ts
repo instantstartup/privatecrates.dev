@@ -16,6 +16,18 @@ export interface ServerStatus {
 	github: CallCounts;
 	/** Absent when Stripe is not configured on that environment. */
 	stripe?: CallCounts;
+	/** The server's own check of its GitHub sign-in client; absent from servers that predate it, or with a state we do not know. */
+	signIn?: SignInState;
+}
+
+export type SignInState = 'ok' | 'refused' | 'unknown';
+
+const SIGN_IN_STATES: readonly string[] = ['ok', 'refused', 'unknown'] satisfies SignInState[];
+
+/** A state we do not know reads as absent: it must not make the rest of the body unreadable. */
+function signInState(value: unknown): SignInState | undefined {
+	if (!isRecord(value) || typeof value.state !== 'string') return undefined;
+	return SIGN_IN_STATES.includes(value.state) ? (value.state as SignInState) : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -53,6 +65,7 @@ export function parseServerStatus(body: unknown): ServerStatus | undefined {
 		startedAt: typeof body.started_at === 'string' ? body.started_at : '',
 		github,
 		stripe,
+		signIn: signInState(body.sign_in),
 	};
 }
 

@@ -16,7 +16,7 @@ import { COMPONENTS, type ComponentId, type Environment, type State } from '../s
 import { buildMime, deliver, encodeWords, ntfyRequest, type Channels } from '../src/notify.ts';
 import type { Fetch } from '../src/probes.ts';
 import { loadLatest } from '../src/store.ts';
-import { memoryD1, observation, snapshot, upstreams } from './helpers.ts';
+import { memoryD1, observation, server, snapshot, upstreams } from './helpers.ts';
 import { EmailMessage } from './stubs/cloudflare-email.ts';
 
 const PROD: Environment = { id: 'production', name: 'Production', apex: 'privatecrates.dev', canary: 'canary', path: '/' };
@@ -102,6 +102,17 @@ describe('deciding when to page', () => {
 		expect(items[1]![0]).toMatchObject({ kind: 'page', cause: 'api-errors' });
 		const msg = compose(PROD, items[1]!, { statusUrl: 'https://status.privatecrates.dev', production: true })!;
 		expect(msg.body).toContain('Whose: unclear.');
+		expect(msg.priority).toBe(5);
+	});
+
+	it('pages a person when the server reports its sign-in secret refused, as ours', () => {
+		const refused = evaluate(observation({ server: { ...server(), signIn: 'refused' } }), upstreams());
+		const { items } = simulate(Array<Evaluation>(CONFIRM_RUNS).fill(refused));
+		expect(items.slice(0, -1).flat()).toEqual([]);
+		expect(items[CONFIRM_RUNS - 1]).toEqual([
+			expect.objectContaining({ kind: 'page', component: 'signin', state: 'outage', cause: 'ours' }),
+		]);
+		const msg = compose(PROD, items[CONFIRM_RUNS - 1]!, { statusUrl: 'https://status.privatecrates.dev', production: true })!;
 		expect(msg.priority).toBe(5);
 	});
 

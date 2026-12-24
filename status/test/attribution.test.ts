@@ -83,6 +83,26 @@ describe('our own probes fail, upstream healthy: it is ours', () => {
 		expect(states(ev)).toEqual(ALL_OK);
 	});
 
+	it('the server reporting its sign-in secret refused takes down sign-in only, as ours, even during a GitHub incident', () => {
+		const refused = observation({ server: { ...server(), signIn: 'refused' } });
+		const ev = evaluate(refused, upstreams());
+		expect(states(ev)).toEqual({ ...ALL_OK, signin: 'outage' });
+		expect(byId(ev).signin).toMatchObject({
+			cause: 'ours',
+			reasons: [{ kind: 'ours', text: 'Signing in with GitHub fails: our configuration, being fixed' }],
+		});
+		// Our calls to GitHub failing too, so the incident is a reason and not only a note.
+		const failing = observation({ server: { ...server(counts(100, 60)), signIn: 'refused' } });
+		const during = byId(evaluate(failing, upstreams(githubApiIncident('major_outage')))).signin;
+		expect(during).toMatchObject({ state: 'outage', cause: 'ours' });
+		expect(during.reasons.map((r) => r.kind)).toEqual(['ours', 'upstream', 'api-errors']);
+	});
+
+	it.each([['ok'], ['unknown'], ['absent']] as const)('a sign-in check that is %s changes nothing', (signIn) => {
+		const s = signIn === 'absent' ? server() : { ...server(), signIn };
+		expect(evaluate(observation({ server: s }), upstreams())).toEqual(evaluate(observation(), upstreams()));
+	});
+
 	it('our failure is listed before an upstream incident that happens at the same time', () => {
 		const ev = evaluate(
 			observation({ healthz: { ok: false, status: 503, ms: 20, error: 'HTTP 503' }, server: undefined }),
@@ -171,6 +191,27 @@ describe('/healthz 503 with a known reason: the server is up but does not know i
 	it('a discovery failure stays ours when GitHub’s page cannot be read', () => {
 		const gh = unavailable('github', 'https://www.githubstatus.com', '2026-09-27T14:30:00Z', 'timeout');
 		expect(byId(evaluate(notReady('discovery-failed'), upstreams(gh))).signin).toMatchObject({ state: 'outage', cause: 'ours' });
+	});
+
+	it('a refused sign-in secret keeps sign-in ours during a discovery failure GitHub would otherwise explain', () => {
+		const obs = { ...notReady('discovery-failed'), server: { ...server(), signIn: 'refused' as const } };
+		const c = byId(evaluate(obs, upstreams(githubApiIncident('major_outage'))));
+		expect(c.signin).toMatchObject({ state: 'outage', cause: 'ours' });
+		expect(c.signin.reasons.map((r) => r.text)).toEqual([
+			'Our server cannot load its registries from GitHub',
+			'Signing in with GitHub fails: our configuration, being fixed',
+			'GitHub API Requests is having an incident',
+		]);
+		// The other components on the server still take GitHub's word for the discovery failure.
+		expect(c.reads).toMatchObject({ state: 'outage', cause: 'upstream' });
+	});
+
+	it('a refused sign-in secret is listed beside a failing health check', () => {
+		const obs = observation({ healthz: { ok: false, status: 0, ms: 10000, error: 'timeout' }, server: { ...server(), signIn: 'refused' } });
+		expect(byId(evaluate(obs, upstreams())).signin.reasons.map((r) => r.text)).toEqual([
+			'Our server is not responding',
+			'Signing in with GitHub fails: our configuration, being fixed',
+		]);
 	});
 
 	it('the website’s /api/status check still applies', () => {
