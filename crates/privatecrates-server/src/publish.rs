@@ -749,7 +749,10 @@ async fn store_release(
     let result = async {
         let asset = gh
             .upload_asset(&token, &draft, &asset_name, upload.crate_bytes.clone())
-            .await?;
+            .await
+            .inspect_err(|e| {
+                eprintln!("DIAG upload error: {e:?}");
+            })?;
         if asset.digest.as_deref() != Some(&digest) {
             log::error!(expected:% = digest, got:? = asset.digest; "uploaded asset digest mismatch");
             return Err(ApiError::DigestMismatch);
