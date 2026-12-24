@@ -1,8 +1,6 @@
 //! The registry's behaviour over HTTP, against a fake GitHub.
 
-mod common;
-
-use common::{COMMIT, Crate, Harness, error_detail};
+use crate::common::{COMMIT, Crate, Harness, error_detail};
 use privatecrates_common::audience;
 use serde_json::Value;
 

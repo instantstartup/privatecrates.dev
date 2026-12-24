@@ -12,10 +12,8 @@ use privatecrates_server::github::GitHubError;
 use privatecrates_testkit::ratelimit::Principal;
 use tokio::task::JoinHandle;
 
-use crate::{
-    common::{Crate, Harness},
-    world::{SMALL, Size, Timed, VERSION, crate_name, mib, ms, resident_kib, seed, timed},
-};
+use super::world::{SMALL, Size, Timed, VERSION, crate_name, mib, ms, resident_kib, seed, timed};
+use crate::common::{Crate, Harness};
 
 /// Requests in each latency measurement, or as many as the organisation has crates when it has fewer.
 const SAMPLES: usize = 200;

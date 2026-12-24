@@ -1,8 +1,6 @@
 //! GitHub's rate limits and outages: what we do when GitHub says wait, or fails for a moment.
 
-mod common;
-
-use common::{Crate, Harness, error_code};
+use crate::common::{Crate, Harness, error_code};
 use privatecrates_testkit::ratelimit::Principal;
 
 const ASSETS: &str = "/releases/assets/";
@@ -215,7 +213,7 @@ async fn a_flood_of_made_up_tokens_does_not_reach_github() {
     }
     // The harness's limit refills too slowly for any token to come back during the loop: exactly the burst is
     // admitted, whatever the runner's speed.
-    let burst = common::NEW_TOKENS.burst as usize;
+    let burst = crate::common::NEW_TOKENS.burst as usize;
     assert_eq!(refused, 250 - burst, "{refused}");
     // Only the burst's worth went to GitHub: each admitted token is checked once, by asking whether it can read
     // the storage repository, and GitHub's 401 ends the request there.

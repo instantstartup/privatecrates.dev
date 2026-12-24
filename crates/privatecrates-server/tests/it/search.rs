@@ -1,8 +1,6 @@
 //! Search (SPEC §9): private crates the caller can read, labelled, then crates.io's results.
 
-mod common;
-
-use common::{Crate, Harness};
+use crate::common::{Crate, Harness};
 use serde_json::Value;
 
 async fn search(h: &Harness, query: &str, token: &str) -> Value {

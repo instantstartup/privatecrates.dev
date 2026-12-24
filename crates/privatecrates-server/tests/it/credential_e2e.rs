@@ -1,11 +1,9 @@
 //! Real `cargo` with this credential provider against a real server and a fake GitHub.
 
-mod common;
-
 use std::{path::Path, process::Output};
 
+use crate::common::{self, Harness};
 use base64::Engine as _;
-use common::Harness;
 use privatecrates_testkit::{ACTIONS_REQUEST_TOKEN, FakeGitHub};
 use serde_json::Value;
 

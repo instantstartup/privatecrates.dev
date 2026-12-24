@@ -2,11 +2,9 @@
 //! answer 503 until tenants are discovered, and a later discovery recovers with no restart. Starting with a registry
 //! of many crates: its owners files come from one archive, not one call each.
 
-mod common;
-
 use std::{collections::BTreeMap, time::Duration};
 
-use common::{Harness, error_code};
+use crate::common::{Harness, error_code};
 use futures_util::StreamExt;
 use privatecrates_common::{
     TERMS_VERSION,

@@ -20,13 +20,11 @@ use reqwest::{Client, RequestBuilder};
 use serde_json::Value;
 use tokio::task::JoinSet;
 
-use crate::{
-    common::Harness,
-    world::{
-        Answer, Answers, SMALL, Size, VERSION, crate_name, ms, p50_p99, seed, send, send_for_body,
-        statuses,
-    },
+use super::world::{
+    Answer, Answers, SMALL, Size, VERSION, crate_name, ms, p50_p99, seed, send, send_for_body,
+    statuses,
 };
+use crate::common::Harness;
 
 /// One organisation of [`SMALL`]'s shape.
 const ONE_ORG: Size = Size {

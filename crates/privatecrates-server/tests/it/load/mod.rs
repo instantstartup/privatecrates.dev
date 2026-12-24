@@ -5,8 +5,6 @@
 //! ignored, run on demand, and each prints its markdown table. docs/load-test.md says how to run them and what each
 //! column measures.
 
-#[path = "../common/mod.rs"]
-mod common;
 mod growth;
 mod scenarios;
 mod world;

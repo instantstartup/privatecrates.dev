@@ -1,21 +1,19 @@
 //! The whole flow for a crate repository: `cargo privatecrates init`, a publish from (simulated) GitHub Actions
 //! with the credential provider, then `cargo privatecrates doctor`.
 
-mod common;
-
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     process::Output,
 };
 
-use common::Harness;
+use crate::common::Harness;
 use privatecrates_testkit::{ACTIONS_REQUEST_TOKEN, FakeGitHub};
 use serde_json::Value;
 
 /// Both client tools, built from the root workspace for this run: the CLI, and the credential provider beside it.
 static CLI: std::sync::LazyLock<PathBuf> =
-    std::sync::LazyLock::new(|| common::client_binary("cargo-privatecrates"));
+    std::sync::LazyLock::new(|| crate::common::client_binary("cargo-privatecrates"));
 
 /// The directory holding the credential provider's binary, next to the CLI's.
 fn provider_dir() -> PathBuf {
