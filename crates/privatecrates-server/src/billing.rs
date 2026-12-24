@@ -1,5 +1,6 @@
 //! Billing with Stripe (docs/website-api.md): free for organisations with few members; above that, $10 a month for
-//! each member past the free limit, never more than $100 a month, after a no-card trial.
+//! each member past the free limit up to $100, then $250 above 50 members and $500 above 200, never more than $500 a
+//! month ([`pricing`]), after a no-card trial.
 //!
 //! The Stripe price is $10 per unit per month; a subscription's quantity is its monthly price in those units
 //! ([`pricing::stripe_quantity`]), kept in step with the member count. Changes apply from the next invoice, without
@@ -659,7 +660,7 @@ impl Billing {
             )
             .await?;
         if let Some(to) = change.quantity {
-            log::info!(org_id = org_id, from = quantity, to = to; "billed members changed");
+            log::info!(org_id = org_id, from = quantity, to = to; "billed units changed");
         }
         if let Some(paused) = change.pause {
             log::info!(org_id = org_id, paused = paused; "invoice collection changed");
