@@ -311,6 +311,9 @@
 								? ` until ${trialEnds}`
 								: ''}{trialDaysLeft !== null ? ` (${plural(trialDaysLeft, 'day')} left)` : ''}. Then ${price} a
 							month{hasCard ? ', charged to the card on file' : ' once an admin adds a card'}.
+							<span class="fine">
+								{priceNote}
+							</span>
 						{:else if plan === 'paid'}
 							${price} a month{periodEnd ? `, renews ${periodEnd}` : ''}.
 							<span class="fine">
@@ -318,6 +321,9 @@
 							</span>
 						{:else if plan === 'past_due'}
 							${price} a month. Payment overdue: Stripe is retrying the card.
+							<span class="fine">
+								{priceNote}
+							</span>
 						{:else if live}
 							No subscription needed.
 						{:else}
