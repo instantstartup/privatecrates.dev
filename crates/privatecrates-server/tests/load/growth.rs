@@ -281,7 +281,7 @@ async fn startup_64_with_latency() {
     // Held exactly, as the per-installation ratchets are: a wider start-up may not make more calls, and the App's
     // are one token mint per organisation and one page of each installation list. The counts depend on which calls
     // overlap, as concurrent misses merge, not on how long each takes: a round's calls are all issued within
-    // microseconds, so 20 ms overlaps them as GitHub's latency does, and the run takes a seventh of the time.
+    // microseconds, so 20 ms overlaps them as GitHub's latency does.
     assert_eq!(
         startup_with_latency(&orgs("64 orgs", 64), OVERLAP_LATENCY).await,
         (1_538, 66),

@@ -161,9 +161,9 @@ the most calls to `/installation/repositories` and to `/app/` answered at once, 
 organisation, and the GitHub and App calls. `startup_1000_with_latency` and `startup_64_with_github_latency` slow each
 call to 150 ms (GitHub's REST API answers in roughly 100 to 300 ms at the median). `startup_64_with_latency`, in the
 suite, slows each to 20 ms: the counts depend on which calls overlap, as concurrent misses merge, and a round's calls
-all overlap at 20 ms as they do at 150 ms, so it runs in about a second rather than eight. Both 64-organisation tests
-hold the calls exactly (1,538, of which 66 are App calls: one token mint per organisation and one page of each
-installation list); their time is printed, never asserted. To time start-up at GitHub's latency:
+all overlap at 20 ms as they do at 150 ms. Both 64-organisation tests hold the calls exactly (1,538, of which 66 are
+App calls: one token mint per organisation and one page of each installation list); their time is printed, never
+asserted. To time start-up at GitHub's latency:
 
 ```sh
 cargo nextest run --test load --run-ignored only startup_64_with_github_latency --no-capture
