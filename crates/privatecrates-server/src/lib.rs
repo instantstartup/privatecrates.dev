@@ -116,6 +116,8 @@ pub struct AppState {
     pub search: search::Search,
     /// GitHub webhook deliveries already handled (SPEC §7).
     pub webhook_deliveries: moka::future::Cache<String, ()>,
+    /// GitHub webhook deliveries refused since the server started, for `/api/status`.
+    pub webhook_refusals: webhooks::Refusals,
     pub sealer: Sealer,
     pub billing: Billing,
     pub members: members::Members,
@@ -164,6 +166,7 @@ impl AppState {
                 .build(),
             search: search::Search::default(),
             webhook_deliveries: webhooks::deliveries(),
+            webhook_refusals: webhooks::Refusals::default(),
             sealer: Sealer::new(&config.session_secret),
             billing: Billing::new(&config)?,
             members: members::Members::default(),

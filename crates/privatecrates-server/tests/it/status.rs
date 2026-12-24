@@ -40,7 +40,18 @@ async fn the_status_shows_counts_and_nothing_about_customers() {
     };
     assert_eq!(
         keys(&status),
-        ["github", "sign_in", "started_at", "stripe", "version"]
+        [
+            "github",
+            "sign_in",
+            "started_at",
+            "stripe",
+            "version",
+            "webhooks"
+        ]
+    );
+    assert_eq!(
+        status["webhooks"],
+        json!({ "refused_since_start": 0, "last_refused_at": null })
     );
     assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
     assert!(status["started_at"].as_str().unwrap().ends_with('Z'));
