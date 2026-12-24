@@ -265,17 +265,19 @@ fn the_website_states_the_server_prices() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../website/src/lib/site.ts"),
     )
     .unwrap();
+    // As prettier lays the array out: one step a line.
     let steps = PRICE_STEPS
-        .map(|(up_to, usd)| format!("{{ upTo: {up_to}, usd: {usd} }}"))
-        .join(", ");
-    for line in [
-        format!("export const MEMBER_PRICE_USD = {MEMBER_PRICE_USD};"),
-        format!("export const PRICE_STEPS = [{steps}] as const;"),
-        format!("export const PRICE_CAP_USD = {PRICE_CAP_USD};"),
+        .map(|(up_to, usd)| format!("\t{{ upTo: {up_to}, usd: {usd} }}"))
+        .join(",\n");
+    for lines in [
+        format!("\nexport const MEMBER_PRICE_USD = {MEMBER_PRICE_USD};\n"),
+        format!("\nexport const PRICE_STEPS = [\n{steps}\n] as const;\n"),
+        format!("\nexport const PRICE_CAP_USD = {PRICE_CAP_USD};\n"),
     ] {
         assert!(
-            site.lines().any(|l| l == line),
-            "website/src/lib/site.ts must hold the line `{line}`"
+            site.contains(&lines),
+            "website/src/lib/site.ts must hold the lines `{}`",
+            lines.trim()
         );
     }
 }
