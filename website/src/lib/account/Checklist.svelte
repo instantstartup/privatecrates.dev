@@ -36,6 +36,8 @@
 		terms?: Terms;
 		/** The preview (session.preview): every organisation is free, so the plan step offers nothing. */
 		preview?: boolean;
+		/** Just back from GitHub: the current step is scrolled to and its action focused. */
+		returned?: boolean;
 	}
 
 	let {
@@ -47,7 +49,8 @@
 		ontrialstarted,
 		refreshing,
 		terms,
-		preview = false
+		preview = false,
+		returned = false
 	}: Props = $props();
 
 	interface StepCopy {
@@ -178,8 +181,24 @@
 	// Steps PrivateCrates cannot check hold nothing back, so the registry opens with them still unticked.
 	const complete = $derived(shown.every(stepComplete));
 
-	// GitHub steps open in a new tab; when the user comes back to this one, check what they did there.
+	// The App links open in this tab, and GitHub sends the admin back to /account with the organisation as `state`.
+	// GitHub's new-repository form sends no one back, so the storage repository step opens in a new tab and this one
+	// checks again when the admin returns to it.
+	const opensNewTab = (step: Step) => step.id === 'storage_repo';
 	let awaitingGitHub = $state(false);
+
+	// Back from GitHub: put the admin at the step that is next. Once, as the checklist appears; never a redirect on to
+	// GitHub, which could loop while GitHub's state has not caught up.
+	let list: HTMLOListElement;
+	$effect(() => {
+		if (!returned) return;
+		untrack(() => {
+			const step = list.querySelector<HTMLElement>('.step.current');
+			step?.scrollIntoView({ block: 'center' });
+			const action = step?.querySelector<HTMLElement>('.action a, .action button, .action input');
+			action?.focus({ preventScroll: true });
+		});
+	});
 
 	$effect(() => {
 		const onVisible = () => {
@@ -232,7 +251,7 @@
 		</p>
 	{/if}
 
-	<ol>
+	<ol bind:this={list}>
 		{#each shown as step, i (step.id)}
 			{@const c = stepCopy(step)}
 			{@const isCurrent = step.id === current && admin}
@@ -309,19 +328,23 @@
 								{/if}
 							{:else if step.action_url}
 								<div class="row">
-									<a
-										class="btn btn-primary"
-										href={step.action_url}
-										target="_blank"
-										rel="noopener noreferrer"
-										onclick={() => (awaitingGitHub = true)}
-									>
-										{c.action ?? 'Continue on GitHub'}<span class="new-tab" aria-hidden="true">↗</span><span
-											class="visually-hidden"
+									{#if opensNewTab(step)}
+										<a
+											class="btn btn-primary"
+											href={step.action_url}
+											target="_blank"
+											rel="noopener noreferrer"
+											onclick={() => (awaitingGitHub = true)}
 										>
-											(opens in a new tab)
-										</span>
-									</a>
+											{c.action ?? 'Continue on GitHub'}<span class="new-tab" aria-hidden="true">↗</span><span
+												class="visually-hidden"
+											>
+												(opens in a new tab)
+											</span>
+										</a>
+									{:else}
+										<a class="btn btn-primary" href={step.action_url}>{c.action ?? 'Continue on GitHub'}</a>
+									{/if}
 									<button class="btn btn-quiet" type="button" onclick={onrefresh} disabled={refreshing}>
 										{refreshing ? 'Checking…' : 'I’ve done this: check again'}
 									</button>
