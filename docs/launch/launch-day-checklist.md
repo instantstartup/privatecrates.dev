@@ -59,8 +59,8 @@ Keep these open all of day 1. The service and the posts matter more than any sin
 |---|---|---|---|
 | Status page | https://status.privatecrates.dev (Atom feed at `/feed.xml`) | Every check green | Find the failing check, then Railway |
 | Health check | `watch -n 60 curl -fsS https://privatecrates.dev/healthz` | Success each minute | Railway: deploy state, restarts, memory |
-| Server logs | Railway → the production service → Logs; Grafana Cloud for search | 5xx responses, panics, "rate limit" from GitHub | Post a short note in the HN thread saying what's wrong; fix, then say it's fixed |
-| Error rate | Grafana Cloud: 5xx per minute | More than 1% of requests for 5 minutes | Same as above |
+| Server logs | Railway → the production service → Logs (search and filter there) | 5xx responses, panics, "rate limit" from GitHub | Post a short note in the HN thread saying what's wrong; fix, then say it's fixed |
+| Error rate | Railway → the production service → Metrics, and its HTTP logs filtered to 5xx | More than 1% of requests for 5 minutes | Same as above |
 | GitHub Apps | Each App's settings page → Install count, and Advanced → Recent Deliveries | New installs; failed webhook deliveries | Failed deliveries delay access removal: redeliver them and find the cause first |
 | GitHub rate limits | Server logs | An organisation hitting its 5,000-an-hour limit | Its limit is its own; tell them, and look at caching |
 | Stripe | Dashboard → Customers and Subscriptions; Developers → Webhooks | Trials starting; webhook delivery failures | Failed Stripe webhooks mean wrong billing state: redeliver from the dashboard |
@@ -151,7 +151,8 @@ claimed on crates.io later. For names that matter, reserve them on crates.io.
 There's no import tool. Run `cargo privatecrates init` in each crate's repository and publish from its workflow.
 
 **Where is it hosted?**
-Railway, US East (Virginia). Logs in Grafana Cloud. The full list of subprocessors is on the trust page.
+Railway, in the EU (europe-west4, the Netherlands). Logs stay at Railway. The full list of subprocessors is on the
+trust page.
 
 ## Claims checked
 
@@ -162,7 +163,7 @@ Railway, US East (Virginia). Logs in Grafana Cloud. The full list of subprocesso
 | Client tools 0.2.10, binstall | crates/cargo-privatecrates/Cargo.toml, crates/cargo-credential-privatecrates/Cargo.toml; website/src/lib/snippets.ts (`RELEASE_VERSION`, `installProvider`, `installCli`) |
 | Status page and Atom feed | website/src/lib/trust.ts (`STATUS_URL`); docs/trust-and-status.md l.37 |
 | `GET /healthz` | README.md (Running the server) |
-| Railway, Grafana Cloud, Stripe, US East (Virginia) | website/src/lib/trust.ts (subprocessors); README.md |
+| Railway, Stripe, europe-west4 (Netherlands) | website/src/lib/trust.ts (subprocessors); README.md |
 | Org's own GitHub rate limit, 5,000 an hour to start | SPEC.md l.650 |
 | Webhooks remove access within seconds | website/src/routes/docs/security/+page.svelte l.167–169 |
 | Git deps: no ranges, no publish, no search, clones | SPEC.md §1 |

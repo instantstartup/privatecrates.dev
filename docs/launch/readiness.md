@@ -74,8 +74,9 @@ not needed for launch).
 
 Founder steps among the open items: tax (PC-31) waits on the founder's decision in founder-steps.md §3; company
 details on Stripe invoices are founder-steps.md §2.3; the failed-payment and trial-ending emails are Stripe's, turned
-on in founder-steps.md §2.4. Confirm Grafana Cloud's log retention is 30 days or less, as /legal/privacy, /trust and
-the DPA say. Phone width and the status page are checked live in walkthrough.md steps 2.6 and 1.3.
+on in founder-steps.md §2.4. Confirm neither environment sets the `GRAFANA_CLOUD_*` variables (deploy.md §7), so
+logs stay at Railway for 30 days at most, as /legal/privacy, /trust and the DPA say. Phone width and the status page are
+checked live in walkthrough.md steps 2.6 and 1.3.
 
 ## Existing organisations
 

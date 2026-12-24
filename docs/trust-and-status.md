@@ -75,8 +75,7 @@ tokens, and not the number of customers.
 - **What we hold**: durably, only terms acceptance records (`docs/preview.md`) and fingerprints of verified provenance.
   What passes through us (tokens in transit, crate bytes during publish), what we cache in memory (permissions by token
   hash, index files, member counts), what we log (GitHub organisation and user ids, crate versions, how each was
-  published, and error codes; never names or tokens) and for how long (30 days at the most, at Railway and at Grafana
-  Cloud).
+  published, and error codes; never names or tokens) and for how long (30 days at the most, at Railway alone).
 - **Where it runs**: Railway (region), Cloudflare (DNS only, not proxied), GitHub (customer data stays in the
   customer's own organisation), Stripe (billing).
 - **Subprocessors**: Railway, GitHub, Stripe, Cloudflare, with purpose and data for each.

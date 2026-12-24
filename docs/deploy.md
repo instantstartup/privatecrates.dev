@@ -46,7 +46,7 @@ the replica count or enable App Sleeping (serverless).
 **One small Postgres database per environment, for the durable records listed in SPEC §10.1.** Everything else the
 server knows comes from GitHub or Stripe and is rebuilt at start-up. The record that an organisation admin accepted the
 terms (docs/preview.md §2) is our evidence, so it cannot live in the customer's storage repository, which they can
-delete: it is kept in Railway Postgres, in the same project and region (§6.3). The `terms_acceptances` table is
+delete: it is kept in Railway Postgres, in the same project (§6.1, §6.3). The `terms_acceptances` table is
 **append-only**: the server only inserts (the first acceptance of each version is kept, and a repeat is a no-op) and
 never updates or deletes a row. Deployments refuse to start without `DATABASE_URL`, so that a registry is never
 created without its acceptance recorded.
@@ -260,7 +260,7 @@ top):
 | Settings → Source → Wait for CI | on | on |
 | Settings → Deploy → Replicas | 1 | 1 |
 | Settings → Deploy → Serverless (App Sleeping) | off | off |
-| Settings → Region | US East (Virginia), close to GitHub's API | US East (Virginia) |
+| Settings → Region | `us-east4` | `europe-west4` (Netherlands) |
 
 The build and deploy settings come from [`railway.json`](../railway.json) in the repository and override the
 dashboard [R2]: Dockerfile builder, health check `GET /healthz` (up to 120 s; it answers 200 `ok` once the first tenant
@@ -270,8 +270,9 @@ times), 30 s draining, and watch patterns so that changes to docs alone do not r
 the domains to it; the image defaults to 8080.
 
 Duplicating production gives dev its own Postgres, with its own data. In a project whose environments already exist,
-run `railway add --database postgres` in each (`railway link` to the environment first). Put the Postgres service in
-the same region as the server (US East (Virginia)) in both environments.
+run `railway add --database postgres` in each (`railway link` to the environment first). Put each environment's
+Postgres service in `europe-west4`. In production that is the server's region; dev's server runs in `us-east4`, so
+dev's queries to its database cross the Atlantic.
 
 Connect production's source only once its variables are set (§6.2), or its first deploy fails to start. The
 Railway CLI's `service source connect` sets the source for every environment at once; set per-environment branches
@@ -370,7 +371,7 @@ Leave these unset (the defaults are right for both environments):
 | `STRIPE_API_URL` | Stripe's API | Tests point this at a fake. |
 | `PREVIEW` | `true` | The preview (docs/preview.md): free for everyone, billing off whatever Stripe configuration is set. `false` from general availability. |
 | `TELEMETRY_CONFIG` | built in | A YAML file for apollo-opentelemetry that replaces the built-in configuration (`crates/privatecrates-server/src/telemetry.yaml`: JSON logs to standard output, at most 20 a second). Use it to export logs, spans and metrics over OTLP. |
-| `GRAFANA_CLOUD_INSTANCE_ID`, `GRAFANA_CLOUD_API_KEY`, `GRAFANA_CLOUD_OTLP_ENDPOINT` | none | With the API key set (a sealed variable), logs, request spans and metrics also go to Grafana Cloud (`telemetry-grafana-cloud.yaml`). The endpoint is the stack's OTLP gateway, e.g. `https://otlp-gateway-prod-eu-west-2.grafana.net/otlp`. |
+| `GRAFANA_CLOUD_INSTANCE_ID`, `GRAFANA_CLOUD_API_KEY`, `GRAFANA_CLOUD_OTLP_ENDPOINT` | none | With the API key set (a sealed variable), logs, request spans and metrics also go to Grafana Cloud (`telemetry-grafana-cloud.yaml`). The endpoint is the stack's OTLP gateway, e.g. `https://otlp-gateway-prod-eu-west-2.grafana.net/otlp`. Neither environment sets them today. Setting them sends logs, which hold personal data (GitHub ids), to Grafana Labs, a new subprocessor: name it in `website/src/lib/trust.ts`, /trust, /legal/privacy and /legal/dpa first, before the variables are set. |
 | `RUST_LOG` | `info` | Which logs are kept, by level and module, e.g. `info,privatecrates_server=debug`. |
 | `FREE_MEMBER_LIMIT` | 5 | Organisations with at most this many members (active members, from the reader App; not outside collaborators or pending invitations) are free. |
 | `TRIAL_DAYS` | 90 | Length of the no-card trial larger organisations get once. |
