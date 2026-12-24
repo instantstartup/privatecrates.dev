@@ -41,7 +41,8 @@ its packs from `worldbuilding-dev/story-engine`.
 - No long-lived credentials exist anywhere in the system.
 - Every published version has verifiable provenance: which repository and workflow built exactly which bytes.
 - Users' GitHub rate limits are barely touched: one permission lookup per user every few minutes, whatever they do.
-- Stateless: all durable state lives on GitHub; the service can be redeployed or restarted at any time.
+- Registry data lives on GitHub; the service's only durable records are those of §10.1, and it can be redeployed or
+  restarted at any time.
 - One Rust binary, deployable on Railway.
 
 ### Non-goals, for now
@@ -722,9 +723,19 @@ Someone can also register a private crate's name on crates.io *after* it was pub
 
 ### 10.1 Trust boundary
 
-What the service sees: caller tokens and crate bytes in transit during publish. What it stores durably: nothing;
-caches only, keyed by token hashes. What it can do: write to each tenant's storage repository, through the storage
-App.
+What the service sees: caller tokens and crate bytes in transit during publish. What it stores durably: the records
+below, in Postgres, and nothing else; everything else it keeps is a cache, keyed by token hashes. What it can do:
+write to each tenant's storage repository, through the storage App.
+
+| Table | What it holds | Personal data | Why not in the customer's repository |
+|---|---|---|---|
+| `terms_acceptances` | who accepted which version of the terms for which GitHub organisation, and when | yes: GitHub logins and IDs | it is our evidence of the acceptance, and the customer can delete their repository |
+| `provenance_verdicts` | a SHA-256 fingerprint of each version whose provenance was verified, so it is checked once per version | no: the fingerprint names no crate | a verdict found in a repository we write to would vouch for nothing |
+
+This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`
+mirrors it for the website, and `website/scripts/check-durable-records.js` (run by `pnpm lint`) fails when the
+migrations in `crates/privatecrates-server/migrations` leave standing a table that file does not list, or the other
+way round.
 
 Threats this design has to survive, and how:
 
@@ -818,7 +829,7 @@ The pitch this supports: "don't trust us, verify us."
 
 - **Hosted documentation:** `cargo doc` output for every published version, served under the same permissions. Builds
   run customer code (`build.rs`, proc-macros), so each runs in a throwaway sandbox with no network access. This is
-  the first durable data the service stores; say so in the security section when it ships.
+  durable data beyond §10.1's records; add it to that table when it ships.
 - **API search for coding agents:** a symbol index built from rustdoc JSON (nightly; the format changes), exposed as
   an MCP server, filtered by the caller's GitHub access.
 - **Semver checks at publish:** run `cargo-semver-checks` and warn about breaking changes without a major bump.

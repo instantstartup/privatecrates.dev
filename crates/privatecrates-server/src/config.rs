@@ -50,8 +50,8 @@ pub struct Config {
     /// The preview (docs/preview.md): PrivateCrates is free, and billing is off whatever Stripe configuration is
     /// present.
     pub preview: bool,
-    /// Postgres, for the terms acceptances (the only records of our own). Without it, in local development only,
-    /// they are kept in memory.
+    /// Postgres, for the durable records (SPEC §10.1). Without it, in local development only, they are kept in
+    /// memory.
     pub database_url: Option<String>,
     /// Stripe billing. Without it, every tenant is treated as active.
     pub stripe: Option<StripeConfig>,
