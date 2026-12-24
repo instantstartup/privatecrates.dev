@@ -9,7 +9,7 @@ use std::{
 
 use privatecrates_common::index;
 use privatecrates_server::github::GitHubError;
-use privatecrates_testkit::ratelimit::Principal;
+use privatecrates_testkit::{FakeGitHub, ratelimit::Principal};
 use tokio::task::JoinHandle;
 
 use super::world::{SMALL, Size, Timed, VERSION, crate_name, mib, ms, resident_kib, seed, timed};
@@ -73,10 +73,17 @@ struct Row {
     cached_calls: usize,
 }
 
-async fn probe(
-    request: reqwest::RequestBuilder,
-    discovery: &JoinHandle<Result<(), GitHubError>>,
-) -> Probe {
+/// GitHub's calls so far, all of them and the most on one of `installations`.
+fn calls_so_far(fake: &FakeGitHub, installations: &[u64]) -> (usize, u64) {
+    let most = installations
+        .iter()
+        .map(|i| fake.calls_by(&Principal::Installation(*i)))
+        .max()
+        .unwrap();
+    (fake.calls().len(), most)
+}
+
+async fn probe<T>(request: reqwest::RequestBuilder, discovery: &JoinHandle<T>) -> Probe {
     let status = request.send().await.unwrap().status().as_u16();
     Probe {
         status,
@@ -111,23 +118,34 @@ async fn measure(size: &Size) -> Row {
     h.fake.clear_calls();
     let began = Instant::now();
     let state = h.state.clone();
-    let discovery = tokio::spawn(async move { state.discover().await });
+    let fake = h.fake.clone();
+    let installations: Vec<u64> = orgs
+        .iter()
+        .flat_map(|o| [o.reader_installation, o.storage_installation])
+        .collect();
+    // The index probe waits for discovery to end and then reads, and its read is not start-up's. Its permission
+    // lookup, a user token's call ahead of any installation call it makes, is held until start-up's calls are counted.
+    let lookup = h.fake.hold("/user/installations/");
+    let counted = installations.clone();
+    let discovery = tokio::spawn(async move {
+        let discovered = state.discover().await;
+        let calls = calls_so_far(&fake, &counted);
+        drop(lookup);
+        (discovered, calls)
+    });
     let healthz = probe(h.client.get(h.apex("/healthz")), &discovery).await;
     // Read by the probe, which may answer once discovery is done and cache it: it stays out of the cold reads.
     let (probed, unread) = names.split_first().expect("crates to read");
     let index_read = probe(read(probed), &discovery).await;
-    let discovered = tokio::time::timeout(DISCOVERY_DEADLINE, discovery)
+    let joined = tokio::time::timeout(DISCOVERY_DEADLINE, discovery)
         .await
         .ok()
         .map(|joined| joined.unwrap());
     let startup = began.elapsed();
-    let calls = h.fake.calls().len();
-    let most_per_installation = orgs
-        .iter()
-        .flat_map(|o| [o.reader_installation, o.storage_installation])
-        .map(|i| h.fake.calls_by(&Principal::Installation(i)))
-        .max()
-        .unwrap();
+    let (discovered, (calls, most_per_installation)) = match joined {
+        Some((discovered, counted)) => (Some(discovered), counted),
+        None => (None, calls_so_far(&h.fake, &installations)),
+    };
     let started = resident_kib();
 
     // The reader's permissions, looked up once, so that the reads below time the index alone.
