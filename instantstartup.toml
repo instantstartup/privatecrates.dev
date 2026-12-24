@@ -55,6 +55,13 @@ run = ["sh", "scripts/pnpm.sh", "status", "build", "check", "test"]
 builds = "nothing"
 when_changed = ["status", "scripts/pnpm.sh", "mise.toml"]
 
+# GitHub refuses a workflow it can't parse, and then no CI runs at all. shellcheck and pyflakes are off, so the
+# step needs only the actionlint mise pins.
+[[keel.steps.gate]]
+run = ["actionlint", "-shellcheck=", "-pyflakes="]
+builds = "nothing"
+when_changed = [".github", "mise.toml", "instantstartup.toml"]
+
 # A check writes the lock its manifests need and hands it back to be committed.
 [[keel.steps.check]]
 run = ["cargo", "tree", "--workspace", "--depth", "0", "-q"]
@@ -113,6 +120,12 @@ when_changed = ["website", "scripts/pnpm.sh", "mise.toml"]
 run = ["sh", "scripts/pnpm.sh", "status", "build", "check", "test"]
 builds = "nothing"
 when_changed = ["status", "scripts/pnpm.sh", "mise.toml"]
+
+# As the gate's actionlint step.
+[[keel.steps.check]]
+run = ["actionlint", "-shellcheck=", "-pyflakes="]
+builds = "nothing"
+when_changed = [".github", "mise.toml", "instantstartup.toml"]
 
 [[keel.steps.entry_check]]
 run = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
