@@ -1,5 +1,6 @@
-//! Starting while GitHub refuses one of our Apps or does not answer: the website and `/healthz` serve, registries
-//! answer 503 until tenants are discovered, and a later discovery recovers with no restart. Starting with a registry
+//! Starting: a registry request waits for the first discovery, and past the wait answers 503 with `Retry-After`;
+//! while GitHub refuses one of our Apps or does not answer, the website and `/healthz` serve, registries answer 503
+//! until tenants are discovered, and a later discovery recovers with no restart. Starting with a registry
 //! of many crates: its owners files come from one archive, not one call each.
 
 use std::{collections::BTreeMap, time::Duration};

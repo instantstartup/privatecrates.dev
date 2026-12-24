@@ -1,8 +1,9 @@
 //! Whether tenants are known yet, and how tenant discovery retries until they are.
 //!
-//! The server starts without asking GitHub anything. Until a discovery succeeds `Tenants` refuses every lookup, so
-//! registry hosts and the account API answer 503, and `/healthz`, derived from `Tenants`, says why; after that, a
-//! failed discovery keeps the last known tenants serving.
+//! The server starts without asking GitHub anything. Until a discovery succeeds `Tenants` refuses every lookup, and
+//! `/healthz`, derived from `Tenants`, says why. Registry hosts and the account API wait for the first discovery, up
+//! to `Config::first_discovery_wait`, and answer 503 if it has not succeeded by then; after a success, a failed
+//! discovery keeps the last known tenants serving.
 
 use std::{future::Future, sync::Arc, time::Duration};
 

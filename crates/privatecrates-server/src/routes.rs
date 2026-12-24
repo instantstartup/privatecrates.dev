@@ -36,7 +36,8 @@ pub fn request_host(headers: &HeaderMap, uri: &Uri) -> Option<String> {
 
 /// The tenant a request is for, from its `Host` header. A name with no registry gets an empty stand-in, so that
 /// nobody can learn which organisations use PrivateCrates by probing names (SPEC §6.7). Until tenants are first
-/// discovered no name is known, so every name answers the same 503 rather than a stand-in's "no such registry".
+/// discovered no name is known, so every name answers the same 503, once its wait for the first discovery is over,
+/// rather than a stand-in's "no such registry".
 /// Nothing about the subscription is checked here, before the caller is known; see `caller` and `publish`.
 pub struct TenantHost(pub Arc<Tenant>);
 
