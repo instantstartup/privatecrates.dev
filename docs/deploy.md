@@ -714,7 +714,7 @@ Checks afterwards, once step 4 is live:
 
 Going back:
 
-- **The site:** §11, Railway's rollback, then the revert on `main`.
+- **The site:** §11: Railway's rollback, then the revert on `dev`, promoted by §10.
 - **The pin:** revert the pull request of step 3 (then §10). Generated workflows go back to the previous release, which
   stays published.
 - **crates.io:** `cargo yank --version X.Y.Z -p <crate>` for each crate, with a crates.io token of an owner: trusted
