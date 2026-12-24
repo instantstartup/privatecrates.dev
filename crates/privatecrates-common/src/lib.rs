@@ -19,7 +19,7 @@ pub const CRATES_IO_SPARSE_INDEX: &str = "sparse+https://index.crates.io/";
 /// The version of the PrivateCrates terms an organisation admin accepts (docs/website-api.md): the only terms there
 /// are, mirrored in the website's `src/lib/site.ts`. The account API publishes it with the terms' URL; nothing
 /// accepts it on anyone's behalf.
-pub const TERMS_VERSION: &str = "2026-11-01";
+pub const TERMS_VERSION: &str = "2026-12-24";
 
 /// Whether a dependency's `registry` value refers to crates.io.
 pub fn is_crates_io(registry: &str) -> bool {
