@@ -244,12 +244,7 @@ fn the_website_pins_this_release() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../website/src/lib/snippets.ts"),
     )
     .unwrap();
-    let version = privatecrates_common::install::ci_step("x")
-        .lines()
-        .find_map(|line| line.split("VERSION: \"").nth(1))
-        .and_then(|rest| rest.split('"').next())
-        .unwrap()
-        .to_owned();
+    let version = privatecrates_common::install::RELEASE_VERSION;
     assert!(
         snippets.contains(&format!("export const RELEASE_VERSION = '{version}';")),
         "website/src/lib/snippets.ts must pin RELEASE_VERSION = '{version}'"

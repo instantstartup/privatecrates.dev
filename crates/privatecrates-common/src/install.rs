@@ -1,4 +1,4 @@
-//! Installing our client tools in GitHub Actions: the prebuilt binary from this version's release, checked against
+//! Installing our client tools in GitHub Actions: the prebuilt binary from the pinned release, checked against
 //! the release's checksums and GitHub's build attestation before it runs, in seconds rather than the minutes
 //! `cargo install` takes to compile. Workflows install with our composite action pinned by commit
 //! ([`ci_action_step`]), which runs the same check as [`ci_step`]; `ci_step` is that check as plain shell, for
@@ -14,10 +14,15 @@ pub const INSTALL_ACTION: &str = "instantstartup/privatecrates.dev/actions/insta
 /// that runs is the one readable at that commit. website/src/lib/snippets.ts mirrors it.
 pub const INSTALL_ACTION_SHA: &str = "cb8da98f2535ef715b2d714981020741d498484c";
 
-/// A workflow step, indented for a job's `steps:`, that installs `binary` at this version into `~/.cargo/bin` on a
-/// Linux runner with [`INSTALL_ACTION`] pinned to [`INSTALL_ACTION_SHA`].
+/// The release of the client tools that generated workflows install. It is never ahead of what is published: it
+/// moves only after that release's binaries and crates exist, so it may lag these crates' own version.
+/// website/src/lib/snippets.ts mirrors it.
+pub const RELEASE_VERSION: &str = "0.2.10";
+
+/// A workflow step, indented for a job's `steps:`, that installs `binary` at [`RELEASE_VERSION`] into `~/.cargo/bin`
+/// on a Linux runner with [`INSTALL_ACTION`] pinned to [`INSTALL_ACTION_SHA`].
 pub fn ci_action_step(binary: &str) -> String {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = RELEASE_VERSION;
     format!(
         r#"      - name: Install {binary} {version} (checksummed and attested)
         uses: {INSTALL_ACTION}@{INSTALL_ACTION_SHA} # actions/install, 2026-12-23
@@ -26,10 +31,10 @@ pub fn ci_action_step(binary: &str) -> String {
     )
 }
 
-/// A workflow step, indented for a job's `steps:`, that installs `binary` at this version into `~/.cargo/bin` on a
-/// Linux runner (x86_64 or aarch64), as plain shell.
+/// A workflow step, indented for a job's `steps:`, that installs `binary` at [`RELEASE_VERSION`] into `~/.cargo/bin`
+/// on a Linux runner (x86_64 or aarch64), as plain shell.
 pub fn ci_step(binary: &str) -> String {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = RELEASE_VERSION;
     format!(
         r#"      - name: Install {binary} {version} (checksummed and attested)
         env: {{ GH_TOKEN: "${{{{ github.token }}}}", VERSION: "{version}" }}
@@ -52,7 +57,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_action_step_pins_the_action_by_full_sha_and_this_version() {
+    fn the_action_step_pins_the_action_by_full_sha_and_the_pinned_release() {
         assert_eq!(INSTALL_ACTION_SHA.len(), 40);
         assert!(
             INSTALL_ACTION_SHA
@@ -64,14 +69,14 @@ mod tests {
             "uses: instantstartup/privatecrates.dev/actions/install@{INSTALL_ACTION_SHA}"
         )));
         assert!(step.contains("tool: cargo-credential-privatecrates"));
-        assert!(step.contains(&format!("version: \"{}\"", env!("CARGO_PKG_VERSION"))));
+        assert!(step.contains(&format!("version: \"{RELEASE_VERSION}\"")));
         assert!(!step.contains("@v"), "{step}");
     }
 
     #[test]
-    fn the_step_pins_this_version_and_checks_the_download() {
+    fn the_step_pins_the_pinned_release_and_checks_the_download() {
         let step = ci_step("cargo-credential-privatecrates");
-        assert!(step.contains(&format!("VERSION: \"{}\"", env!("CARGO_PKG_VERSION"))));
+        assert!(step.contains(&format!("VERSION: \"{RELEASE_VERSION}\"")));
         assert!(step.contains("GH_TOKEN: \"${{ github.token }}\""));
         assert!(
             step.contains("name=cargo-credential-privatecrates-$(uname -m)-unknown-linux-gnu\n")
@@ -87,5 +92,26 @@ mod tests {
              refs/tags/v$VERSION\n"
         ));
         assert!(step.ends_with("~/.cargo/bin/cargo-credential-privatecrates\n"));
+    }
+
+    /// A release is tagged from these crates' version, so a pin past it names a release that cannot exist yet.
+    #[test]
+    fn the_pinned_release_is_never_ahead_of_these_crates() {
+        let parse = |version: &str| -> [u64; 3] {
+            let parts: Vec<u64> = version
+                .split('.')
+                .map(|part| part.parse().unwrap_or_else(|e| panic!("{version}: {e}")))
+                .collect();
+            parts
+                .try_into()
+                .unwrap_or_else(|_| panic!("{version} is not X.Y.Z"))
+        };
+        let pin = parse(RELEASE_VERSION);
+        let crates = parse(env!("CARGO_PKG_VERSION"));
+        assert!(
+            pin <= crates,
+            "RELEASE_VERSION {RELEASE_VERSION} is ahead of these crates' {}",
+            env!("CARGO_PKG_VERSION")
+        );
     }
 }
