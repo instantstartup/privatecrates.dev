@@ -35,20 +35,21 @@ mod tests {
 
     #[test]
     fn the_price_at_each_edge() {
-        for (members, price) in [
-            (0, 0),
-            (5, 0),
-            (6, 10),
-            (15, 100),
-            (16, 100),
-            (50, 100),
-            (51, 250),
-            (200, 250),
-            (201, 500),
-            (100_000, 500),
+        // Members, the price a month, and the quantity Stripe bills it as.
+        for (members, price, quantity) in [
+            (0, 0, 0),
+            (5, 0, 0),
+            (6, 10, 1),
+            (15, 100, 10),
+            (16, 100, 10),
+            (50, 100, 10),
+            (51, 250, 25),
+            (200, 250, 25),
+            (201, 500, 50),
+            (100_000, 500, 50),
         ] {
             assert_eq!(monthly_price_usd(members, 5), price, "{members} members");
-            assert_eq!(stripe_quantity(price), price / 10, "{members} members");
+            assert_eq!(stripe_quantity(price), quantity, "{members} members");
         }
     }
 

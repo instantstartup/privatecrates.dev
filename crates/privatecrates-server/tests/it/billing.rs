@@ -787,7 +787,7 @@ async fn the_price_follows_the_members_in_steps() {
     let quantity = || stripe.subscriptions(h.org.id)[0]["items"]["data"][0]["quantity"].clone();
     assert_eq!(quantity(), 7);
 
-    // GitHub sends one webhook per member. 15 members pay for 10: $100 a month, which holds up to 50.
+    // GitHub sends one webhook per member. 15 members: 10 units, $100 a month, which holds up to 50.
     for n in 0..3 {
         h.fake.add_org_members(&h.org, 1);
         membership_changed(&h, "member_added", &format!("add-{n}")).await;
