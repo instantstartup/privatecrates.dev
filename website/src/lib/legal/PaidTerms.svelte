@@ -147,11 +147,11 @@
 			under Manage billing on the account page.
 		</li>
 		<li>
-			<strong>Changes in members</strong>, moving from one step of the price to another included, are billed from
-			the next invoice, without proration: a member who joins mid-month is not charged for that month, and a
-			member who leaves is not refunded for it. An
-			organisation that shrinks to {FREE_MEMBER_LIMIT} members or fewer pays nothing from its next invoice; its
-			subscription stays, at no cost, so nothing needs doing if it grows again.
+			<strong>Changes in members</strong>, moving from one step of the price to another included, are billed
+			from the next invoice, without proration: a member who joins mid-month is not charged for that month,
+			and a member who leaves is not refunded for it. An organisation that shrinks to {FREE_MEMBER_LIMIT} members
+			or fewer pays nothing from its next invoice; its subscription stays, at no cost, so nothing needs doing if
+			it grows again.
 		</li>
 		<li>
 			<strong>A failed payment</strong> does not stop the registry at once: Stripe retries it over the

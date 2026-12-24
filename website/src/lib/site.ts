@@ -34,7 +34,10 @@ export const MEMBER_PRICE_USD = 10;
  * The price in steps: up to `upTo` members, `usd` a month. Below the first step's members the price ramps by
  * MEMBER_PRICE_USD a member and stops at the first step's price (PRICE_STEPS on the server).
  */
-export const PRICE_STEPS = [{ upTo: 50, usd: 100 }, { upTo: 200, usd: 250 }] as const;
+export const PRICE_STEPS = [
+	{ upTo: 50, usd: 100 },
+	{ upTo: 200, usd: 250 }
+] as const;
 /** The most an organisation pays per month, however many members it has (PRICE_CAP_USD on the server). */
 export const PRICE_CAP_USD = 500;
 /** The pricing in one phrase, for sentences such as "Free for personal accounts; organisations are …". */

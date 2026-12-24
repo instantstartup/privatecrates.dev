@@ -71,8 +71,8 @@
 			<h1>Free for small teams, never more than ${PRICE_CAP_USD} a month</h1>
 			<p class="lede">
 				No enterprise tier to unlock SSO, and a price that stops growing: ${MEMBER_PRICE_USD} a month for each member
-				past {FREE_MEMBER_LIMIT} up to ${firstStep.usd}, then flat steps, and never more than ${PRICE_CAP_USD} a month
-				however large your organisation. Both plans have every feature.
+				past {FREE_MEMBER_LIMIT} up to ${firstStep.usd}, then flat steps, and never more than ${PRICE_CAP_USD} a
+				month however large your organisation. Both plans have every feature.
 			</p>
 		{/if}
 	</header>
@@ -81,8 +81,8 @@
 		<div class="planned-head">
 			<h2 id="planned">Planned pricing, from general availability</h2>
 			<p class="note">
-				Free during the preview, whatever your size. Flat steps, not per-seat, past {rampEnd} members, and no
-				enterprise tier to unlock SSO: both plans will have every feature.
+				Free during the preview, whatever your size. Flat steps, not per-seat, past {rampEnd} members, and no enterprise
+				tier to unlock SSO: both plans will have every feature.
 			</p>
 		</div>
 	{/if}
@@ -121,8 +121,8 @@
 				<p class="price">
 					<span class="figure">${MEMBER_PRICE_USD}</span>
 					<span class="per">
-						a month for each member past {FREE_MEMBER_LIMIT} up to ${firstStep.usd}, then flat steps, never more than
-						${PRICE_CAP_USD} a month per organisation. Unlimited users.
+						a month for each member past {FREE_MEMBER_LIMIT} up to ${firstStep.usd}, then flat steps, never
+						more than ${PRICE_CAP_USD} a month per organisation. Unlimited users.
 					</span>
 				</p>
 				<TableScroll label="Price by size">
@@ -190,11 +190,12 @@
 				</FaqItem>
 				<FaqItem question="What will organisations with more than {FREE_MEMBER_LIMIT} members pay?">
 					<p>
-						${MEMBER_PRICE_USD} a month for each member past {FREE_MEMBER_LIMIT} up to ${firstStep.usd}, which holds up to
-						{firstStep.upTo} members; ${secondStep.usd} up to {secondStep.upTo} members; and ${PRICE_CAP_USD} above that, never
-						more, per organisation, with unlimited users, after a {TRIAL_MONTHS}-month free trial that needs
-						no card. Organisations with {FREE_MEMBER_LIMIT} members or fewer will stay free. The notice before billing
-						starts confirms the details.
+						${MEMBER_PRICE_USD} a month for each member past {FREE_MEMBER_LIMIT} up to ${firstStep.usd}, which
+						holds up to
+						{firstStep.upTo} members; ${secondStep.usd} up to {secondStep.upTo} members; and ${PRICE_CAP_USD} above
+						that, never more, per organisation, with unlimited users, after a {TRIAL_MONTHS}-month free trial
+						that needs no card. Organisations with {FREE_MEMBER_LIMIT} members or fewer will stay free. The notice
+						before billing starts confirms the details.
 					</p>
 				</FaqItem>
 				<FaqItem question="Who counts as a member?">
@@ -224,7 +225,8 @@
 						page, and a warning in every <code>cargo publish</code>, say when it ends and what you will pay
 						after it, until an admin adds a card. A paying organisation that grows pays the new price from its
 						next invoice, the next step included, and never more than ${PRICE_CAP_USD} a month. Organisations that
-						already have more than {FREE_MEMBER_LIMIT} members start the same trial with one click when they set up.
+						already have more than {FREE_MEMBER_LIMIT} members start the same trial with one click when they set
+						up.
 					</p>
 					<p>
 						Each organisation gets one trial. If it ends while you have {FREE_MEMBER_LIMIT} members or fewer, growing

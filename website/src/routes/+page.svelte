@@ -42,8 +42,8 @@
 				<a href={TERMS_PATH}>read the terms</a>. From general availability, {PRICE_PHRASE}. SSO included.
 			{:else}
 				Free for organisations with up to {FREE_MEMBER_LIMIT} members. Larger ones get {TRIAL_MONTHS} months free
-				with no card, then ${MEMBER_PRICE_USD} a member a month past {FREE_MEMBER_LIMIT} up to ${PRICE_STEPS[0].usd}, in
-				steps above that, never more than ${PRICE_CAP_USD}. SSO included.
+				with no card, then ${MEMBER_PRICE_USD} a member a month past {FREE_MEMBER_LIMIT} up to ${PRICE_STEPS[0]
+					.usd}, in steps above that, never more than ${PRICE_CAP_USD}. SSO included.
 			{/if}
 		</p>
 	</div>
@@ -221,7 +221,8 @@
 				<div class="tier">
 					<dt class="figure">${MEMBER_PRICE_USD}</dt>
 					<dd>
-						a month for each member past {FREE_MEMBER_LIMIT} up to ${PRICE_STEPS[0].usd}, then ${PRICE_STEPS[1].usd}
+						a month for each member past {FREE_MEMBER_LIMIT} up to ${PRICE_STEPS[0].usd}, then ${PRICE_STEPS[1]
+							.usd}
 						above {PRICE_STEPS[0].upTo} members
 					</dd>
 				</div>
