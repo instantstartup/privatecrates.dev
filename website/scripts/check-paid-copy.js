@@ -14,9 +14,10 @@
 // Run: node scripts/check-paid-copy.js [files...] (default: every page, component and module under src and static,
 // except the mock API, which replays the server's own preview responses; `pnpm lint` runs it).
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { argv, exit } from 'node:process';
+import { fileURLToPath } from 'node:url';
 
 const ROOTS = ['src', 'static'];
 const SKIP = join('src', 'lib', 'mock');
@@ -216,7 +217,7 @@ function sources() {
 	).sort();
 }
 
-if (import.meta.url === `file://${argv[1]}`) {
+if (fileURLToPath(import.meta.url) === realpathSync(argv[1])) {
 	let failed = false;
 	for (const file of argv.length > 2 ? argv.slice(2) : sources()) {
 		for (const { line, text, problem } of findings(readFileSync(file, 'utf8'))) {
