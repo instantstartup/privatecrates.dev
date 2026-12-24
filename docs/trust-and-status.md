@@ -82,7 +82,7 @@ secret leaves `/healthz` and the registries as they are.
 `webhooks` counts the GitHub webhook deliveries the server refused since it started (a signature matching none of
 `WEBHOOK_SECRET`'s values, `WEBHOOK_SECRET` not set, or an unreadable body), and `last_refused_at` is when the last
 one came; nothing about who sent them. The log has one line for each delivery, refused or accepted, with GitHub's
-event type alone.
+event type and nothing about who sent it.
 
 ## 3. Trust centre: `/trust` (website, public)
 
