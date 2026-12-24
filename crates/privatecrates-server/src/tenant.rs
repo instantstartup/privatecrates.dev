@@ -7,6 +7,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, RwLock},
+    time::Duration,
 };
 
 use apollo_errors::Error;
@@ -14,7 +15,7 @@ use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
 use miette::Diagnostic;
 use serde::Deserialize;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 use crate::github::{AppKind, Conditional, GitHub, GitHubError, Repo};
 pub use privatecrates_common::storage::{
@@ -515,16 +516,35 @@ pub struct Discovered {
 
 /// All tenants, by slug, or why they are not known: unknown until the first discovery succeeds, then the last
 /// successful discovery's, also while later discoveries fail. The one record of whether tenants are known, for
-/// lookups and `/healthz` alike.
+/// lookups and `/healthz` alike. A watch channel, so that a request can wait for the first discovery's outcome.
 pub struct Tenants {
-    by_slug: RwLock<Result<HashMap<String, Arc<Tenant>>, NotDiscovered>>,
+    by_slug: watch::Sender<Result<HashMap<String, Arc<Tenant>>, NotDiscovered>>,
+    /// How many [`Tenants::first_discovery`] calls are waiting now.
+    waiting: watch::Sender<usize>,
 }
 
 impl Default for Tenants {
     fn default() -> Self {
         Self {
-            by_slug: RwLock::new(Err(NotDiscovered::Discovering)),
+            by_slug: watch::Sender::new(Err(NotDiscovered::Discovering)),
+            waiting: watch::Sender::new(0),
         }
+    }
+}
+
+/// Counts one waiter in [`Tenants::waiting`] for as long as it lives, so a waiter cancelled mid-wait is counted out.
+struct Waiting<'a>(&'a watch::Sender<usize>);
+
+impl<'a> Waiting<'a> {
+    fn start(waiting: &'a watch::Sender<usize>) -> Self {
+        waiting.send_modify(|n| *n += 1);
+        Self(waiting)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
     }
 }
 
@@ -533,7 +553,7 @@ impl Tenants {
         &self,
         f: impl FnOnce(&HashMap<String, Arc<Tenant>>) -> T,
     ) -> Result<T, NotDiscovered> {
-        match &*self.by_slug.read().expect("tenants lock") {
+        match &*self.by_slug.borrow() {
             Ok(by_slug) => Ok(f(by_slug)),
             Err(reason) => Err(*reason),
         }
@@ -554,6 +574,27 @@ impl Tenants {
 
     pub fn all(&self) -> Result<Vec<Arc<Tenant>>, NotDiscovered> {
         self.read(|by_slug| by_slug.values().cloned().collect())
+    }
+
+    /// Waits, at most `within`, for the first discovery to end, either way; returns at once when it has. Lookups after
+    /// it still refuse when the wait ran out. Only requests wait: a background task never should.
+    pub async fn first_discovery(&self, within: Duration) {
+        let discovering = matches!(*self.by_slug.borrow(), Err(NotDiscovered::Discovering));
+        if !discovering {
+            return;
+        }
+        let mut outcome = self.by_slug.subscribe();
+        let _waiting = Waiting::start(&self.waiting);
+        let ended = outcome.wait_for(|s| !matches!(s, Err(NotDiscovered::Discovering)));
+        // Neither ending is an error: past `within` the lookups refuse with `Discovering`, and the channel can't close
+        // while `self` holds its sender.
+        let _ = tokio::time::timeout(within, ended).await;
+    }
+
+    /// How many requests are waiting in [`Self::first_discovery`], as it changes: a test waits on it to know that
+    /// requests are held by the wait rather than still on their way.
+    pub fn waiting(&self) -> watch::Receiver<usize> {
+        self.waiting.subscribe()
     }
 
     /// Rebuilds the tenant list from our Apps' installations and records the outcome: a failure keeps the last
@@ -579,14 +620,25 @@ impl Tenants {
     /// Records a discovery's outcome, and answers whether tenants became known with it. A failure after a success
     /// leaves the last known tenants serving.
     fn record(&self, outcome: Result<HashMap<String, Arc<Tenant>>, &GitHubError>) -> bool {
-        let mut slot = self.by_slug.write().expect("tenants lock");
-        let was_known = slot.is_ok();
-        match outcome {
-            Ok(found) => *slot = Ok(found),
-            Err(error) if !was_known => *slot = Err(error.into()),
-            Err(_) => {}
-        }
-        !was_known && slot.is_ok()
+        let mut first = false;
+        // Only a change wakes a waiter, so a failure after a success wakes none.
+        self.by_slug.send_if_modified(|slot| {
+            let was_known = slot.is_ok();
+            let changed = match outcome {
+                Ok(found) => {
+                    *slot = Ok(found);
+                    true
+                }
+                Err(error) if !was_known => {
+                    *slot = Err(error.into());
+                    true
+                }
+                Err(_) => false,
+            };
+            first = !was_known && slot.is_ok();
+            changed
+        });
+        first
     }
 
     /// The tenants our Apps' installations make. An organisation is a tenant when it has installed both Apps, the
@@ -645,13 +697,14 @@ impl Tenants {
     /// Adds a tenant, making tenants known if they were not.
     #[cfg(test)]
     pub fn insert(&self, tenant: Tenant) {
-        let mut slot = self.by_slug.write().expect("tenants lock");
-        if slot.is_err() {
-            *slot = Ok(HashMap::new());
-        }
-        if let Ok(by_slug) = &mut *slot {
-            by_slug.insert(tenant.slug.clone(), Arc::new(tenant));
-        }
+        self.by_slug.send_modify(|slot| {
+            if slot.is_err() {
+                *slot = Ok(HashMap::new());
+            }
+            if let Ok(by_slug) = slot {
+                by_slug.insert(tenant.slug.clone(), Arc::new(tenant));
+            }
+        });
     }
 }
 
@@ -943,6 +996,89 @@ pub(crate) mod tests {
                     assert_eq!(tenants.status(), Err(NotDiscovered::Discovering));
                 }
             }
+        }
+    }
+
+    fn found_acme() -> HashMap<String, Arc<Tenant>> {
+        HashMap::from([("acme".to_owned(), Arc::new(tenant("acme")))])
+    }
+
+    const WAIT: Duration = Duration::from_secs(3);
+
+    /// A request waiting for the first discovery, already waiting when this returns; it answers how long it waited.
+    async fn waiter(tenants: &Arc<Tenants>) -> tokio::task::JoinHandle<Duration> {
+        let mut waiting = tenants.waiting();
+        let before = *waiting.borrow_and_update();
+        let began = tokio::time::Instant::now();
+        let waiter = tokio::spawn({
+            let tenants = tenants.clone();
+            async move {
+                tenants.first_discovery(WAIT).await;
+                began.elapsed()
+            }
+        });
+        waiting.wait_for(|n| *n > before).await.unwrap();
+        waiter
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_discovery_returns_when_the_first_outcome_is_recorded() {
+        let tenants = Arc::new(Tenants::default());
+        let waiter = waiter(&tenants).await;
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tenants.record(Ok(found_acme()));
+        assert_eq!(waiter.await.unwrap(), Duration::from_secs(1));
+        let found = tenants.get("acme").unwrap().map(|t| t.slug.clone());
+        assert_eq!(found.as_deref(), Some("acme"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_discovery_ends_on_a_failed_first_discovery() {
+        let tenants = Arc::new(Tenants::default());
+        let waiter = waiter(&tenants).await;
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tenants.record(Err(&GitHubError::AppRefused {
+            app: AppKind::Reader,
+        }));
+        assert_eq!(waiter.await.unwrap(), Duration::from_secs(1));
+        assert_eq!(
+            tenants.status(),
+            Err(NotDiscovered::Refused(AppKind::Reader))
+        );
+    }
+
+    /// A waiter is counted while it waits, and counted out when it ends, by the outcome or cancelled.
+    #[tokio::test(start_paused = true)]
+    async fn waiting_counts_the_requests_waiting_now() {
+        let tenants = Arc::new(Tenants::default());
+        let waiting = tenants.waiting();
+        let cancelled = waiter(&tenants).await;
+        let ended = waiter(&tenants).await;
+        assert_eq!(*waiting.borrow(), 2);
+        cancelled.abort();
+        assert!(cancelled.await.unwrap_err().is_cancelled());
+        assert_eq!(*waiting.borrow(), 1);
+        tenants.record(Ok(found_acme()));
+        ended.await.unwrap();
+        assert_eq!(*waiting.borrow(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_discovery_gives_up_at_the_bound() {
+        let tenants = Arc::new(Tenants::default());
+        let waiter = waiter(&tenants).await;
+        assert_eq!(waiter.await.unwrap(), WAIT);
+        assert_eq!(tenants.status(), Err(NotDiscovered::Discovering));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_discovery_does_not_wait_once_known() {
+        let tenants = Tenants::default();
+        for outcome in [Ok(found_acme()), Err(&GitHubError::NotFound)] {
+            tenants.record(outcome);
+            let began = tokio::time::Instant::now();
+            tenants.first_discovery(WAIT).await;
+            assert_eq!(began.elapsed(), Duration::ZERO);
         }
     }
 

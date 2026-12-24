@@ -43,7 +43,8 @@ The measured numbers are rows printed by the server's load test, `crates/private
 
 The server's own memory (`started` less `seeded`) is about 34 KiB per organisation. At every size: cached read p50 and
 p99 0.2 to 0.3 ms; cold read about 2.1 ms; download p50 4 to 6 ms (p99 8.2 ms at 10,000); 5 MB publish about 120 ms
-p50 and 180 ms p99; calls by cached reads 0; `/healthz` and the index answer 503 for the whole start-up.
+p50 and 180 ms p99; calls by cached reads 0; `/healthz` and the index answer 503 for the whole start-up. These runs
+predate the index's wait for the first discovery: an index read now waits up to 3 s for it before that 503.
 
 ### One large organisation (measured)
 
@@ -78,7 +79,7 @@ or GitHub's own wait when it is the rate limit), which Cargo waits out and retri
 | Start-up against the deploy's health check | 120 s (`railway.json`); start-up 38.9 ms per organisation at 150 ms GitHub latency | timeout: config. Start-up: measured, `startup_1000_with_github_latency` | about 3,085 organisations at 150 ms, about 1,540 at 300 ms (computed, §3) |
 | App calls at once | 8 (`APP_CALL_CONCURRENCY`, `github.rs`) | code; measured as 8 organisations at once | sets start-up's rate at any size (§3) |
 | Organisations loading at once | 32 (`TENANT_CONCURRENCY`, `tenant.rs`) | code | not reached at start-up: the App gate holds it to 8 (measured) |
-| Registries unavailable while starting | the whole start-up: 503 from `/healthz` and the index | measured, every growth size | every start with no earlier deployment serving, such as a restart after a crash, and every Railway rollback, which moves traffic before `/healthz` passes (about a second on dev, measured): 39 s at 1,000 organisations (measured), about 6.5 min at 10,000 (computed, §3) |
+| Registries unavailable while starting | the whole start-up: 503 from `/healthz`; the index waits up to 3 s for the first discovery, then answers 503 with `Retry-After: 1` | measured (the 503s, before the index waited), every growth size; the wait: code (`FIRST_DISCOVERY_WAIT`, `config.rs`) | every start with no earlier deployment serving, such as a restart after a crash, and every Railway rollback, which moves traffic before `/healthz` passes (about a second on dev, measured): 39 s at 1,000 organisations (measured), about 6.5 min at 10,000 (computed, §3) |
 | GitHub primary limit, per installation | 5,000 requests an hour, rising by 50 for each repository and each user past 20, to at most 12,500; 15,000 on Enterprise Cloud [G] | published | per organisation, so it does not shrink as organisations are added. Start-up spends at most 23 (measured, `load_100`): 23 / 5,000 = 0.5% (computed) |
 | GitHub primary limit, per user token | 5,000 requests an hour [G] | published | a developer costs one to three calls per `PERMISSION_TTL_SECS` of 300 s (SPEC §8): at most 3 x 12 = 36 an hour, 0.7% (computed) |
 | GitHub secondary limit: concurrent requests | 100 at once [G] | published | not met by 200 CI jobs at once on one organisation (measured, `ci_burst_large`: every request answered 200 or 302). Larger bursts: not measured |
@@ -124,8 +125,8 @@ with none. These are organisations of 5 developers and 20 crates. With GitHub an
 per organisation. The 1,000 row is the one used here, as the larger and the nearer to the limit.
 
 The same time is felt sooner as downtime. A start with no earlier deployment to keep serving, such as a restart after a
-crash, answers 503 on every registry for the whole start-up: 39 s at 1,000 organisations (measured), 389 s at 10,000
-(computed above).
+crash, answers 503 with `Retry-After: 1` on every registry for the whole start-up, each request after a wait of up to
+3 s for it: 39 s at 1,000 organisations (measured), 389 s at 10,000 (computed above).
 
 What moves the limit, in the order of least change:
 

@@ -1,10 +1,11 @@
-//! Starting while GitHub refuses one of our Apps or does not answer: the website and `/healthz` serve, registries
-//! answer 503 until tenants are discovered, and a later discovery recovers with no restart. Starting with a registry
-//! of many crates: its owners files come from one archive, not one call each.
+//! Starting: registry, account and webhook requests wait for the first discovery, and a registry request past the wait
+//! answers 503 with `Retry-After`; while GitHub refuses one of our Apps or does not answer, the website and `/healthz`
+//! serve, registries answer 503 until tenants are discovered, and a later discovery recovers with no restart. Starting
+//! with a registry of many crates: its owners files come from one archive, not one call each.
 
 use std::{collections::BTreeMap, time::Duration};
 
-use crate::common::{Harness, error_code};
+use crate::common::{Harness, READER_WEBHOOK_SECRET, error_code};
 use futures_util::StreamExt;
 use privatecrates_common::{
     TERMS_VERSION,
@@ -71,6 +72,130 @@ async fn a_registry_with_many_crates_loads_with_one_archive_call() {
         assert_eq!(refused, [], "every crate is served");
         h.fake.advance_clock(Duration::from_secs(60));
     }
+}
+
+/// Requests to every router that waits, sent while the first discovery is running: a registry read on the tenant
+/// host, and on the apex the account API's session and a webhook that looks up its tenant. Each looks tenants up, so
+/// without the wait it answers 503 `server::starting`. Each is named for its router, with the status it answers once
+/// discovery has ended.
+fn waiting_requests(
+    h: &Harness,
+    member: &str,
+) -> Vec<(&'static str, reqwest::RequestBuilder, u16)> {
+    let payload =
+        json!({ "action": "edited", "installation": { "id": h.org.reader_installation } });
+    let body = serde_json::to_vec(&payload).unwrap();
+    let signature = privatecrates_testkit::github_webhook_signature(READER_WEBHOOK_SECRET, &body);
+    vec![
+        (
+            "registry",
+            h.client
+                .get(h.url("/index/config.json"))
+                .header("Authorization", member),
+            200,
+        ),
+        (
+            "account",
+            h.client
+                .get(h.apex("/api/session"))
+                .header("Authorization", format!("Bearer {member}")),
+            200,
+        ),
+        (
+            "webhooks",
+            h.client
+                .post(h.apex("/webhooks/github"))
+                .header("X-GitHub-Event", "team")
+                .header("X-GitHub-Delivery", "team-1")
+                .header("X-Hub-Signature-256", signature)
+                .header("Content-Type", "application/json")
+                .body(body),
+            204,
+        ),
+    ]
+}
+
+/// A request to the registry, the account API or the webhooks that reaches a server still on its first discovery is
+/// answered once that discovery ends, not refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_during_the_first_discovery_wait_for_it() {
+    let h = Harness::start_undiscovered(|_, config| {
+        config.first_discovery_wait = Duration::from_secs(30)
+    })
+    .await;
+    let repo = h.repo("story-engine");
+    let member = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
+    h.fake.add_member(&member, &h.org, "member");
+    // Discovery is held at GitHub until every request is waiting for it, so none can arrive after it has ended.
+    let installations = h.fake.hold("/app/installations");
+    let state = h.state.clone();
+    let discovery = tokio::spawn(async move { state.discover().await });
+    installations.until_held(1).await;
+
+    let requests: Vec<_> = waiting_requests(&h, &member)
+        .into_iter()
+        .map(|(router, request, after)| {
+            let sent = tokio::spawn(async move { request.send().await.unwrap() });
+            (router, sent, after)
+        })
+        .collect();
+    // A request to a router without the wait is never counted: it answers its 503 at once. The bound turns the count
+    // it never reaches into a failure naming that router, not a hang.
+    let count = requests.len();
+    let mut waiting = h.state.tenants.waiting();
+    let all_waiting = waiting.wait_for(|n| *n == count);
+    if tokio::time::timeout(Duration::from_secs(10), all_waiting)
+        .await
+        .is_err()
+    {
+        for (router, sent, _) in requests {
+            if sent.is_finished() {
+                panic!(
+                    "the {router} router answered {} during the first discovery",
+                    sent.await.unwrap().status()
+                );
+            }
+        }
+        panic!("the requests did not all wait for the first discovery");
+    }
+
+    installations.release();
+    discovery.await.unwrap().unwrap();
+    for (router, sent, after) in requests {
+        assert_eq!(sent.await.unwrap().status(), after, "{router}");
+    }
+}
+
+#[tokio::test]
+async fn past_the_wait_a_registry_request_says_when_to_retry() {
+    let h = Harness::start_undiscovered(|_, config| {
+        config.first_discovery_wait = Duration::from_millis(50)
+    })
+    .await;
+    let repo = h.repo("story-engine");
+    let member = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
+    let response = h.get("/index/config.json", Some(&member)).await;
+    assert_eq!(response.status(), 503);
+    assert_eq!(response.headers()["retry-after"], "1");
+    assert_eq!(error_code(response).await, "server::starting");
+}
+
+/// `/healthz`, which deploys wait on, says at once that discovery is running: it never waits for it.
+#[tokio::test]
+async fn healthz_does_not_wait_for_the_first_discovery() {
+    let h = Harness::start_undiscovered(|_, config| {
+        config.first_discovery_wait = Duration::from_secs(30)
+    })
+    .await;
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        h.client.get(h.apex("/healthz")).send(),
+    )
+    .await
+    .expect("/healthz answers without waiting for the first discovery")
+    .unwrap();
+    assert_eq!(response.status(), 503);
+    assert_eq!(response.text().await.unwrap(), "discovering tenants");
 }
 
 /// A website directory with a home page.

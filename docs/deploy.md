@@ -671,16 +671,18 @@ with a fix instead.
 A deploy keeps the previous deployment serving until the new one passes `/healthz`, so a failed deploy needs no
 action beyond fixing it. A rollback does not wait for `/healthz`: Railway moves traffic to the restored deployment as
 soon as it listens, while its first tenant discovery is still running, and stops the old one once it has drained
-(`drainingSeconds` in `railway.json`). Until that discovery ends, registry hosts, the account API and `/healthz`
-answer 503 `discovering tenants`. On dev this lasted about a second each way, which Cargo's own retries of a 503
-(`net.retry`, 3 by default) normally absorb; at scale it lasts as long as start-up
-([scaling.md §2](scaling.md#2-limits), *Registries unavailable while starting*).
+(`drainingSeconds` in `railway.json`). Until that discovery ends, `/healthz` answers 503 `discovering tenants`, and
+registry hosts and the account API wait for it, up to 3 s, then answer 503 `server::starting` with `Retry-After: 1`.
+On dev the discovery took about a second each way, so a switch is seen as a slower answer. At scale it lasts as long
+as start-up ([scaling.md §2](scaling.md#2-limits), *Registries unavailable while starting*), and a request past the
+3 s meets the 503, which Cargo's own retries of a 503 (`net.retry`, 3 by default) may absorb.
 
 The server starts and serves the website and docs without GitHub, then discovers tenants in the background,
 retrying after 5 s, 10 s, 20 s and so on, up to `TENANT_REFRESH_SECS`, or after as long as GitHub asks when it limits
 our rate. The same backoff follows a failure after the first success; a success goes back to one discovery every
-`TENANT_REFRESH_SECS`. Until the first discovery succeeds, registry hosts and the account API answer 503, and
-`/healthz` answers 503 with one line saying why:
+`TENANT_REFRESH_SECS`. While the first discovery runs, registry hosts and the account API wait up to 3 s for it,
+then answer 503 with `Retry-After: 1`; once a discovery has failed with none succeeded, they answer 503 at once.
+Until the first discovery succeeds, `/healthz` answers 503 with one line saying why:
 
 | `/healthz` body | Meaning | What to do |
 | --- | --- | --- |

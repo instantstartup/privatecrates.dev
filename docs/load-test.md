@@ -67,7 +67,8 @@ Latencies are measured on the first organisation, one request after another, by 
   off Linux) once the server is serving, once the fake holds the seeded world, and once discovery ended. The fake
   runs in the same process, so the server's own share is roughly `started` less `seeded`.
 - **/healthz at start-up** and **index read at start-up**: the status of each, sent as discovery starts, and whether
-  discovery was still running (`during`) or done (`after`) when it answered.
+  discovery was still running (`during`) or done (`after`) when it answered. The index read waits up to 3 s for the
+  first discovery, so it answers 503 only when start-up takes longer; rows recorded before that wait show 503 at once.
 - **cached read p50 / p99**: one index file read again and again, after its first read.
 - **cold read p50 / p99**: each crate's index file read once, up to 199 crates: all but the one the start-up probe
   read, which that probe may have cached.

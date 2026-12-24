@@ -458,10 +458,13 @@ fn apex_router(state: Arc<AppState>) -> Router {
     }
     router
         .route("/api/v1/auth", get(routes::apex_auth_info))
-        .merge(account::routes(state.clone()))
+        .merge(discovery::waits_for_tenants(
+            account::routes(state.clone()),
+            &state,
+        ))
         .merge(billing::routes())
         .merge(status::routes())
-        .merge(webhooks::routes())
+        .merge(discovery::waits_for_tenants(webhooks::routes(), &state))
         .fallback(website::serve)
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -473,7 +476,7 @@ fn apex_router(state: Arc<AppState>) -> Router {
 /// A tenant's registry, on `{slug}.{BASE_DOMAIN}`.
 fn tenant_router(state: Arc<AppState>) -> Router {
     let publish_limit = state.config.max_crate_bytes + 10 * 1024 * 1024;
-    Router::new()
+    let registry = Router::new()
         // Someone who opens the registry's address in a browser gets the page for developers.
         .route(
             "/",
@@ -500,8 +503,8 @@ fn tenant_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/oidc/exchange", post(routes::oidc_exchange))
         .route("/api/v1/auth", get(routes::auth_info))
-        .merge(search::routes())
-        .with_state(state)
+        .merge(search::routes());
+    discovery::waits_for_tenants(registry, &state).with_state(state)
 }
 
 /// Discovers tenants, at once and then retrying until it succeeds (see [`discovery::keep_discovering`]), and keeps

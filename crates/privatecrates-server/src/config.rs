@@ -20,6 +20,10 @@ pub const NEW_TOKENS: TokenBucketConfig = TokenBucketConfig {
     per_second: 20.0,
 };
 
+/// [`Config::first_discovery_wait`] outside tests: long enough for a small deployment's first discovery, short enough
+/// that Cargo, which retries a 503, is not held long.
+pub const FIRST_DISCOVERY_WAIT: Duration = Duration::from_secs(3);
+
 #[derive(Clone)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -72,6 +76,9 @@ pub struct Config {
     pub new_tokens: TokenBucketConfig,
     pub tenant_refresh: Duration,
     pub storage_refresh: Duration,
+    /// How long a request that needs tenants waits for the first discovery before it answers 503: 3 s, a field only
+    /// so that tests can shorten it.
+    pub first_discovery_wait: Duration,
 }
 
 #[derive(Clone)]
@@ -194,6 +201,7 @@ impl Config {
             new_tokens: NEW_TOKENS,
             tenant_refresh: Duration::from_secs(parse_or("TENANT_REFRESH_SECS", 600)?),
             storage_refresh: Duration::from_secs(parse_or("STORAGE_REFRESH_SECS", 60)?),
+            first_discovery_wait: FIRST_DISCOVERY_WAIT,
         })
     }
 
@@ -388,6 +396,7 @@ pub(crate) mod tests {
             new_tokens: NEW_TOKENS,
             tenant_refresh: Duration::from_secs(600),
             storage_refresh: Duration::from_secs(60),
+            first_discovery_wait: FIRST_DISCOVERY_WAIT,
         }
     }
 

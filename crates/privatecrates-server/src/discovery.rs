@@ -1,17 +1,51 @@
 //! Whether tenants are known yet, and how tenant discovery retries until they are.
 //!
-//! The server starts without asking GitHub anything. Until a discovery succeeds `Tenants` refuses every lookup, so
-//! registry hosts and the account API answer 503, and `/healthz`, derived from `Tenants`, says why; after that, a
-//! failed discovery keeps the last known tenants serving.
+//! The server starts without asking GitHub anything. Until a discovery succeeds `Tenants` refuses every lookup, and
+//! `/healthz`, derived from `Tenants`, says why. Registry hosts and the account API wait for the first discovery, up
+//! to `Config::first_discovery_wait`, and answer 503 if it has not succeeded by then; after a success, a failed
+//! discovery keeps the last known tenants serving.
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
-use axum::http::StatusCode;
+use axum::{
+    Router,
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::Response,
+};
 
 use crate::{
+    AppState,
     github::{AppKind, GitHub, GitHubError},
     tenant::NotDiscovered,
 };
+
+/// `router`, its routes each holding a request until the first discovery ends, at most
+/// `Config::first_discovery_wait`, so a request that reaches a server still starting is answered rather than refused.
+/// Past the wait the route's lookups refuse as before. For the routers that look tenants up; never `/healthz`, which
+/// deploys wait on.
+pub fn waits_for_tenants(
+    router: Router<Arc<AppState>>,
+    state: &Arc<AppState>,
+) -> Router<Arc<AppState>> {
+    router.route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        wait_for_first_discovery,
+    ))
+}
+
+async fn wait_for_first_discovery(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    state
+        .tenants
+        .first_discovery(state.config.first_discovery_wait)
+        .await;
+    next.run(request).await
+}
 
 /// What `/healthz` answers for `Tenants::status`. Deploys wait for its 200, so a server that has never known its
 /// tenants never replaces one that does.

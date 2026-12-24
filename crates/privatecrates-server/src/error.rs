@@ -691,6 +691,16 @@ pub enum ApiError {
     },
 
     // --- The request itself ---
+    #[error(
+        "PrivateCrates has just started and is still loading its registries; please try again in a second"
+    )]
+    #[diagnostic(code(server::starting))]
+    #[http_status(503)]
+    Starting {
+        #[http_header("Retry-After")]
+        retry_after: HeaderValue,
+    },
+
     #[error("the server is busy; please try again in a second")]
     #[diagnostic(code(request::overloaded))]
     #[http_status(503)]
@@ -845,10 +855,16 @@ impl From<GitHubError> for ApiError {
 }
 
 /// Before tenants are discovered no answer about an organisation or a registry can be trusted, and every name
-/// answers the same, so none can be probed.
+/// answers the same, so none can be probed. A request reaches this while discovering only once its wait for the
+/// first discovery ran out, so it is asked to come back shortly.
 impl From<NotDiscovered> for ApiError {
-    fn from(_: NotDiscovered) -> Self {
-        Self::GitHubAppUnavailable
+    fn from(reason: NotDiscovered) -> Self {
+        match reason {
+            NotDiscovered::Discovering => Self::Starting {
+                retry_after: HeaderValue::from(1u64),
+            },
+            NotDiscovered::Refused(_) | NotDiscovered::Failed => Self::GitHubAppUnavailable,
+        }
     }
 }
 
@@ -962,6 +978,38 @@ mod tests {
         let response = down.into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+    }
+
+    #[test]
+    fn not_discovered_answers_starting_or_app_unavailable() {
+        for (reason, code, retry_after) in [
+            (NotDiscovered::Discovering, "server::starting", Some("1")),
+            (
+                NotDiscovered::Refused(crate::github::AppKind::Reader),
+                "github::app_unavailable",
+                None,
+            ),
+            (NotDiscovered::Failed, "github::app_unavailable", None),
+        ] {
+            let error = ApiError::from(reason);
+            assert_eq!(
+                error.code().map(|c| c.to_string()).as_deref(),
+                Some(code),
+                "{reason:?}"
+            );
+            let response = error.into_response();
+            assert_eq!(
+                response.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "{reason:?}"
+            );
+            let header = response.headers().get(header::RETRY_AFTER);
+            assert_eq!(
+                header.map(|h| h.to_str().unwrap()),
+                retry_after,
+                "{reason:?}"
+            );
+        }
     }
 
     #[tokio::test]
