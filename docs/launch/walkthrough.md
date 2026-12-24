@@ -24,9 +24,9 @@ ORG=pc-launch-check
 
 ## 1. Public pages
 
-- [ ] 1.1 Open `$A/pricing`. **Expect:** no "preview" or "planned" wording; "$10 a month for each member past 5, never
-      more than $100"; the trial length; a way to the terms. **Send back:** a screenshot of anything that says
-      preview, or a price that differs.
+- [ ] 1.1 Open `$A/pricing`. **Expect:** no "preview" or "planned" wording; "$10 a month for each member past 5 up to
+      $100", the table of steps and "never more than $500"; the trial length; a way to the terms. **Send back:** a
+      screenshot of anything that says preview, or a price that differs.
 - [ ] 1.2 Open `$A/legal/terms`, `$A/legal/privacy`, `$A/legal/dpa`, the refund page (PC-29), `$A/trust` and
       `$A/security`. **Expect:** paid terms with a version that isn't `preview-…`, Stripe named as a processor, the
       DPA in force, and no "Draft for review" banner. **Send back:** the URL and the sentence that's wrong.
@@ -105,11 +105,11 @@ panel says "n of 5 members, so `$ORG` is on the free plan".
       with no card asked for. Enter an email you can read and start the trial. **Expect:** the plan step leaves the
       checklist, and the registry panel reads as a trial with the days left and the price after it.
 - [ ] 6.2 In the Stripe Dashboard (test mode on dev), *Customers*. **Expect:** a customer named after `$ORG` with your
-      email, and a subscription in **trialing**, with quantity equal to the billed members.
+      email, and a subscription in **trialing**, with quantity equal to the monthly price in $10 units.
 - [ ] 6.3 **Add a card** opens the Stripe portal. On dev, add `4242 4242 4242 4242`, any future expiry, any CVC.
       **Expect:** back on the account page, no "no card on file" warning.
 - [ ] 6.4 End the trial now: Dashboard → the subscription → *Actions → Update subscription* → end the trial now
-      (test mode only). **Expect:** an invoice of USD 10 × billed members (at most USD 100), paid; the email
+      (test mode only). **Expect:** an invoice of USD 10 × the quantity (at most USD 500), paid; the email
       receipt arrives (on dev only if your address is on the Stripe team or a verified domain). The account page
       shows an active plan.
 - [ ] 6.5 Invite one more member (on dev). **Expect:** within about 10 minutes (the periodic refresh), the subscription quantity goes up by

@@ -32,7 +32,7 @@ How it works: we implement Cargo's sparse registry protocol, but GitHub does the
 
 A concrete example: you push the tag v0.2.0 in acme/story-engine. The workflow publishes story_engine 0.2.0 with no stored secret. A developer in another repo runs `cargo add story_engine --registry acme`, approves a GitHub sign-in once, and builds.
 
-Price: free for personal GitHub accounts and for organisations with up to 5 members. Past that, $10 a month for each member past 5, and never more than $100 a month. A team of 12 pays $70 a month. The first 3 months are free, with no card to start. Every feature, SSO included, is in both plans.
+Price: free for personal GitHub accounts and for organisations with up to 5 members. Past that, $10 a month for each member past 5 up to $100, $250 above 50 members and $500 above 200, never more. A team of 12 pays $70 a month. The first 3 months are free, with no card to start. Every feature, SSO included, is in both plans.
 
 Limits, so you know before you try:
 - GitHub.com and GitHub Actions only. No GitHub Enterprise Server. Other CI can vendor crates in an Actions job or use a narrow read-only GitHub token.
@@ -63,7 +63,7 @@ What we'd like to hear: where setup was confusing, what your CI or deploy setup 
 | Trusted publishing, tag → workflow, provenance | README.md; website/src/lib/snippets.ts (`ciPublish`, `pushTag`) |
 | Laptop publishing off by default | website/src/lib/snippets.ts (`ownersToml` `allow_manual_publish = false`, `publishRefused`) |
 | `cargo add` + one-time sign-in | website/src/lib/snippets.ts (`loginCommands`: "the first build does it too") |
-| Pricing: free ≤5 and personal, $10/member past 5, cap $100, 12 → $70 | crates/privatecrates-server/src/billing.rs (`billed_members`, `MEMBER_PRICE_USD`, `MAX_BILLED_MEMBERS`); website/src/routes/pricing/+page.svelte (PREVIEW=false copy) |
+| Pricing: free ≤5 and personal, $10/member past 5 up to $100, $250 above 50, $500 above 200, 12 → $70 | crates/privatecrates-server/src/pricing.rs (`MEMBER_PRICE_USD`, `PRICE_STEPS`, `PRICE_CAP_USD`); website/src/routes/pricing/+page.svelte (PREVIEW=false copy) |
 | 3 months free, no card | website/src/lib/site.ts (`TRIAL_MONTHS`); crates/privatecrates-server/src/config.rs (`TRIAL_DAYS` = 90); pricing page |
 | Every feature, SSO included, in both plans | website/src/routes/pricing/+page.svelte |
 | No GHES, no mirror, no download stats | SPEC.md (non-goals) |

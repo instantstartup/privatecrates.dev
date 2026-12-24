@@ -6,7 +6,7 @@ this kit has been posted; every post is done by hand from the files beside this 
 ## Before launch
 
 - [ ] **Every launch blocker in [readiness.md](readiness.md) is resolved.**
-- [ ] Production runs the paid launch: the pricing page's heading reads "Free for small teams, never more than $100
+- [ ] Production runs the paid launch: the pricing page's heading reads "Free for small teams, never more than $500
       a month", and it shows "3 months free, and no card to start". Every price in this kit matches that page on
       the day. If any differs, the page wins: fix the posts.
 - [ ] https://github.com/instantstartup/privatecrates.dev is public and its README renders. Every post links it.
@@ -125,14 +125,15 @@ but we run it as a hosted service only. Your crates and index live in your own G
 
 **How does pricing work?**
 Free for personal GitHub accounts, always, and for organisations with up to 5 members. Past 5, $10 a month for
-each member past 5, and never more than $100 a month per organisation. A team of 12 pays $70; a team of 200 pays
-$100. Members are active members of the GitHub organisation; outside collaborators, pending invitations and CI
-jobs don't count. When an organisation grows past 5 it gets 3 months free with no card. With no card at the end,
-publishing stops and reads continue for 14 days. Every feature, SSO included, is in both plans.
+each member past 5 up to $100, which holds up to 50 members; $250 up to 200 members; and $500 above that, never
+more, per organisation. A team of 12 pays $70; a team of 40 pays $100; a team of 1,000 pays $500. Members are active
+members of the GitHub organisation; outside collaborators, pending invitations and CI jobs don't count. When an
+organisation grows past 5 it gets 3 months free with no card. With no card at the end, publishing stops and reads
+continue for 14 days. Every feature, SSO included, is in both plans.
 
 **Why per member and not per seat or per download?**
-Because GitHub already knows your members and we don't count downloads. The cap keeps it a flat price for any
-real company.
+Because GitHub already knows your members and we don't count downloads. Past 15 members the price is a flat step,
+not per seat, and it never passes $500 a month.
 
 **GitLab CI, Buildkite, Jenkins, GitHub Enterprise Server?**
 GitHub.com only, and no GitHub Enterprise Server. CI outside Actions can run `cargo vendor` in an Actions job and
@@ -178,7 +179,7 @@ trust page.
 | No SOC 2 / ISO 27001 / pen test; on the roadmap | website/src/routes/trust/+page.svelte l.32–33, l.332–333 |
 | Licences, BSL grant, four years, no BSL contributions | README.md (Licences); SPEC.md §2.4 |
 | Not offered self-hosted today; the server builds from the public repository | crates/privatecrates-server/Cargo.toml (crates.io dependencies only); deny.toml (`allow-registry`: crates.io alone) |
-| Pricing examples (12 → $70, 200 → $100), who counts, read grace 14 days, SSO | crates/privatecrates-server/src/billing.rs; website/src/routes/pricing/+page.svelte (paid FAQ, l.195, l.210); SPEC.md §2.2 |
+| Pricing examples (12 → $70, 40 → $100, 1,000 → $500), who counts, read grace 14 days, SSO | crates/privatecrates-server/src/pricing.rs; website/src/routes/pricing/+page.svelte (paid FAQ, l.195, l.210); SPEC.md §2.2 |
 | GitHub.com only, no GHES, no mirror | SPEC.md l.50 and non-goals |
 | Fine-grained read-only token for Railway/Render | website/src/routes/docs/deploy/+page.svelte |
 | Search: private first, then crates.io | SPEC.md §9.2 |

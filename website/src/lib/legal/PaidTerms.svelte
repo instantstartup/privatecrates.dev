@@ -8,6 +8,7 @@
 		MEMBER_PRICE_USD,
 		OPERATOR,
 		PRICE_CAP_USD,
+		PRICE_STEPS,
 		READ_GRACE_DAYS,
 		TERMS_VERSION,
 		TRIAL_MONTHS,
@@ -88,8 +89,9 @@
 		</li>
 		<li>
 			<strong>Team:</strong> organisations with more than {FREE_MEMBER_LIMIT} active members pay ${MEMBER_PRICE_USD}
-			a month for each member past {FREE_MEMBER_LIMIT}, and never more than ${PRICE_CAP_USD} a month, however many
-			members they have.
+			a month for each member past {FREE_MEMBER_LIMIT} up to ${PRICE_STEPS[0].usd} a month, which holds up to
+			{PRICE_STEPS[0].upTo} members; ${PRICE_STEPS[1].usd} a month with up to {PRICE_STEPS[1].upTo} members; and
+			${PRICE_CAP_USD} a month above that, never more, however many members they have.
 		</li>
 	</ul>
 	<p>
@@ -145,10 +147,11 @@
 			under Manage billing on the account page.
 		</li>
 		<li>
-			<strong>Changes in members</strong> are billed from the next invoice, without proration: a member who
-			joins mid-month is not charged for that month, and a member who leaves is not refunded for it. An
-			organisation that shrinks to {FREE_MEMBER_LIMIT} members or fewer pays nothing from its next invoice; its
-			subscription stays, at no cost, so nothing needs doing if it grows again.
+			<strong>Changes in members</strong>, moving from one step of the price to another included, are billed
+			from the next invoice, without proration: a member who joins mid-month is not charged for that month,
+			and a member who leaves is not refunded for it. An organisation that shrinks to {FREE_MEMBER_LIMIT} members
+			or fewer pays nothing from its next invoice; its subscription stays, at no cost, so nothing needs doing if
+			it grows again.
 		</li>
 		<li>
 			<strong>A failed payment</strong> does not stop the registry at once: Stripe retries it over the

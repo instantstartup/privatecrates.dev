@@ -256,6 +256,32 @@ fn the_website_pins_this_release() {
     );
 }
 
+/// The website states the server's prices (privatecrates_server::pricing): its own copy of the rule is tested at the
+/// same edges (website/scripts/price-steps.test.js).
+#[test]
+fn the_website_states_the_server_prices() {
+    use privatecrates_server::pricing::{MEMBER_PRICE_USD, PRICE_CAP_USD, PRICE_STEPS};
+    let site = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../website/src/lib/site.ts"),
+    )
+    .unwrap();
+    // As prettier lays the array out: one step a line.
+    let steps = PRICE_STEPS
+        .map(|(up_to, usd)| format!("\t{{ upTo: {up_to}, usd: {usd} }}"))
+        .join(",\n");
+    for lines in [
+        format!("\nexport const MEMBER_PRICE_USD = {MEMBER_PRICE_USD};\n"),
+        format!("\nexport const PRICE_STEPS = [\n{steps}\n] as const;\n"),
+        format!("\nexport const PRICE_CAP_USD = {PRICE_CAP_USD};\n"),
+    ] {
+        assert!(
+            site.contains(&lines),
+            "website/src/lib/site.ts must hold the lines `{}`",
+            lines.trim()
+        );
+    }
+}
+
 /// actions/install runs the plain-shell step's check (privatecrates_common::install::ci_step) line for line, is a
 /// composite action using no other action, and takes its inputs only through `env:`.
 #[test]

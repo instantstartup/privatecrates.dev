@@ -780,14 +780,14 @@ async fn growing_past_the_limit_starts_the_trial() {
 }
 
 #[tokio::test]
-async fn the_price_follows_the_members_and_stops_at_100() {
+async fn the_price_follows_the_members_in_steps() {
     let (h, stripe) = start().await;
     let (session, _, _) = setup_large(&h).await;
     assert_eq!(post(&h, &session, "trial").await.status(), 200);
     let quantity = || stripe.subscriptions(h.org.id)[0]["items"]["data"][0]["quantity"].clone();
     assert_eq!(quantity(), 7);
 
-    // GitHub sends one webhook per member. 15 members pay for 10: $100 a month, the cap.
+    // GitHub sends one webhook per member. 15 members: 10 units, $100 a month, which holds up to 50.
     for n in 0..3 {
         h.fake.add_org_members(&h.org, 1);
         membership_changed(&h, "member_added", &format!("add-{n}")).await;
@@ -800,6 +800,19 @@ async fn the_price_follows_the_members_and_stops_at_100() {
     membership_changed(&h, "member_added", "add-3").await;
     assert_eq!(quantity(), 10);
     assert_eq!(stripe.subscription_requests().len(), sent);
+
+    // 51 members: the next step, $250 a month in 25 units of the one $10 price.
+    for n in 4..39 {
+        h.fake.add_org_members(&h.org, 1);
+        membership_changed(&h, "member_added", &format!("add-{n}")).await;
+    }
+    assert_eq!(quantity(), 25);
+    assert_eq!(session_org(&h, &session).await["monthly_price_usd"], 250);
+    for n in 0..35 {
+        h.fake.remove_org_members(&h.org, 1);
+        membership_changed(&h, "member_removed", &format!("shrink-{n}")).await;
+    }
+    assert_eq!(quantity(), 10);
 
     // Back to 5 members: free, and the subscription costs nothing until it grows again.
     for n in 0..11 {

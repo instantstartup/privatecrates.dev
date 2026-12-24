@@ -12,6 +12,7 @@
 		PREVIEW,
 		PRICE_CAP_USD,
 		PRICE_PHRASE,
+		PRICE_STEPS,
 		TERMS_PATH,
 		TRIAL_MONTHS
 	} from '$lib/site';
@@ -41,8 +42,8 @@
 				<a href={TERMS_PATH}>read the terms</a>. From general availability, {PRICE_PHRASE}. SSO included.
 			{:else}
 				Free for organisations with up to {FREE_MEMBER_LIMIT} members. Larger ones get {TRIAL_MONTHS} months free
-				with no card, then ${MEMBER_PRICE_USD} a member a month past {FREE_MEMBER_LIMIT}, never more than ${PRICE_CAP_USD}.
-				SSO included.
+				with no card, then ${MEMBER_PRICE_USD} a member a month past {FREE_MEMBER_LIMIT} up to ${PRICE_STEPS[0]
+					.usd}, in steps above that, never more than ${PRICE_CAP_USD}. SSO included.
 			{/if}
 		</p>
 	</div>
@@ -219,11 +220,15 @@
 				</div>
 				<div class="tier">
 					<dt class="figure">${MEMBER_PRICE_USD}</dt>
-					<dd>a month for each member past {FREE_MEMBER_LIMIT}</dd>
+					<dd>
+						a month for each member past {FREE_MEMBER_LIMIT} up to ${PRICE_STEPS[0].usd}, then ${PRICE_STEPS[1]
+							.usd}
+						above {PRICE_STEPS[0].upTo} members
+					</dd>
 				</div>
 				<div class="tier">
 					<dt class="figure">${PRICE_CAP_USD}</dt>
-					<dd>a month at most, however many members</dd>
+					<dd>a month at most, above {PRICE_STEPS[1].upTo} members, however many</dd>
 				</div>
 			</dl>
 			<ul class="includes">

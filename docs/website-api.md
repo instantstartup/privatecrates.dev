@@ -28,9 +28,10 @@ loading, trials, Checkout or portal, and `/webhooks/stripe` answers 404), and `/
   customer, no card. Members are the organisation's active members (`GET /orgs/{org}/members` with the reader App's
   installation token, which has Members read); outside collaborators and pending invitations do not count. The count
   is cached for 24 hours and kept current by the `organization` member_added/member_removed webhooks.
-- **Larger organisations: $10 a month for each member past 5, never more than $100 a month**, unlimited users, after
-  a **3-month free trial with no card**. The Stripe price is $10 per unit; a subscription's quantity is the members past
-  the free limit, at most 10 (`billing::billed_members`), set when it starts and kept in step with the member count by
+- **Larger organisations: $10 a month for each member past 5 up to $100, $100 up to 50 members, $250 up to 200 and
+  $500 above, never more than $500 a month**, unlimited users, after a **3-month free trial with no card**. The Stripe
+  price is $10 per unit; a subscription's quantity is its monthly price in those units (`pricing::stripe_quantity`: 1
+  to 10, then 25 or 50), set when it starts and kept in step with the member count by
   the membership webhooks and the periodic refresh, with `proration_behavior=none` (the next invoice uses it). A
   subscription of an organisation back at 5 or fewer members drops to quantity 0, and so costs nothing, rather than
   being cancelled; in the same update its invoice collection is paused (`pause_collection[behavior]=void`), so Stripe

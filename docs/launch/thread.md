@@ -49,7 +49,7 @@ Count: 210
 ## 5/5
 
 ```
-Price: free for personal accounts and orgs up to 5 members. Then $10 a month per member past 5, never more than $100 a month. A team of 12 pays $70.
+Price: free for personal accounts and orgs up to 5 members. Then $10 a month per member past 5 up to $100, $250 above 50 members and $500 above 200, never more. A team of 12 pays $70.
 
 3 months free, no card. SSO included.
 

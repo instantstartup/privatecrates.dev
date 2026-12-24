@@ -27,7 +27,7 @@ shape):
 If the editors ask for a sentence of context in the PR description, use this:
 
 ```
-PrivateCrates is a hosted private Cargo registry (sparse protocol, auth-required). Crates are stored as releases in a private repository the organisation owns, access follows GitHub repository permissions, and GitHub Actions publishes with OIDC and no stored secrets. The credential provider, CLI and verifier are MIT OR Apache-2.0; the server is BSL 1.1. Free for personal accounts and organisations up to 5 members, then $10 a month per member past 5, capped at $100 a month.
+PrivateCrates is a hosted private Cargo registry (sparse protocol, auth-required). Crates are stored as releases in a private repository the organisation owns, access follows GitHub repository permissions, and GitHub Actions publishes with OIDC and no stored secrets. The credential provider, CLI and verifier are MIT OR Apache-2.0; the server is BSL 1.1. Free for personal accounts and organisations up to 5 members, then $10 a month per member past 5 up to $100, $250 above 50 members and $500 above 200, capped at $500 a month.
 ```
 
 ## Exact steps

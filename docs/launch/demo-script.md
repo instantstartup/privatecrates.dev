@@ -42,7 +42,7 @@ Do these off camera, and check each one:
 | 0:41–0:47 | Terminal in `web-app` | `cargo add story_engine --registry acme` | In another repository: cargo add. |
 | 0:47–0:53 | The credential provider's prompt in the terminal, then the browser at github.com/login/device: enter the code, Authorize | Copy the code, paste, click Authorize | The first time, approve a GitHub sign-in. Access follows your GitHub permissions. |
 | 0:53–0:56 | Terminal: `cargo add` finishes; then `cargo build` | `cargo build` | Built. |
-| 0:56–1:00 | End card | — | Free up to 5 members. $10 a month per member past 5, never more than $100. privatecrates.dev |
+| 0:56–1:00 | End card | — | Free up to 5 members. $10 a month per member past 5 up to $100, then steps, never more than $500. privatecrates.dev |
 
 Notes for the edit:
 
