@@ -685,6 +685,37 @@ impl FakeGitHub {
         );
     }
 
+    /// A draft release with no assets, as a publish that failed before deleting its draft leaves behind.
+    pub fn add_draft_release(&self, repo: u64, tag: &str) {
+        let mut w = self.world();
+        let id = w.id();
+        w.releases.insert(
+            id,
+            Release {
+                id,
+                repo,
+                tag: tag.into(),
+                draft: true,
+                immutable: false,
+                body: String::new(),
+                assets: Vec::new(),
+            },
+        );
+    }
+
+    /// The tags of a repository's draft releases, sorted.
+    pub fn drafts(&self, repo: u64) -> Vec<String> {
+        let w = self.world();
+        let mut out: Vec<String> = w
+            .releases
+            .values()
+            .filter(|r| r.repo == repo && r.draft)
+            .map(|r| r.tag.clone())
+            .collect();
+        out.sort();
+        out
+    }
+
     /// Replaces a published asset's content, as tampering on GitHub's side would: its digest changes with it.
     pub fn replace_asset(&self, repo: u64, tag: &str, name: &str, content: &[u8]) {
         let mut w = self.world();

@@ -396,8 +396,9 @@ Validation, rejected with Cargo's error format `{"errors":[{"detail":"…"}]}` a
 Steps, in an order chosen so that a crash never leaves the index pointing at a missing or mutable file:
 1. Compute the sha256. For a bound OIDC token, it must equal the checksum in the token's audience.
 2. Create a **draft** release tagged `{name}-{version}` and upload two assets to it: `{name}-{version}.crate` and,
-   for a trusted publish, `{name}-{version}.provenance.jwt` (the OIDC token, §10.3). Any stale draft left by an
-   earlier crash is deleted first.
+   for a trusted publish, `{name}-{version}.provenance.jwt` (the OIDC token, §10.3). A stale draft left by an
+   earlier failed attempt, among the repository's newest 100 releases, is deleted first; an older one stays an
+   untagged draft no reader sees.
 3. Check that the `digest` GitHub reports for the `.crate` asset equals the computed sha256.
 4. Publish the release. The storage repository has immutable releases enabled (§5), so from this point the tag and
    both assets can never be changed. Check that the published release reports `immutable: true`. If it does not, delete

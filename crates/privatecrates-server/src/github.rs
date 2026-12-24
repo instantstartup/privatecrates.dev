@@ -1241,16 +1241,24 @@ impl GitHub {
         }
     }
 
-    /// Draft releases with this tag. Drafts have no tag yet, so they are found by listing.
+    /// Draft releases with this tag among the repository's newest 100, in one call whatever the repository holds.
+    /// Drafts have no tag yet, so they are found by listing. GitHub lists newest first, and a stale draft comes
+    /// from a recent attempt at the same version, so it is on this page; an older one stays an untagged draft that
+    /// no reader sees and that does not stop a new draft with its tag from being published.
     pub async fn drafts_for_tag(
         &self,
         token: &str,
         repo: &str,
         tag: &str,
     ) -> Result<Vec<Release>, GitHubError> {
-        Ok(self
-            .releases(token, repo)
-            .await?
+        let newest: Vec<Release> = json(
+            self.request(Method::GET, &format!("/repos/{repo}/releases"), token)
+                .query(&[("per_page", PER_PAGE), ("page", 1)])
+                .send_via(self)
+                .await?,
+        )
+        .await?;
+        Ok(newest
             .into_iter()
             .filter(|r| r.draft && r.tag_name == tag)
             .collect())
