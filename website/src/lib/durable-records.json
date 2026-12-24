@@ -1,0 +1,12 @@
+[
+	{
+		"table": "terms_acceptances",
+		"what": "each organisation’s acceptance of the terms: who accepted which version, for which organisation, and when",
+		"personal": true
+	},
+	{
+		"table": "provenance_verdicts",
+		"what": "a SHA-256 fingerprint, naming no crate, of each version whose provenance we verified, so it is checked once",
+		"personal": false
+	}
+]

@@ -1,6 +1,7 @@
 // Facts shared by the trust centre, the security policy and the DPA template, so they cannot drift apart.
 
 import { PREVIEW } from '$lib/site';
+import records from './durable-records.json';
 
 /** Where security reports go (also in static/.well-known/security.txt). */
 export const SECURITY_EMAIL = 'security@privatecrates.dev';
@@ -8,6 +9,17 @@ export const SECURITY_EMAIL = 'security@privatecrates.dev';
 export const CONTACT_EMAIL = 'contact@privatecrates.dev';
 /** The public status page, a Cloudflare Worker independent of Railway (docs/trust-and-status.md §1). */
 export const STATUS_URL = 'https://status.privatecrates.dev';
+
+/** A table the server keeps in Postgres (SPEC §10.1); `pnpm lint` holds the list to the server's migrations. */
+export interface DurableRecord {
+	table: string;
+	/** What a row records, as a phrase that completes "The durable records are". */
+	what: string;
+	/** Whether it holds personal data. */
+	personal: boolean;
+}
+
+export const durableRecords: DurableRecord[] = records;
 
 export interface Subprocessor {
 	name: string;
