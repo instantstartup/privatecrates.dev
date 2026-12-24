@@ -1,10 +1,8 @@
 //! Plans, Stripe billing and their enforcement (docs/website-api.md).
 
-mod common;
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use common::{Crate, Harness, Options, READER_WEBHOOK_SECRET, error_code, error_detail};
+use crate::common::{Crate, Harness, Options, READER_WEBHOOK_SECRET, error_code, error_detail};
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::AppState;
 use privatecrates_testkit::stripe::{self, FakeStripe};

@@ -1,8 +1,6 @@
 //! The compliance dashboard (docs/trust-and-status.md §4): integrity, publishers, risks and the audit trail.
 
-mod common;
-
-use common::{Crate, Harness, STORAGE_WEBHOOK_SECRET, error_code};
+use crate::common::{Crate, Harness, STORAGE_WEBHOOK_SECRET, error_code};
 use serde_json::{Value, json};
 
 const REPO: &str = "acme/story-engine";

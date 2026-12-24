@@ -14,7 +14,7 @@ size) or **computed** (with its arithmetic and inputs).
 
 ## 1. What was measured and how
 
-The measured numbers are rows printed by the server's load test, `crates/privatecrates-server/tests/load/`.
+The measured numbers are rows printed by the server's load test, `crates/privatecrates-server/tests/it/load/`.
 [load-test.md](load-test.md) says how to run it and [what each column measures](load-test.md#what-each-column-measures).
 
 - **Machine:** a 10-core arm64 Linux VM with 8 to 14 GiB of memory.

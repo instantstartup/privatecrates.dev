@@ -1,6 +1,6 @@
 # The server's load test
 
-`crates/privatecrates-server/tests/load/` measures how the server grows with the organisations it serves: how long
+`crates/privatecrates-server/tests/it/load/` measures how the server grows with the organisations it serves: how long
 its first discovery takes, how much memory and how many GitHub calls that costs, whether it answers while discovering,
 and the latency targets of SPEC §8 (cached requests under 20 ms, cold ones under 500 ms, a 5 MB publish under 5 s)
 with no other load.
@@ -15,21 +15,22 @@ the secondary limits), as `crates/privatecrates-testkit/src/ratelimit.rs` descri
 
 ## Running it
 
-The server is its own workspace, so run from `crates/privatecrates-server`:
+The server is its own workspace, so run from `crates/privatecrates-server`. Its tests are one binary, `it`, and the
+load test is its `load` module, so each command names `--test it` and a `load::` filter:
 
 ```sh
 # The smallest size, which the normal test suite runs too:
-cargo nextest run --test load load_small --no-capture
+cargo nextest run --test it load::growth::load_small --no-capture
 
 # One larger size, on demand:
-cargo nextest run --test load --run-ignored only load_1000 --no-capture
+cargo nextest run --test it --run-ignored only load::growth::load_1000 --no-capture
 
-# Every ignored test: every larger size, and ci_burst_large, one_org_storm_large and
+# Every ignored load test: every larger size, and ci_burst_large, one_org_storm_large and
 # github_slow_large too. The large sizes are best run one at a time (see below).
-cargo nextest run --test load --run-ignored only --no-capture
+cargo nextest run --test it --run-ignored only load:: --no-capture
 ```
 
-`cargo test --test load -- --ignored --nocapture` works as well. Each test prints its row of one markdown table,
+`cargo test --test it -- --ignored --nocapture load::` works as well. Each test prints its row of one markdown table,
 header included; the rows of several runs paste together under one header.
 
 | test | organisations | developers each | crates each | in the normal suite |
@@ -83,13 +84,13 @@ and can pass 100%.
 
 ## Scenarios
 
-`tests/load/scenarios.rs` puts the server under three kinds of pressure beyond growth. Each test prints one markdown
+`tests/it/load/scenarios.rs` puts the server under three kinds of pressure beyond growth. Each test prints one markdown
 table. The small sizes run in the normal suite and assert GitHub calls and statuses, never a time; the larger ones are
 ignored and run on demand, as the growth sizes are:
 
 ```sh
-cargo nextest run --test load scenarios:: --no-capture
-cargo nextest run --test load --run-ignored only ci_burst_large --no-capture
+cargo nextest run --test it load::scenarios:: --no-capture
+cargo nextest run --test it --run-ignored only load::scenarios::ci_burst_large --no-capture
 ```
 
 | test | what | in the normal suite |
@@ -166,7 +167,7 @@ App calls: one token mint per organisation and one page of each installation lis
 asserted. To time start-up at GitHub's latency:
 
 ```sh
-cargo nextest run --test load --run-ignored only startup_64_with_github_latency --no-capture
+cargo nextest run --test it --run-ignored only load::growth::startup_64_with_github_latency --no-capture
 ```
 
 Measured at 64 organisations while choosing the two bounds (`APP_CALL_CONCURRENCY` in `github.rs`,

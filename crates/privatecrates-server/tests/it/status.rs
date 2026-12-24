@@ -1,8 +1,6 @@
 //! `GET /api/status` (docs/trust-and-status.md §2): the server's own view, with nothing about any customer.
 
-mod common;
-
-use common::{Crate, Harness, Options};
+use crate::common::{Crate, Harness, Options};
 use serde_json::Value;
 
 #[tokio::test]

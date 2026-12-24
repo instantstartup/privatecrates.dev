@@ -1,11 +1,9 @@
 //! Concurrent misses of one cache key make one GitHub call: the first request's fetch answers every request waiting
 //! on it, so a burst of requests costs no more of an installation's allowance than one.
 
-mod common;
-
 use std::{future::Future, time::Duration};
 
-use common::{Crate, Harness};
+use crate::common::{Crate, Harness};
 use futures_util::future::join_all;
 use privatecrates_common::storage::{provenance_asset_name, release_tag};
 use privatecrates_server::github::AppKind;

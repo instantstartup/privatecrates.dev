@@ -1,8 +1,6 @@
 //! The website's sign-in, session and account API (docs/website-api.md).
 
-mod common;
-
-use common::{Crate, Harness, cookie, error_code};
+use crate::common::{Crate, Harness, cookie, error_code};
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::{github::AppKind, records::Accepted};
 use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID, StorageSelection};

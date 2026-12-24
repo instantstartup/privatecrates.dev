@@ -1,8 +1,6 @@
 //! Start-up's discovery: how widely it loads organisations, and the bound our Apps' own calls keep meanwhile.
 
-mod common;
-
-use common::Harness;
+use crate::common::Harness;
 use privatecrates_server::github::APP_CALL_CONCURRENCY;
 use std::time::Duration;
 use tokio::time::timeout;

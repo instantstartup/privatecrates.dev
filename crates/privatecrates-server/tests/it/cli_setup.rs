@@ -1,16 +1,14 @@
 //! `cargo privatecrates login` and `setup` against a real server and a fake GitHub.
 
-mod common;
-
 use std::{path::Path, process::Output};
 
-use common::{Harness, Options};
+use crate::common::{Harness, Options};
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID};
 use serde_json::{Value, json};
 
 static CLI: std::sync::LazyLock<std::path::PathBuf> =
-    std::sync::LazyLock::new(|| common::client_binary("cargo-privatecrates"));
+    std::sync::LazyLock::new(|| crate::common::client_binary("cargo-privatecrates"));
 
 /// A stand-in for `gh`, the admin's own login, whose GitHub is files beside it: the storage repository exists once
 /// `gh-repo` does, and `gh-immutable` says whether its immutable releases are on. Each call that changes something is

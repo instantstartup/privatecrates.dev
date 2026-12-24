@@ -1,10 +1,8 @@
 //! Publishes that arrive at once: different crates go ahead in parallel; one crate's versions take turns.
 
-mod common;
-
 use std::time::{Duration, Instant};
 
-use common::{Crate, Harness};
+use crate::common::{Crate, Harness};
 
 const UPLOAD: Duration = Duration::from_millis(800);
 

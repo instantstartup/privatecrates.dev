@@ -1,9 +1,7 @@
 //! Who may publish (SPEC §6.4): only people who can create releases in a crate's owning repository, from CI as
 //! well as from their machines, and only from workflows triggered by events that need that access.
 
-mod common;
-
-use common::{Crate, Harness, error_code, error_detail};
+use crate::common::{Crate, Harness, error_code, error_detail};
 use privatecrates_common::audience;
 use privatecrates_testkit::FakeGitHub;
 use serde_json::Value;

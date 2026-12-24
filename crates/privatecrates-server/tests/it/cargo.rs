@@ -1,10 +1,8 @@
 //! The real `cargo` binary against the server: consuming, manual publishing and yanking.
 
-mod common;
-
 use std::path::Path;
 
-use common::{Crate, Harness};
+use crate::common::{Crate, Harness};
 
 struct Cargo<'a> {
     h: &'a Harness,

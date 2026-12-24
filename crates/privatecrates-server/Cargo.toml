@@ -8,6 +8,11 @@ edition = "2024"
 rust-version = "1.99"
 repository = "https://github.com/instantstartup/privatecrates.dev"
 homepage = "https://privatecrates.dev"
+autotests = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
 
 [dependencies]
 aes-gcm = "0.11.1"
@@ -60,9 +65,9 @@ privatecrates-testkit = { path = "../privatecrates-testkit" }
 tempfile = "3.27.0"
 tokio = { version = "1.53.3", features = ["test-util"] }
 
-# Test binaries link the whole dependency graph, one per file in tests/.
-# Full debug info made the parallel links run out of memory, so keep only
-# line tables for our code (backtraces keep file:line) and none for dependencies.
+# The test binary links the whole dependency graph. Full debug info made that
+# link run out of memory, so keep only line tables for our code (backtraces keep
+# file:line) and none for dependencies, to keep the one link's memory low.
 [profile.test]
 debug = "line-tables-only"
 

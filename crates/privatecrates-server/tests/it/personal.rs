@@ -1,8 +1,6 @@
 //! Registries for personal GitHub accounts: set up by their owner alone, and always free (SPEC §2.2).
 
-mod common;
-
-use common::{Crate, Harness, Options, error_code};
+use crate::common::{Crate, Harness, Options, error_code};
 use privatecrates_common::{TERMS_VERSION, audience};
 use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID};
 use serde_json::{Value, json};

@@ -1,11 +1,9 @@
 //! Routing by host, and the static website on the apex host.
 
-mod common;
-
 use std::fs;
 
+use crate::common::{Harness, Options};
 use base64::Engine;
-use common::{Harness, Options};
 use sha2::{Digest, Sha256};
 
 const BOOT: &str = "\n  __sveltekit_boot.start();\n";
