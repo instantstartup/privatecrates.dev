@@ -39,6 +39,9 @@ What has to be shown, not only written, before the public posts.
 |---|---|---|
 | Restoring a backup | The dev database restored into a scratch database and read back ([deploy.md §6.3](../deploy.md#63-the-database-and-its-backups)) | done on dev, 2026-12-24: the restored copy matched the original, every table's row count and checksum |
 | Going back a version | A rollback and roll-forward done on dev, timed, with what a sign-in, a publish and a build do during it ([deploy.md §11](../deploy.md#11-roll-back)) | partly done on dev, 2026-12-24: a rollback and a roll-forward each served the other version about 7 s after it was asked for, with no build, and the restored server answered 503 `discovering tenants` for about a second each way, because a rollback moves traffic before /healthz passes. Registry and account requests now wait for that discovery, up to 3 s, rather than answer 503 at once, so such a switch is seen as a slower answer (not yet tried on dev); a sign-in, a publish and a build during a switch are not yet tried |
+| Deploying only after the checks are green | In each environment, one deployment seen to wait for green CI and one seen refused on red ([deploy.md §10](../deploy.md#10-promote-to-production)) | dev: done (89fd7e7 waited for green; 051d0ec and cf529bf were refused). production: waited, 2026-12-24: deployment 3b6ee63c waited from 22:48:48Z until CI on main ended green at 22:57:32Z and went live at 23:00:25Z; /healthz answered 200 on all 656 looks during the switch. Not yet seen in production: a deploy held back by red CI |
+| Promoting dev to main under main's rules | The fast-forward of main to a green dev commit is accepted ([deploy.md §10](../deploy.md#10-promote-to-production)) | done, 2026-12-24 22:48:35Z: 3b4b95f..5c718bd accepted, with every required check green |
+| The release checked signed in | After a release: an existing registry's index read with a sign-in, signing in on /account, the generated publishing workflow there, a real publish, and the pages looked at in a browser | open: the founder's step (the checks without a sign-in passed on 2026-12-24) |
 | An alert that arrives | The status Worker's test alert ([deploy.md §14.5](../deploy.md#145-alerts-ntfy-and-email)) seen on the founder's phone | open: the founder's step |
 | A spending limit | The limit each provider that bills by use offers, set | open: kept outside this repository |
 | A second way in | For each account the service depends on, who can get in if the founder's sign-in is lost | open: kept outside this repository |
@@ -47,7 +50,7 @@ What has to be shown, not only written, before the public posts.
 | The first days | Who watches days 1 to 7, how often, and what they look at | written: [launch-day-checklist.md §The first days](launch-day-checklist.md#the-first-days) |
 | A few organisations first | A handful of invited organisations reach their first publish before any public post | written: [launch-day-checklist.md §A few organisations first](launch-day-checklist.md#a-few-organisations-first) |
 
-The restore and rollback trials are recorded above, with their date.
+The restore and rollback trials and the live site's release of 2026-12-24 are recorded above, with their dates.
 
 ## Findings by area
 
