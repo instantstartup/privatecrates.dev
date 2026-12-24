@@ -598,8 +598,9 @@ gh api -X PUT repos/instantstartup/privatecrates.dev/rulesets/<id> -f enforcemen
 Registry data is on GitHub and billing on Stripe; the server's own durable records (SPEC §10.1) are in Postgres,
 which a rollback leaves as it is. So a rollback is safe as long as the deployment rolled back to knows every migration
 the database has applied. One built before a migration refuses to start (`records::migrate`: sqlx will not run
-against a database holding a migration it lacks), fails its health check, and the current deployment keeps serving.
-To undo a release that added a migration, roll forward with a fix instead.
+against a database holding a migration it lacks). On a deploy it fails its health check and the current deployment
+keeps serving; what a rollback to it does has not been tried. To undo a release that added a migration, roll forward
+with a fix instead.
 
 - **Fastest:** Railway dashboard → the service → *Deployments* → the last good deployment → **⋮ → Rollback**. This
   restores that deployment's image **and its variables** [R3]; deployments older than the plan's retention window
@@ -608,13 +609,21 @@ To undo a release that added a migration, roll forward with a fix instead.
   request, as every change to `dev` goes, then promote that commit with §10's fast-forward once its checks pass on
   `dev`. A revert made on `main` itself is refused: it has not run the checks `main` requires, and `main` only ever
   fast-forwards to a `dev` commit. Avoid force-pushing `production`.
+- **Then deploy what the rollback cancelled:** a rollback cancels any deployment still waiting for CI. Look in the
+  service's *Deployments* for a newer commit that ended "Deployment cancelled", and deploy it once git agrees, or note
+  that nothing deployable changed.
 - A bad variable: fix it with `railway variable set …`; Railway redeploys.
 - To close sign-ups without a rollback, set `NEW_REGISTRIES_PAUSED=true` (§7): no new registry can be set up, and
   existing ones are unaffected. It can be set together with a rollback.
-- A deployment that fails its health check never receives traffic; the previous one keeps serving.
+- A deploy that fails its health check never receives traffic; the previous one keeps serving.
 
-Railway keeps the previous deployment serving until the new one passes `/healthz`, so a failed deploy needs no
-action beyond fixing it.
+A deploy keeps the previous deployment serving until the new one passes `/healthz`, so a failed deploy needs no
+action beyond fixing it. A rollback does not wait for `/healthz`: Railway moves traffic to the restored deployment as
+soon as it listens, while its first tenant discovery is still running, and stops the old one once it has drained
+(`drainingSeconds` in `railway.json`). Until that discovery ends, registry hosts, the account API and `/healthz`
+answer 503 `discovering tenants`. On dev this lasted about a second each way, which Cargo's own retries of a 503
+(`net.retry`, 3 by default) normally absorb; at scale it lasts as long as start-up
+([scaling.md §2](scaling.md#2-limits), *Registries unavailable while starting*).
 
 The server starts and serves the website and docs without GitHub, then discovers tenants in the background,
 retrying after 5 s, 10 s, 20 s and so on, up to `TENANT_REFRESH_SECS`, or after as long as GitHub asks when it limits
