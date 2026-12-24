@@ -17,7 +17,7 @@ pub const INSTALL_ACTION_SHA: &str = "cb8da98f2535ef715b2d714981020741d498484c";
 /// The release of the client tools that generated workflows install. It is never ahead of what is published: it
 /// moves only after that release's binaries and crates exist, so it may lag these crates' own version.
 /// website/src/lib/snippets.ts mirrors it.
-pub const RELEASE_VERSION: &str = "0.2.10";
+pub const RELEASE_VERSION: &str = "0.3.0";
 
 /// A workflow step, indented for a job's `steps:`, that installs `binary` at [`RELEASE_VERSION`] into `~/.cargo/bin`
 /// on a Linux runner with [`INSTALL_ACTION`] pinned to [`INSTALL_ACTION_SHA`].
