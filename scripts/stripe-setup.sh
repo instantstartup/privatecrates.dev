@@ -61,8 +61,15 @@ for arg in "$@"; do
 done
 
 case "$ENVIRONMENT" in
-  dev) APEX="dev.privatecrates.dev"; MODE="test"; DASHBOARD="https://dashboard.stripe.com/test" ;;
-  production | prod) ENVIRONMENT="production"; APEX="privatecrates.dev"; MODE="live"; DASHBOARD="https://dashboard.stripe.com" ;;
+  dev)
+    APEX="dev.privatecrates.dev"; MODE="test"
+    # A sandbox has no URL of its own under dashboard.stripe.com; /test/... opens the account's test mode instead.
+    PORTAL_HINT="in dev's Stripe sandbox (account picker, or https://dashboard.stripe.com/sandboxes): Settings → Billing → Customer portal"
+    WEBHOOK_HINT="in dev's Stripe sandbox: Developers → Webhooks → " ;;
+  production | prod)
+    ENVIRONMENT="production"; APEX="privatecrates.dev"; MODE="live"
+    PORTAL_HINT="at https://dashboard.stripe.com/settings/billing/portal"
+    WEBHOOK_HINT="at https://dashboard.stripe.com/webhooks/" ;;
   *) usage ;;
 esac
 BASE_URL="https://${APEX}"
@@ -172,7 +179,7 @@ fi
 if [[ -n "$existing" ]]; then
   stripe POST "/v1/webhook_endpoints/${existing}" "${event_args[@]}" -d disabled=false >/dev/null
   note "webhook: $existing exists for $WEBHOOK_URL; events updated."
-  note "         Its signing secret is only shown at creation: reveal it in ${DASHBOARD}/webhooks/${existing}"
+  note "         Its signing secret is only shown at creation: reveal it ${WEBHOOK_HINT}${existing}"
   note "         or re-run with --recreate-webhook (then update STRIPE_WEBHOOK_SECRET in Railway)."
 else
   created="$(
@@ -209,7 +216,7 @@ if [[ -n "$default_portal" ]]; then
   note "portal: updated default configuration $default_portal"
 else
   note "portal: this account has no default portal configuration yet."
-  note "        Open ${DASHBOARD}/settings/billing/portal, click Save once, then re-run this script."
+  note "        Open it ${PORTAL_HINT}, click Save once, then re-run this script."
 fi
 
 # --- Output -----------------------------------------------------------------------------------------
