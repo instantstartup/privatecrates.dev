@@ -38,7 +38,7 @@ jobs:
       # Only what dev holds is released: a tag on a commit dev does not contain is refused. main only ever
       # fast-forwards to a dev commit, so dev holds everything main does, and releasing from dev lets the binaries
       # exist before production names them. That is safe because of two rulesets (docs/deploy.md §10, §13): `dev`
-      # takes commits only through a reviewed pull request with CI green, and only maintainers may create `v*` tags.
+      # takes commits only through a pull request, and only maintainers and admins may create `v*` tags.
       - name: Check the tagged commit is on dev
         run: |
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/dev; then
