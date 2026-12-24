@@ -8,9 +8,10 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use axum::{
+    Router,
     extract::{Request, State},
     http::StatusCode,
-    middleware::Next,
+    middleware::{self, Next},
     response::Response,
 };
 
@@ -20,10 +21,21 @@ use crate::{
     tenant::NotDiscovered,
 };
 
-/// Middleware for routes that need tenants: holds the request until the first discovery ends, at most
+/// `router`, its routes each holding a request until the first discovery ends, at most
 /// `Config::first_discovery_wait`, so a request that reaches a server still starting is answered rather than refused.
-/// Past the wait the route's lookups refuse as before. Never on `/healthz`, which deploys wait on.
-pub async fn wait_for_first_discovery(
+/// Past the wait the route's lookups refuse as before. For the routers that look tenants up; never `/healthz`, which
+/// deploys wait on.
+pub fn waits_for_tenants(
+    router: Router<Arc<AppState>>,
+    state: &Arc<AppState>,
+) -> Router<Arc<AppState>> {
+    router.route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        wait_for_first_discovery,
+    ))
+}
+
+async fn wait_for_first_discovery(
     State(state): State<Arc<AppState>>,
     request: Request,
     next: Next,
