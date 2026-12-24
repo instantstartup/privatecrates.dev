@@ -22,9 +22,30 @@ this kit has been posted; every post is done by hand from the files beside this 
 - [ ] Read the current rules: https://news.ycombinator.com/showhn.html,
       https://www.reddit.com/r/rust/about/rules, and the README of https://github.com/rust-lang/this-week-in-rust.
       We wrote the posts without network access, so these were not re-checked.
-- [ ] Someone can answer for the whole of day 1 and the morning of day 2.
+- [ ] Someone the founder names can watch and answer for the whole of days 1 and 2
+      ([The first days](#the-first-days)).
+
+## A few organisations first
+
+Before any public post, a handful of organisations use the production service while it is still quiet. The steps
+each one takes are the journeys in [journeys.md](journeys.md): [an admin's sign-in to the first
+registry](journeys.md#2-an-organisations-admin-sign-in-to-first-registry), [a publisher's first release from GitHub
+Actions](journeys.md#4-a-publisher-first-release-from-github-actions), and [a developer's first `cargo add` and
+`cargo build`](journeys.md#3-a-developer-first-cargo-add-and-cargo-build).
+
+- [ ] Invite a handful of organisations by hand, one message each. Nothing public yet.
+- [ ] Each one goes from sign-in to its first published crate, and to a build in another repository that fetches it.
+- [ ] Write down every place someone got stuck, in their words, and what was done about it.
+- [ ] Before going on, all of these hold:
+  - every invited organisation reached its first publish;
+  - no sign-in or publish failure is still open;
+  - no mail to contact@ or security@ is unanswered;
+  - the status page was green the whole time.
+- [ ] Only then do the public posts in [Order and timing](#order-and-timing) start. The founder decides when.
 
 ## Order and timing
+
+These start once [A few organisations first](#a-few-organisations-first) is done and the founder has said go.
 
 Launch on a Tuesday, Wednesday or Thursday, not on a US holiday. Times are US Eastern (ET), with UK time beside
 them. **Check the offset**: in 2026 the UK's clocks go back on 25 October and the US's on 1 November, so between
@@ -60,12 +81,45 @@ Keep these open all of day 1. The service and the posts matter more than any sin
 | Status page | https://status.privatecrates.dev (Atom feed at `/feed.xml`) | Every check green | Find the failing check, then Railway |
 | Health check | `watch -n 60 curl -fsS https://privatecrates.dev/healthz` | Success each minute | Railway: deploy state, restarts, memory |
 | Server logs | Railway → the production service → Logs (search and filter there) | 5xx responses, panics, "rate limit" from GitHub | Post a short note in the HN thread saying what's wrong; fix, then say it's fixed |
-| Error rate | Railway → the production service → Metrics, and its HTTP logs filtered to 5xx | More than 1% of requests for 5 minutes | Same as above |
+| Error rate | Railway → the production service → Metrics, and its HTTP logs filtered to 5xx | 5xx responses rising | Same as above |
 | GitHub Apps | Each App's settings page → Install count, and Advanced → Recent Deliveries | New installs; failed webhook deliveries | Failed deliveries delay access removal: redeliver them and find the cause first |
 | GitHub rate limits | Server logs | An organisation hitting its 5,000-an-hour limit | Its limit is its own; tell them, and look at caching |
 | Stripe | Dashboard → Customers and Subscriptions; Developers → Webhooks | Trials starting; webhook delivery failures | Failed Stripe webhooks mean wrong billing state: redeliver from the dashboard |
 | Inboxes | contact@privatecrates.dev, security@privatecrates.dev | Anything | Answer security reports the same day |
 | The threads | HN, r/rust, X, Bluesky | Questions, bug reports | Answers below |
+
+## The first days
+
+- [ ] Days 1 and 2 are watched throughout, by whoever the founder names. That person can set the pause switch
+      ([When to close sign-ups or go back](#when-to-close-sign-ups-or-go-back)) and roll back
+      ([deploy.md §11](../deploy.md#11-roll-back)).
+- [ ] Days 3 to 7 are checked each morning and each evening.
+- [ ] Each time, go through the table in [What to watch](#what-to-watch), then once a day also:
+  - each provider's spend against the forecast;
+  - new installs of the GitHub Apps against organisations that completed setup: an install with no registry
+    behind it is someone who got stuck;
+  - the contact@ and security@ inboxes.
+- [ ] At the end of each day, write down what broke, what people asked, and any fixes for the next day, as day 1's
+      17:00 row does.
+
+## When to close sign-ups or go back
+
+Closing sign-ups means setting `NEW_REGISTRIES_PAUSED=true` ([deploy.md §7](../deploy.md#7-environment-variables),
+[§11](../deploy.md#11-roll-back)): no new registry can be set up, and existing registries are unaffected: they keep
+serving, publishing, and their admins keep the account page. Going back means a rollback
+([deploy.md §11](../deploy.md#11-roll-back)). The two can be done together.
+
+The founder decides. Whoever is watching may close sign-ups at once, without asking, and then tells the founder.
+
+| Sign | Action | Who decides |
+|---|---|---|
+| The status page stays red | Roll back if it began with a deploy; otherwise close sign-ups while the cause is found | The founder; the watcher may close sign-ups at once |
+| 5xx responses rising | Roll back if it began with a deploy; otherwise close sign-ups while the cause is found | The founder; the watcher may close sign-ups at once |
+| The same sign-in or publish failure reported by more than one organisation | Close sign-ups until it is fixed | The founder; the watcher may close sign-ups at once |
+| A provider's spend well above the forecast | Close sign-ups until the cause is known | The founder; the watcher may close sign-ups at once |
+| Any report of one organisation's data reaching another | Both: close sign-ups at once and roll back | The watcher closes sign-ups at once; the founder decides the rollback |
+
+To open again, set `NEW_REGISTRIES_PAUSED=false` once the cause is fixed, and say so wherever the closure was posted.
 
 ## Prepared answers
 
