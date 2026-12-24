@@ -117,8 +117,9 @@ website nor the CLI fills it in on the admin's behalf.
 ## Endpoints (apex host only)
 
 All JSON. Errors use `{"errors":[{"detail": "...", "code": "..."}]}` with the apollo-errors code. `POST` bodies are
-`{}`, except for `/settings` (`{"slug": …, "accept_terms": …}`), `/terms` (`{"accept_terms": …, "billing_email": …}`, the email optional), and `/trial` and
-`/billing-email` (`{"billing_email": …}`).
+`{}`, except for `/settings` (`{"slug": …, "accept_terms": …, "billing_email": …}`, the email optional), `/terms`
+(`{"accept_terms": …, "billing_email": …}`, the email optional), and `/trial` and `/billing-email`
+(`{"billing_email": …}`).
 
 ### `GET /auth/github/login?return_to=/account`
 Redirects to GitHub's authorisation page for the reader App, with a signed `state` (includes `return_to`, which must be
@@ -160,11 +161,12 @@ admin accepts now and where to read it. Per organisation, `terms_accepted` says 
 version (looked up in our records, cached for a minute; `false` if the lookup fails).
 Per organisation, `plan` is one of `free` (at or under the member limit), `trial`, `paid`, `past_due` or `inactive`
 (ended or never started while over the limit); `members` is `null` when the count is unknown (the reader App is not
-installed yet). `trial_available` says whether the organisation can still start its trial: `POST /trial` works when it is `true`
-and `terms_accepted` is `true`, and `POST /terms` with a `billing_email` starts it while the terms are not accepted. `billing_email_missing` is `true` when the
-organisation has a subscription whose Stripe customer has no email, as a trial started automatically does not (an
-admin sets one with `POST /billing-email`); otherwise `false`. `tenant.status` keeps the raw Stripe subscription
-status, or `null`.
+installed yet). `trial_available` says whether the organisation can still start its trial: `POST /trial` works when it
+is `true` and `terms_accepted` is `true`; `POST /settings` with a `billing_email` starts it with the registry, and
+`POST /terms` with one starts it while the terms are not accepted. `billing_email_missing` is `true` when the
+organisation has a subscription whose Stripe customer has no email, as a trial started automatically does not (an admin
+sets one with `POST /billing-email`); otherwise `false`. `tenant.status` keeps the raw Stripe subscription status, or
+`null`.
 
 `install_url` (always present) installs the reader App on a new organisation: a GitHub App user token only sees
 organisations that have installed the App, so a new organisation appears in `orgs` only after that.
@@ -221,12 +223,20 @@ Once the registry exists, `verifier` is the recommended verifier workflow (SPEC 
 one crate, read from the server's copy of the storage repository's tree. The website offers the workflow while
 `published` is true and `installed` false: before the first publish there is nothing for it to check.
 
-### `POST /api/orgs/{org}/settings` `{"slug": "acme", "accept_terms": "2026-11-01", "allow_manual_publish": false}`
+### `POST /api/orgs/{org}/settings` `{"slug": "acme", "accept_terms": "2026-11-01", "allow_manual_publish": false, "billing_email": "billing@acme.example"}`
 Admin only. `allow_manual_publish` (optional, default `false`) is the admin's choice of whether crates may also be
-published from developers' machines; it is written to `privatecrates.toml` as the default for every repository. Validates the slug (format, reserved), then `accept_terms` (`account::terms_not_accepted` 400), then that
-the organisation has no registry and the slug is not taken. It records the admin's acceptance of the terms first (if
-that fails, `records::unavailable` 503 and nothing is created), then has the storage App **create**
-`privatecrates.toml` in the storage repository (creation only; refused if it exists). Returns the onboarding document.
+published from developers' machines; it is written to `privatecrates.toml` as the default for every repository.
+Validates the slug (format, reserved), then `accept_terms` (`account::terms_not_accepted` 400), then that the
+organisation has no registry and the slug is not taken. It records the admin's acceptance of the terms first (if that
+fails, `records::unavailable` 503 and nothing is created), then has the storage App **create** `privatecrates.toml` in
+the storage repository (creation only; refused if it exists). Returns the onboarding document. `billing_email` is
+optional (missing or `null`); when it is sent it is checked right after `accept_terms`, as for `/trial`
+(`billing::email_invalid` 400, nothing recorded or created), and once the file is written, if the organisation's trial
+is available, the trial starts with that address as the Stripe customer's email, as `POST /terms` starts it. An email
+sent for an organisation with no trial to start (free, or during the preview) is ignored. Once the file is written the
+request succeeds whatever the trial does: a trial Stripe refused is logged, the document's `plan` step shows it still
+`todo`, and `POST /trial` or the next refresh starts it. Without `billing_email` no trial starts here, so a
+`POST /trial` that follows it (as the command line's set-up sends) starts it with its email.
 
 ### `POST /api/orgs/{org}/terms` `{"accept_terms": "2026-11-01", "billing_email": "billing@acme.example"}`
 Admin only. For a registry set up before the terms, or before their current version: records the admin's acceptance.

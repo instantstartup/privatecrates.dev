@@ -137,10 +137,13 @@ prompt before an install, the organisation picker when the person is in several)
 ten minutes" (`/docs/setup` lede) for someone who knows GitHub's settings pages; the slowest part is finding the
 Releases section on the repository's settings page, which the link opens at its top.
 
-Paid mode adds, for an organisation over 5 members, a sixth step on the same page: the plan step's **Billing email**
-field and **Start 3-month free trial** (`TrialForm.svelte`; test
-`cli_setup::an_admin_starts_the_trial_with_a_billing_email`). Until it is started the registry exists but answers `402`
-(`Standing::Lapsed` in `billing.rs` `standing`).
+Paid mode adds no step for an organisation over 5 members: the registry name's form also asks for a **Billing email**,
+and its button reads **Create registry and start 3-month free trial** (`SlugForm.svelte`; test
+`billing::the_settings_take_the_trials_billing_email`; the command line's set-up, test
+`cli_setup::an_admin_starts_the_trial_with_a_billing_email`). If Stripe fails then, the registry exists but answers
+`402` (`Standing::Lapsed` in `billing.rs` `standing`) until the trial starts: the plan step then offers the **Billing
+email** field and **Start 3-month free trial** (`TrialForm.svelte`), and the periodic refresh starts it too (test
+`billing::the_settings_succeed_whatever_the_trial_does`).
 
 **Waits:**
 - each return to the tab: one checklist reload (`onboarding_doc`);
@@ -339,7 +342,7 @@ Stripe (test `billing::the_preview_is_free_and_never_calls_stripe`).
 
 | Event | What the person sees | Waits and what decides them |
 |---|---|---|
-| Over 5 members at set-up | plan step: billing email, **Start 3-month free trial**, "No card needed. Afterwards $N a month" | none: the trial starts on the request |
+| Over 5 members at set-up | the registry name's form: billing email, **Create registry and start 3-month free trial**, "No card needed. Afterwards $N a month" | none: the trial starts on the request that creates the registry |
 | Growing past 5 later | the trial starts by itself (test `billing::growing_past_the_limit_starts_the_trial`); "Add a billing email" callout for admins | the `member_added` webhook, or the next periodic refresh (`billing::REFRESH`, 10 minutes); member counts are re-read from GitHub at least daily (`members.rs` `COUNT_TTL`). Needs the terms accepted first |
 | During the trial, no card | "The free trial ends on …" callout with **Add a card** (warning tone in the last 14 days); every `cargo publish` warns (test `billing::every_publish_warns_while_a_trial_has_no_card`) | 90 days |
 | Add a card | **Add a card** / **Manage billing** open Stripe's portal; back on the account page | Stripe |

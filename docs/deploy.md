@@ -473,11 +473,12 @@ or a 100% coupon):
       releases** in its *Settings → General → Releases*;
    3. install the storage App on **only** that repository;
    4. choose the registry name (slug); this creates `privatecrates.toml` in the storage repository (check the
-      commit is by the storage App and verified);
-   5. the plan: with at most `FREE_MEMBER_LIMIT` members the step is already done ("Free: 3 of 5 members"). To
-      test billing on dev, set `FREE_MEMBER_LIMIT=0` for the dev service, then **Start free trial**: no card is
-      asked for, and the status becomes *trialing* at once. Add the test card `4242 4242 4242 4242` (any future
-      expiry and CVC) in the billing portal.
+      commit is by the storage App and verified). Over `FREE_MEMBER_LIMIT` members (to test billing on dev, set
+      `FREE_MEMBER_LIMIT=0` for the dev service first), the same form asks for a **Billing email** and its button
+      reads **Create registry and start 3-month free trial**: no card is asked for;
+   5. the plan: with at most `FREE_MEMBER_LIMIT` members the step is already done ("Free: 3 of 5 members"); over
+      it, the trial started with the registry, so the status is *trialing* at once and the checklist lists no plan
+      step. Add the test card `4242 4242 4242 4242` (any future expiry and CVC) in the billing portal.
 3. The registry answers:
 
    ```sh

@@ -133,5 +133,6 @@ would hide from them.
 ## 5. Billing email for the trial
 
 `POST /api/orgs/{org}/trial` takes `{"billing_email": "…"}` (required, validated), set on the Stripe customer so
-Stripe's trial-ending reminder reaches someone. The website asks for it in the trial step, prefilled with nothing
-(we do not have the user's email).
+Stripe's trial-ending reminder reaches someone; `POST /api/orgs/{org}/settings` takes it too (optional, validated the
+same way) and starts the trial with the registry. The website asks for it on the registry name's form, prefilled with
+nothing (we do not have the user's email), and on the plan step's trial form when the trial did not start then.
