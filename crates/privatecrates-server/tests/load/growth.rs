@@ -131,7 +131,21 @@ async fn measure(size: &Size) -> Row {
 
     // The reader's permissions, looked up once, so that the reads below time the index alone.
     h.get("/index/config.json", Some(&reader)).await;
+    eprintln!(
+        "DIAG after discovery: since start {:?}, calls by storage {}",
+        began.elapsed(),
+        h.fake
+            .calls_by(&Principal::Installation(h.org.storage_installation))
+    );
+    h.fake.clear_calls();
     let cold = timed(&h.fake, unread.iter().map(|n| read(n))).await;
+    eprintln!(
+        "DIAG cold: since start {:?}, calls by storage {}, calls {}",
+        began.elapsed(),
+        h.fake
+            .calls_by(&Principal::Installation(h.org.storage_installation)),
+        h.fake.calls().len()
+    );
     read(probed).send().await.unwrap().bytes().await.unwrap();
     let calls_before = h.fake.calls().len();
     let cached = timed(&h.fake, (0..SAMPLES).map(|_| read(probed))).await;
@@ -145,6 +159,14 @@ async fn measure(size: &Size) -> Row {
         }),
     )
     .await;
+    eprintln!(
+        "DIAG download: since start {:?}, calls by storage {}, calls since cached {}: {:?}",
+        began.elapsed(),
+        h.fake
+            .calls_by(&Principal::Installation(h.org.storage_installation)),
+        h.fake.calls().len() - calls_before,
+        h.fake.calls().iter().rev().take(6).collect::<Vec<_>>()
+    );
 
     let big = h.repo("big");
     let publishes: Vec<_> = (0..size.publishes)
@@ -158,7 +180,30 @@ async fn measure(size: &Size) -> Row {
                 .body(krate.body())
         })
         .collect();
-    let publish = timed(&h.fake, publishes).await;
+    let storage = Principal::Installation(h.org.storage_installation);
+    let reader_i = Principal::Installation(h.org.reader_installation);
+    eprintln!(
+        "DIAG before publishes: since start {:?}, storage calls {}, reader calls {}",
+        began.elapsed(),
+        h.fake.calls_by(&storage),
+        h.fake.calls_by(&reader_i)
+    );
+    let mut publish = crate::world::Timed::default();
+    for (i, request) in publishes.into_iter().enumerate() {
+        h.fake.clear_calls();
+        let storage_before = h.fake.calls_by(&storage);
+        let (answer, body) = crate::world::send_for_body(request).await;
+        eprintln!(
+            "DIAG publish {i}: {} after {:?} retry_after={} storage calls {} body={} calls={:?}",
+            answer.status,
+            answer.took,
+            answer.retry_after,
+            h.fake.calls_by(&storage) - storage_before,
+            String::from_utf8_lossy(&body),
+            h.fake.calls()
+        );
+        publish.answers.add(&answer);
+    }
 
     Row {
         size: size.name,
