@@ -149,7 +149,7 @@ jobs:
         with:
           workspaces: crates/privatecrates-server
       # The SQL of our records: migrations, inserts, the conflict no-ops and lookups.
-      - run: cargo test --test records --locked -- --ignored
+      - run: cargo test --test it --locked -- --ignored records::
         working-directory: crates/privatecrates-server
         env:
           DATABASE_URL: postgres://privatecrates:privatecrates@localhost:5432/privatecrates

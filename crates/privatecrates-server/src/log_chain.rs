@@ -2,7 +2,7 @@
 
 /// An error as the log writes it: its Display, then each source's, joined by ": ". Never Debug, which prints every
 /// field. Each cause is written once because an error type's Display leaves its source out, which
-/// `tests/log_fields.rs` checks; an error wrapping a dependency's that writes its own cause (as sqlx's do) holds it
+/// `tests/it/log_fields.rs` checks; an error wrapping a dependency's that writes its own cause (as sqlx's do) holds it
 /// as Display text and exposes no `source()`.
 pub(crate) struct LogChain<'a>(pub(crate) &'a dyn std::error::Error);
 

@@ -36,4 +36,4 @@ pkg-fmt = "tgz"
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-fmt = "zip"
 
-# Its tests against a real server are in privatecrates-server/tests/credential_e2e.rs, in the server's workspace.
+# Its tests against a real server are in privatecrates-server/tests/it/credential_e2e.rs, in the server's workspace.
