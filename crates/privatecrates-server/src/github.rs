@@ -300,6 +300,10 @@ impl Account {
 pub struct Installation {
     pub id: u64,
     pub account: Account,
+    /// When the App was installed: of organisations naming one registry name that nobody holds yet, the one that
+    /// installed the storage App first is given it.
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: time::OffsetDateTime,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

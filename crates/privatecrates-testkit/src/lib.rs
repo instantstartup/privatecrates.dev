@@ -1356,6 +1356,14 @@ fn account_json(o: &Org) -> Value {
     json!({ "login": o.login, "id": o.id, "type": if o.personal { "User" } else { "Organization" } })
 }
 
+/// When every installation was made: one time for all, so that of two installations the one made first is the one
+/// with the lower ID, as on GitHub.
+const INSTALLED_AT: &str = "2026-01-01T00:00:00Z";
+
+fn installation_json(id: u64, o: &Org) -> Value {
+    json!({ "id": id, "account": account_json(o), "created_at": INSTALLED_AT })
+}
+
 /// `/orgs/{org}/installation` finds organisations only, and `/users/{login}/installation` personal accounts.
 fn account_installation(
     fake: &FakeGitHub,
@@ -1383,7 +1391,7 @@ fn account_installation(
         });
     match installation {
         Some((id, o)) if !w.web.uninstalled.contains(&id) => {
-            Json(json!({ "id": id, "account": account_json(o) })).into_response()
+            Json(installation_json(id, o)).into_response()
         }
         _ => error(StatusCode::NOT_FOUND, "Not Found"),
     }
@@ -1936,7 +1944,7 @@ async fn app_installations(
             (id, o)
         })
         .filter(|(id, _)| !w.web.uninstalled.contains(id))
-        .map(|(id, o)| json!({ "id": id, "account": account_json(o) }))
+        .map(|(id, o)| installation_json(id, o))
         .collect();
     Json(paginate(&all, &page)).into_response()
 }
