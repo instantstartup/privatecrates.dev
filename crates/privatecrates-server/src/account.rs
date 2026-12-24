@@ -463,6 +463,14 @@ fn install_url(config: &crate::config::Config, app: &str) -> String {
     format!("{github}/apps/{app}/installations/new")
 }
 
+/// `url`, a link to install one of our Apps, with `login` as GitHub's `state`: GitHub passes it back to the App's
+/// setup URL (`/account`) after the install, so the website opens that account's checklist again.
+fn with_state(url: &str, login: &str) -> String {
+    let mut url = url::Url::parse(url).expect("a GitHub URL");
+    url.query_pairs_mut().append_pair("state", login);
+    url.into()
+}
+
 /// The organisation's set-up checklist.
 async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Value, ApiError> {
     let org = &membership.organization;
@@ -552,7 +560,10 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             reader,
             "Install the reader App on the organisation.",
         )
-        .action(install_url(config, &config.reader_app_slug)),
+        .action(with_state(
+            &install_url(config, &config.reader_app_slug),
+            &org.login,
+        )),
         storage_repo_step(config, org, storage_ready || suggested_repo.is_some()),
         immutable_releases,
         storage_app_step(
@@ -1245,6 +1256,19 @@ mod tests {
             repos: names.iter().map(|name| repo(name)).collect(),
             lookalike: None,
         })
+    }
+
+    #[test]
+    fn the_state_is_the_login_query_escaped() {
+        let install = "https://github.example/apps/privatecrates-storage/installations/new";
+        assert_eq!(with_state(install, "acme"), format!("{install}?state=acme"));
+        assert_eq!(
+            with_state(
+                &format!("{install}/permissions?repository_ids[]=5"),
+                "a c&d=e#f"
+            ),
+            format!("{install}/permissions?repository_ids[]=5&state=a+c%26d%3De%23f")
+        );
     }
 
     #[test]

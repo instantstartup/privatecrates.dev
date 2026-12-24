@@ -1,7 +1,7 @@
 //! The setup checklist's storage App step. The App has write access to every repository its installation can see,
 //! so it must see the storage repository alone; when it sees none or several, the step says so and how to fix it.
 
-use super::{STORAGE_REPO_NAME, Step};
+use super::{STORAGE_REPO_NAME, Step, with_state};
 use crate::github::{Organization, Repo};
 
 /// The most repositories whose root is read to find one holding `privatecrates.toml`, one GitHub call each, on
@@ -52,14 +52,17 @@ pub(super) fn storage_app_step(
         github,
         storage_app_slug: slug,
     } = links;
-    let install = match suggested {
-        // Pre-selects the organisation and the storage repository on GitHub's install page.
-        Some(repo) => format!(
-            "{github}/apps/{slug}/installations/new/permissions?suggested_target_id={}&repository_ids[]={}",
-            org.id, repo.id
-        ),
-        None => format!("{github}/apps/{slug}/installations/new"),
-    };
+    let install = with_state(
+        &match suggested {
+            // Pre-selects the organisation and the storage repository on GitHub's install page.
+            Some(repo) => format!(
+                "{github}/apps/{slug}/installations/new/permissions?suggested_target_id={}&repository_ids[]={}",
+                org.id, repo.id
+            ),
+            None => format!("{github}/apps/{slug}/installations/new"),
+        },
+        &org.login,
+    );
     let seen = match app {
         StorageApp::Registered => return Step::new("storage_app", true, "").action(install),
         StorageApp::NotInstalled => {
@@ -181,6 +184,8 @@ mod tests {
 
     const SETTINGS: &str = "https://github.example/organizations/acme/settings/installations/42";
     const INSTALL: &str = "https://github.example/apps/privatecrates-storage/installations/new";
+    const INSTALL_ACME: &str =
+        "https://github.example/apps/privatecrates-storage/installations/new?state=acme";
     const NONE_WARNING: &str = "The storage App is installed but can see no repository. It needs the storage repository, and only that one.";
     const NONE_DETAIL: &str = "Open the installation's settings, choose Repository access → Only select repositories, \
                                and select the storage repository.";
@@ -195,7 +200,7 @@ mod tests {
                 step(false, &StorageApp::NotInstalled, None),
                 json!({
                     "id": "storage_app", "status": "todo",
-                    "detail": "Install the storage App on the storage repository only.", "action_url": INSTALL,
+                    "detail": "Install the storage App on the storage repository only.", "action_url": INSTALL_ACME,
                 }),
             ),
             (
@@ -204,7 +209,7 @@ mod tests {
                 json!({
                     "id": "storage_app", "status": "todo",
                     "detail": "Install the storage App on the storage repository only.",
-                    "action_url": format!("{INSTALL}/permissions?suggested_target_id=7&repository_ids[]=5"),
+                    "action_url": format!("{INSTALL}/permissions?suggested_target_id=7&repository_ids[]=5&state=acme"),
                 }),
             ),
             (
@@ -226,12 +231,12 @@ mod tests {
             (
                 "one repository",
                 step(false, &installed(&["crates-store"], None), None),
-                json!({ "id": "storage_app", "status": "done", "action_url": INSTALL }),
+                json!({ "id": "storage_app", "status": "done", "action_url": INSTALL_ACME }),
             ),
             (
                 "registered",
                 step(false, &StorageApp::Registered, None),
-                json!({ "id": "storage_app", "status": "done", "action_url": INSTALL }),
+                json!({ "id": "storage_app", "status": "done", "action_url": INSTALL_ACME }),
             ),
             (
                 "three repositories",

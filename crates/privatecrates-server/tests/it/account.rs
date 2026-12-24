@@ -374,7 +374,10 @@ async fn onboarding_checklist() {
     );
     assert_eq!(
         doc["steps"][0]["action_url"],
-        format!("{}/apps/privatecrates-reader/installations/new", h.fake.url)
+        format!(
+            "{}/apps/privatecrates-reader/installations/new?state=globex",
+            h.fake.url
+        )
     );
     // Our Apps cannot create repositories, so the step links to GitHub's create page, filled in.
     assert_eq!(
@@ -401,7 +404,7 @@ async fn onboarding_checklist() {
     assert_eq!(
         doc["steps"][3]["action_url"],
         format!(
-            "{}/apps/privatecrates-storage/installations/new",
+            "{}/apps/privatecrates-storage/installations/new?state=globex",
             h.fake.url
         )
     );
@@ -421,7 +424,7 @@ async fn onboarding_checklist() {
     assert_eq!(
         doc["steps"][3]["action_url"],
         format!(
-            "{}/apps/privatecrates-storage/installations/new/permissions?suggested_target_id={}&repository_ids[]={}",
+            "{}/apps/privatecrates-storage/installations/new/permissions?suggested_target_id={}&repository_ids[]={}&state=globex",
             h.fake.url, globex.id, globex.storage_repo
         )
     );
