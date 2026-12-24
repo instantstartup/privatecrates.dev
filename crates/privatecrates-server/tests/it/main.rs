@@ -22,5 +22,6 @@ mod search;
 mod start;
 mod startup;
 mod status;
+mod stripe_version;
 mod webhooks;
 mod website;

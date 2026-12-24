@@ -26,7 +26,7 @@ pub const SECRET_KEY: &str = "sk_test_fake";
 pub const WEBHOOK_SECRET: &str = "whsec_fake";
 pub const PRICE_ID: &str = "price_fake";
 /// The API version every request must pin.
-pub const API_VERSION: &str = "2026-08-26.dahlia";
+pub const API_VERSION: &str = "2026-12-16.endive";
 
 const DAY: u64 = 24 * 60 * 60;
 

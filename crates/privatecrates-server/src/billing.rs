@@ -49,8 +49,9 @@ pub const READ_GRACE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const REFRESH: Duration = Duration::from_secs(10 * 60);
 /// How far a webhook's timestamp may be from our clock, against replays (Stripe's own libraries use 5 minutes).
 const WEBHOOK_TOLERANCE_SECS: u64 = 5 * 60;
-/// The Stripe API version of our requests, and of the webhook endpoint (`scripts/stripe-setup.sh`).
-const API_VERSION: &str = "2026-08-26.dahlia";
+/// The Stripe API version of our requests, and of the webhook endpoint (`scripts/stripe-setup.sh`). Public so that
+/// a test can check every place that pins it names the same version.
+pub const API_VERSION: &str = "2026-12-16.endive";
 const ORG_ID_KEY: &str = "github_org_id";
 /// On a customer: the ID of its last subscription that had ended when the organisation was seen back at the free
 /// limit. Growing past the limit again then earns a grace period, rather than stopping the registry at once.
