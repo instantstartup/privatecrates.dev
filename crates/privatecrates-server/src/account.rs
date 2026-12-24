@@ -649,6 +649,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     };
     Ok(json!({
         "org": { "id": org.id, "login": org.login },
+        "new_registries_paused": state.config.new_registries_paused && tenant.is_none(),
         "personal": membership.personal,
         "steps": steps,
         "suggested_slug": suggested_slug(state, org, tenant.as_deref())?,
@@ -955,6 +956,14 @@ async fn settings(
 ) -> Result<Json<Value>, ApiError> {
     let membership = admin(&state, &session, &org).await?;
     let org = &membership.organization;
+    if let Some(tenant) = state.tenants.by_org(org.id)? {
+        return Err(ApiError::SettingsExist {
+            repository: tenant.storage_repo.clone(),
+        });
+    }
+    if state.config.new_registries_paused {
+        return Err(ApiError::NewRegistriesPaused);
+    }
     let request =
         serde_json::from_slice::<SettingsRequest>(&body).map_err(|_| ApiError::SlugInvalid)?;
     let slug = request.slug;
@@ -966,11 +975,6 @@ async fn settings(
     }
     check_terms(&state, request.accept_terms.as_ref())?;
     let email = optional_billing_email(&body)?;
-    if let Some(tenant) = state.tenants.by_org(org.id)? {
-        return Err(ApiError::SettingsExist {
-            repository: tenant.storage_repo.clone(),
-        });
-    }
     if state.tenants.get(&slug)?.is_some() {
         return Err(ApiError::SlugTaken { slug });
     }

@@ -106,6 +106,14 @@
 	const trialAvailable = $derived(!preview && !!org.trial_available);
 	const registryCreated = $derived(doc.steps.some((s) => s.id === 'settings' && s.status === 'done'));
 	/**
+	 * The settings step can't be done while new registries are paused: it says so, and offers no form, and no agent
+	 * prompt is offered, since the agent would stop at the same refusal.
+	 */
+	const PAUSED =
+		'New registries are paused for now. Registries already set up are unaffected. Write to support@privatecrates.dev and we’ll tell you when they open.';
+	const paused = $derived(doc.new_registries_paused);
+	const pausedStep = (step: Step) => step.id === 'settings' && paused;
+	/**
 	 * What the plan step offers an admin. Until the registry exists, the settings form starts the trial with it; a
 	 * trial still available once it exists means Stripe refused it then, so the plan step offers it again.
 	 */
@@ -286,15 +294,18 @@
 						{#if c.body}<p>{c.body}</p>{/if}
 					{:else if step.status !== 'done'}
 						<!-- The server's detail is organisation-specific; our own copy covers the rest. -->
-						{@const text =
-							step.detail && (step.id !== 'settings' || step.status === 'blocked') ? step.detail : c.body}
+						{@const text = pausedStep(step)
+							? PAUSED
+							: step.detail && (step.id !== 'settings' || step.status === 'blocked')
+								? step.detail
+								: c.body}
 						{#if step.warning}
 							<Callout tone="warn" role="alert"><p>{step.warning}</p></Callout>
 						{/if}
 						{#if text}<p>{text}</p>{/if}
 					{/if}
 
-					{#if isCurrent}
+					{#if isCurrent && !pausedStep(step)}
 						<div class="action">
 							{#if step.id === 'settings'}
 								<SlugForm
@@ -372,7 +383,7 @@
 		{/each}
 	</ol>
 
-	{#if admin && doneCount < shown.length}
+	{#if admin && !paused && doneCount < shown.length}
 		<AgentPrompt id="agent-{doc.org.login}" title="Set up with your AI agent" prompt={agentPrompt}>
 			<p>
 				Or hand the rest to Claude Code or another coding agent. This prompt is filled in for

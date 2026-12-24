@@ -371,6 +371,7 @@ Leave these unset (the defaults are right for both environments):
 | `GITHUB_API_URL`, `GITHUB_WEB_URL` | `https://api.github.com`, `https://github.com` | Tests point these at a fake. |
 | `STRIPE_API_URL` | Stripe's API | Tests point this at a fake. |
 | `PREVIEW` | `true` | The preview (docs/preview.md): free for everyone, billing off whatever Stripe configuration is set. `false` from general availability. |
+| `NEW_REGISTRIES_PAUSED` | `false` | `true` stops new registries being set up: the settings step (the account page and `cargo privatecrates setup --slug`) answers `account::new_registries_paused`, and the setup page says new registries are paused. Existing registries are unaffected: they keep serving, publishing, and their admins keep the account page. Turn it on with `railway variable set -e $E -s $S NEW_REGISTRIES_PAUSED=true`, which redeploys; `false` turns it off the same way. |
 | `TELEMETRY_CONFIG` | built in | A YAML file for apollo-opentelemetry that replaces the built-in configuration (`crates/privatecrates-server/src/telemetry.yaml`: JSON logs to standard output, at most 20 a second). Use it to export logs, spans and metrics over OTLP. |
 | `GRAFANA_CLOUD_INSTANCE_ID`, `GRAFANA_CLOUD_API_KEY`, `GRAFANA_CLOUD_OTLP_ENDPOINT` | none | With the API key set (a sealed variable), logs, request spans and metrics also go to Grafana Cloud (`telemetry-grafana-cloud.yaml`). The endpoint is the stack's OTLP gateway, e.g. `https://otlp-gateway-prod-eu-west-2.grafana.net/otlp`. Neither environment sets them today. Setting them sends logs, which hold personal data (GitHub ids), to Grafana Labs, a new subprocessor: name it in `website/src/lib/trust.ts`, /trust, /legal/privacy and /legal/dpa first, before the variables are set. |
 | `RUST_LOG` | `info` | Which logs are kept, by level and module, e.g. `info,privatecrates_server=debug`. |
@@ -532,6 +533,8 @@ To undo a release that added a migration, roll forward with a fix instead.
 - **Then make git agree**, or the next push redeploys the bad commit: revert on `main`, and promote the revert
   (`git revert <bad-sha>` on `main`, push, then §10). Avoid force-pushing `production`.
 - A bad variable: fix it with `railway variable set …`; Railway redeploys.
+- To close sign-ups without a rollback, set `NEW_REGISTRIES_PAUSED=true` (§7): no new registry can be set up, and
+  existing ones are unaffected. It can be set together with a rollback.
 - A deployment that fails its health check never receives traffic; the previous one keeps serving.
 
 Railway keeps the previous deployment serving until the new one passes `/healthz`, so a failed deploy needs no

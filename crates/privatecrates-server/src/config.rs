@@ -50,6 +50,9 @@ pub struct Config {
     /// The preview (docs/preview.md): PrivateCrates is free, and billing is off whatever Stripe configuration is
     /// present.
     pub preview: bool,
+    /// New registries are paused (docs/deploy.md §7): an organisation without a registry can't set one up, and
+    /// every existing registry is unaffected.
+    pub new_registries_paused: bool,
     /// Postgres, for the durable records (SPEC §10.1). Without it, in local development only, they are kept in
     /// memory.
     pub database_url: Option<String>,
@@ -157,6 +160,7 @@ impl Config {
             session_secret: secret("SESSION_SECRET")?,
             website_dir: optional("WEBSITE_DIR").map(PathBuf::from),
             preview,
+            new_registries_paused: parse_or("NEW_REGISTRIES_PAUSED", false)?,
             database_url,
             stripe,
             free_member_limit: parse_or("FREE_MEMBER_LIMIT", 5)?,
@@ -317,6 +321,7 @@ pub(crate) mod tests {
             session_secret: vec![8; 32],
             website_dir: None,
             preview: false,
+            new_registries_paused: false,
             database_url: None,
             stripe: None,
             free_member_limit: 5,
