@@ -136,8 +136,6 @@ The founder decided on 24 December 2026 to launch without a solicitor's review o
 the switch-over (§6) back. The terms say free use is "as is" with no liability, and cap paid use's liability at what
 the organisation paid in the 12 months before the event.
 
-- [ ] Check the refund promise reads the same everywhere: Stripe cancels at period end without a prorated refund
-      (readiness.md, "Refund and cancellation page").
 - [ ] Consumer rules: the terms say the service is for businesses (section 2). If consumers can subscribe, UK
       consumer law adds a 14-day cancellation right for digital services, with conditions
       (<https://www.gov.uk/accepting-returns-and-giving-refunds>).

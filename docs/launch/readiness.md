@@ -19,7 +19,7 @@ so these numbers name different tickets there: don't look them up in it.
 
 | Key | What | Kind | State |
 |---|---|---|---|
-| PC-29 | Paid legal pages: paid terms, a refunds and cancellation page, privacy naming Stripe, the DPA in force | code (text) | done: #34 (aa629f6); launched without a solicitor's review, the founder's decision of 24 December 2026 (founder-steps.md §5) |
+| PC-29 | Paid legal pages: paid terms, a refunds and cancellation page, privacy naming Stripe, the DPA in force | code (text) | done: #34 (aa629f6); no solicitor's review, the founder's decision of 24 December 2026 (founder-steps.md §5) |
 | PC-30 | Turn `PREVIEW` off: a paid terms version, a terms check on trial, checkout and portal, and paid copy everywhere the preview is still mentioned | code; needs PC-29 | done: #35 (c90696c), #43 (5df443d); production still sets `PREVIEW=false` in PC-32 |
 | PC-32 | Founder pre-launch steps: Stripe live mode, production environment, ICO fee, notice to existing orgs | founder, outside the code | open: every step in founder-steps.md, including company details on Stripe invoices (§2.3) and the switch-over (§6) |
 | PC-31 | Billing address, tax ID and optional Stripe automatic tax; prices shown "excl. tax" when taxed | code; **blocks only if** the founder decides to charge tax from day one (founder-steps.md §3) | open: `billing.rs` sends no tax fields yet; waits on the founder's decision in founder-steps.md §3 |
