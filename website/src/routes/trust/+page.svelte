@@ -126,8 +126,8 @@
 			</p>
 			<p>
 				It is kept in a Postgres database in the same Railway project and region as the service (europe-west4,
-				the Netherlands), with Railway’s backups, for as long as the organisation uses PrivateCrates and then for 6
-				years, as evidence of the agreement.
+				the Netherlands), with Railway’s backups, for as long as the organisation uses PrivateCrates and then
+				for 6 years, as evidence of the agreement.
 			</p>
 			<h3>Stored: fingerprints of verified provenance</h3>
 			<p>
@@ -177,8 +177,8 @@
 						<tr>
 							<th scope="row">The service and this website</th>
 							<td>
-								Railway, one replica per environment, in the europe-west4 (Netherlands) region.
-								Railway terminates TLS for our domains.
+								Railway, one replica per environment, in the europe-west4 (Netherlands) region. Railway
+								terminates TLS for our domains.
 							</td>
 						</tr>
 						<tr>

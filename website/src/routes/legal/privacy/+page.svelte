@@ -102,9 +102,9 @@
 
 		<h2>5. Retention</h2>
 		<p>
-			Service logs, kept at Railway alone, are deleted after 30 days at the latest. Terms acceptances
-			are kept for as long as the organisation uses PrivateCrates, then for 6 years, as evidence of the
-			agreement. Nothing else about you is stored by us: caches live in memory and expire within minutes.
+			Service logs, kept at Railway alone, are deleted after 30 days at the latest. Terms acceptances are kept
+			for as long as the organisation uses PrivateCrates, then for 6 years, as evidence of the agreement.
+			Nothing else about you is stored by us: caches live in memory and expire within minutes.
 			{#if PREVIEW}
 				No billing records exist during the preview.
 			{:else}
