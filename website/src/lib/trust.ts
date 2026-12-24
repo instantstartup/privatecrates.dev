@@ -38,7 +38,7 @@ export const subprocessors: Subprocessor[] = [
 		purpose:
 			'Hosts the PrivateCrates service: it runs the server, terminates TLS for our domains, keeps its logs, and runs the Postgres database (with backups) that holds terms acceptances and fingerprints of verified provenance.',
 		data: 'Everything in transit through the service (tokens, crate files during publishing), the in-memory caches, the service’s logs, the terms acceptance records, and the provenance fingerprints.',
-		location: 'United States, US East (Virginia) region',
+		location: 'European Union, europe-west4 (Netherlands) region',
 		url: 'https://railway.com/legal/privacy'
 	},
 	{
@@ -67,13 +67,5 @@ export const subprocessors: Subprocessor[] = [
 		data: 'DNS lookups for our domains. The status page probes only our public endpoints and holds no customer data. Email you send us passes through Cloudflare Email Routing on its way to our inbox.',
 		location: 'Global network',
 		url: 'https://www.cloudflare.com/privacypolicy/'
-	},
-	{
-		name: 'Grafana Labs',
-		purpose:
-			'Grafana Cloud keeps the service’s logs, traces and metrics, so we can see how it is running and investigate problems.',
-		data: 'Service logs (GitHub organisation and user ids, crate versions, error codes; never names or tokens), and traces and metrics that record the kind of each request, its timing and status, never which crate or organisation it named.',
-		location: 'EU',
-		url: 'https://grafana.com/legal/privacy-policy/'
 	}
 ];

@@ -48,7 +48,7 @@
 				<strong>Terms acceptance:</strong> when an admin accepts the terms for an organisation, we record the organisation’s
 				GitHub ID and login, the admin’s GitHub ID and login, the terms version, the time, whether they accepted
 				on the website or with the CLI, and the exact statement accepted. It is stored in a Postgres database at
-				Railway (US East), with Railway’s backups, and is never shared.
+				Railway (europe-west4, the Netherlands), with Railway’s backups, and is never shared.
 			</li>
 			<li>
 				<strong>Billing:</strong> we count your organisation’s active members through GitHub, to tell whether
@@ -98,12 +98,11 @@
 			<li>
 				Cloudflare, for DNS, the status page, and forwarding email sent to our privatecrates.dev addresses.
 			</li>
-			<li>Grafana Labs (Grafana Cloud, EU region), which keeps our service logs, traces and metrics.</li>
 		</ul>
 
 		<h2>5. Retention</h2>
 		<p>
-			Service logs, at Railway and Grafana Cloud, are deleted after 30 days at the latest. Terms acceptances
+			Service logs, kept at Railway alone, are deleted after 30 days at the latest. Terms acceptances
 			are kept for as long as the organisation uses PrivateCrates, then for 6 years, as evidence of the
 			agreement. Nothing else about you is stored by us: caches live in memory and expire within minutes.
 			{#if PREVIEW}
@@ -135,9 +134,9 @@
 
 		<h2>7. International transfers</h2>
 		<p>
-			The service runs in the United States (Railway, US East), and GitHub and Cloudflare process data in the
-			United States and elsewhere. If you are outside the United States, your data is transferred there so
-			that the service you asked for can run.
+			The service and its database run in the European Union (Railway, europe-west4, the Netherlands). GitHub
+			and Cloudflare process data in the United States and elsewhere; your data is transferred to them so that
+			the service you asked for can run.
 			{#if PREVIEW}
 				Formal transfer terms (the EU Standard Contractual Clauses and the UK addendum) will come with the
 				data processing agreement before general availability.
