@@ -97,7 +97,7 @@ manager: Railway is where they live, but it is not a backup.
 |---|---|---|
 | `REGISTRY_TOKEN_SECRET` | `openssl rand -base64 48` | Signs read-only registry tokens (`pcr_…`). At least 32 bytes. Rotating it invalidates every outstanding `pcr_` token (CI re-exchanges within the hour). |
 | `SESSION_SECRET` | `openssl rand -base64 48` | Encrypts the `pc_session` cookie (AES-256-GCM). Rotating it signs everyone out. |
-| `WEBHOOK_SECRET` | `openssl rand -hex 32` | Verifies GitHub webhook deliveries. The server has one secret, so **both** Apps of an environment must be set to it (§4.3). |
+| `WEBHOOK_SECRET` | `openssl rand -hex 32` | Verifies GitHub webhook deliveries. It takes one or more values separated by commas (no value may contain a comma) and accepts a delivery signed with any of them. Set **both** Apps of an environment to the same value (§4.3); §12 says how to rotate it using two values. |
 
 For example:
 
@@ -185,8 +185,8 @@ Reader App, *General*:
 - Callback URL is `https://{apex}/auth/github/callback`.
 
 Both Apps, *General → Webhook*:
-- **Webhook secret**: replace the generated one with this environment's `WEBHOOK_SECRET` (§3), because the server
-  verifies both Apps' deliveries with one secret. Active, URL `https://{apex}/webhooks/github`.
+- **Webhook secret**: replace the generated one with this environment's `WEBHOOK_SECRET` (§3), so that one value in
+  Railway verifies both Apps' deliveries. Active, URL `https://{apex}/webhooks/github`.
 
 Both Apps: *Where can this GitHub App be installed?* already shows **Any account** (`public: true`). Optionally
 upload a logo under *Display information*.
