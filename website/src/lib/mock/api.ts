@@ -11,7 +11,9 @@
 //   ?mock=reset          start over (admin)
 // The preview (docs/preview.md) is on by default: every organisation is free, billing is off, and the registry name
 // needs the terms accepted. Add &preview=0 to any scenario for billing as it will be after general availability
-// (e.g. ?mock=trial&preview=0); &preview=1 turns the preview back on. Both are remembered with the scenario.
+// (e.g. ?mock=trial&preview=0); &preview=1 turns the preview back on. Add &test_mode=1 as well for billing on
+// Stripe's test mode, as on dev (the account page's test-mode notice); &test_mode=0 turns it off. All are remembered
+// with the scenario.
 //   ?mock=terms-pending         acme is over the limit and no admin has accepted the terms: stopped, and the banner
 //                               starts the trial with them, as an admin
 //   ?mock=terms-pending-member  the same, as a member (told an admin must accept)
@@ -129,6 +131,8 @@ interface State {
 	appliedSearch?: string;
 	/** PREVIEW on the server: billing off, everyone free. Absent in state saved before the preview: on. */
 	preview?: boolean;
+	/** A Stripe test-mode key on the server, as on dev: shown only with the preview off. Absent: off. */
+	stripeTestMode?: boolean;
 }
 
 const KEY = 'pc-mock';
@@ -302,6 +306,8 @@ function sync(): State {
 	}
 	const preview = params.get('preview');
 	if (preview !== null) state.preview = preview !== '0' && preview !== 'false';
+	const testMode = params.get('test_mode');
+	if (testMode !== null) state.stripeTestMode = testMode !== '0' && testMode !== 'false';
 	const login = params.get('org') ?? params.get('state') ?? 'acme';
 	const target = state.orgs.find((o) => o.login === login) ?? state.orgs[0];
 	// Comma-separated, e.g. mock_done=storage_repo,storage_app
@@ -390,6 +396,8 @@ function termsOf() {
 function session(state: State): Session {
 	const preview = {
 		preview: previewOn,
+		// Without Stripe (no-billing) or in the preview, the server has no Stripe to be in test mode.
+		stripe_test_mode: !previewOn && state.scenario !== 'no-billing' && (state.stripeTestMode ?? false),
 		terms: termsOf()
 	};
 	if (state.scenario === 'signed-out') return { user: null, orgs: [], ...preview };

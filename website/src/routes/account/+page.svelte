@@ -8,6 +8,8 @@
 	import RegistryPanel from '$lib/account/RegistryPanel.svelte';
 	import { selectedLogin as chooseLogin } from '$lib/account/selection';
 	import { allDone } from '$lib/account/steps';
+	import { showsTestMode } from '$lib/account/test-mode';
+	import TestModeNotice from '$lib/account/TestModeNotice.svelte';
 	import {
 		api,
 		ApiError,
@@ -252,6 +254,9 @@
 		</div>
 	{:else}
 		{@const user = view.session.user}
+		{#if showsTestMode(session)}
+			<TestModeNotice />
+		{/if}
 		<div class="who">
 			<h1>Account</h1>
 			<p class="signed-in">
