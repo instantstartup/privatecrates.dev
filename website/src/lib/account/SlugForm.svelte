@@ -211,8 +211,8 @@
 		</button>
 		{#if trial}
 			<span class="fine">
-				No card needed. Afterwards ${trial.price} a month at your current size; add a card any time under Manage billing.
-				One free trial per organisation.
+				No card needed. Afterwards ${trial.price} a month at your current size; add a card any time under Manage
+				billing. One free trial per organisation.
 			</span>
 		{/if}
 		<!-- Kept in place (and only emptied), so ticking the box does not move the button. -->
