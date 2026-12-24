@@ -508,8 +508,10 @@ git push origin origin/dev:main      # fast-forward only; fails if main has dive
 ```
 
 Protect `main` in *GitHub → Settings → Rules*: restrict updates to maintainers, block force pushes and deletion,
-and require the CI status checks. Railway deploys production once CI has passed on the commit (Wait for CI). Then
-run §9 against `https://privatecrates.dev`.
+and require the CI status checks. Protect `dev` with a ruleset too, since releases are tagged on it (§13): block
+force pushes and deletion, and require a pull request with at least one approving review and the CI status checks,
+so every commit `dev` holds was reviewed and tested. Railway deploys production once CI has passed on the commit (Wait
+for CI). Then run §9 against `https://privatecrates.dev`.
 
 To promote an older commit: `git push origin <sha>:main` (must still be a fast-forward).
 
@@ -588,7 +590,10 @@ One-time setup:
    `instantstartup`, repository `privatecrates.dev`, workflow `release.yml`, environment `crates-io` [C1].
 3. In GitHub → repository *Settings → Environments*, create `crates-io`; optionally add required reviewers (a manual
    approval before anything is published) and restrict it to tags `v*`.
-4. Revoke the API token; from now on no crates.io secret exists anywhere.
+4. In *GitHub → Settings → Rules*, add a **tag** ruleset targeting `v*`: restrict creations, updates and deletions
+   to maintainers. Pushing a tag publishes to crates.io, so tagging is the step that needs a maintainer, and with
+   `dev`'s ruleset (§10) only a reviewed commit can be tagged.
+5. Revoke the API token; from now on no crates.io secret exists anywhere.
 
 The workflows the server and website hand out (publish, CI, verifier) install the release named by
 `RELEASE_VERSION` in `crates/privatecrates-common/src/install.rs`, mirrored in `website/src/lib/snippets.ts`. A
