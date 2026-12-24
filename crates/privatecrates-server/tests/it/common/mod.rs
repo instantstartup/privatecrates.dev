@@ -1,5 +1,4 @@
 //! A running PrivateCrates server against a fake GitHub.
-#![allow(dead_code)] // Each test binary uses a different part of the harness.
 
 use std::{
     net::SocketAddr,
