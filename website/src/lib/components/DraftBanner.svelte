@@ -6,8 +6,8 @@
 	<div class="draft" role="note">
 		<p class="title">Draft: not yet in force during the preview</p>
 		<p>
-			This page shows the intended structure. It is not an agreement,
-			and highlighted items are not decided yet. During the preview, the <a href={TERMS_PATH}>terms</a>
+			This page shows the intended structure. It is not an agreement, and highlighted items are not decided
+			yet. During the preview, the <a href={TERMS_PATH}>terms</a>
 			apply, and the <a href="/trust">trust centre</a> describes how the service handles data today.
 		</p>
 	</div>

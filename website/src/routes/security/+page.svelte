@@ -34,9 +34,7 @@
 
 			{#if PREVIEW}
 				<Callout title="Draft">
-					<p>
-						The response targets are not set. Highlighted items are not decided yet.
-					</p>
+					<p>The response targets are not set. Highlighted items are not decided yet.</p>
 				</Callout>
 			{/if}
 		</div>
