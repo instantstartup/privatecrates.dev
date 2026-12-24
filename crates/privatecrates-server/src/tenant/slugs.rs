@@ -140,6 +140,8 @@ mod tests {
     /// A claimant: its organisation ID, the slug its settings name, how many seconds after the first installation it
     /// installed the storage App, and its installation ID.
     type Claim = (u64, &'static str, i64, u64);
+    /// Slugs with the organisation each goes to.
+    type Pairs = &'static [(&'static str, u64)];
 
     fn claimant(&(org_id, slug, after, installation): &Claim) -> Claimant {
         Claimant {
@@ -176,13 +178,7 @@ mod tests {
     #[test]
     fn a_slug_goes_to_its_holder_or_else_to_the_first_installation() {
         // (case, holders, claims, served, holder changes in order)
-        let cases: [(
-            &str,
-            &[(&str, u64)],
-            &[Claim],
-            &[(&str, u64)],
-            &[(&str, u64)],
-        ); 10] = [
+        let cases: [(&str, Pairs, &[Claim], Pairs, Pairs); 10] = [
             (
                 "one claim",
                 &[],

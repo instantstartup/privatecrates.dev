@@ -105,5 +105,9 @@ for (const [name, spec] of withoutTable) {
 
 test('SPEC.md lists the three durable tables', () => {
 	const spec = readFileSync(new URL('../../SPEC.md', import.meta.url), 'utf8');
-	assert.deepEqual([...specTables(spec)].sort(), ['provenance_verdicts', 'slug_holders', 'terms_acceptances']);
+	assert.deepEqual([...specTables(spec)].sort(), [
+		'provenance_verdicts',
+		'slug_holders',
+		'terms_acceptances'
+	]);
 });
