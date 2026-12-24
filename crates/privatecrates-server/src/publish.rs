@@ -774,7 +774,8 @@ async fn store_release(
     }
     .await;
     if result.is_err() {
-        // Best effort: a draft left behind is deleted by the next attempt anyway.
+        // Best effort: a draft left behind is deleted by the next attempt while it is among the newest 100
+        // releases; an older one stays a harmless untagged draft.
         let _ = gh.delete_release(&token, repo, draft.id).await;
     }
     result
