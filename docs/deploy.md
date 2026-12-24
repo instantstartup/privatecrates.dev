@@ -386,11 +386,12 @@ Backups, in each environment's Postgres service → **Backups** [R7][R8]:
      pg_dump --format=custom --no-owner --dbname="$DATABASE_URL" --file=/tmp/terms-$(date +%F).dump
      ```
 
-  4. Bring the file out through the session, then delete it from the container:
+  4. Bring the file out through the session, then delete it from the container in the open session:
 
      ```sh
      ssh -o IdentitiesOnly=yes -i <job key> <the address Railway gives for the service's SSH> \
        cat /tmp/terms-$(date +%F).dump > terms-$(date +%F).dump
+     rm /tmp/terms-$(date +%F).dump        # in the container
      ```
 
   5. Remove the key from the Railway account and delete both halves from the machine.
@@ -398,8 +399,8 @@ Backups, in each environment's Postgres service → **Backups** [R7][R8]:
   `railway connect postgres --tunnel-only` failed every time it was tried for this, so the SSH route is the one to
   use.
 
-- Try a restore into a scratch database, so that it is known to work before it is needed [R8]. Inside the
-  container, with a dump made as above:
+- Try a restore into a scratch database, so that it is known to work before it is needed [R8]. Do steps 1 to 3 of
+  the dump above (key, SSH, `pg_dump`), then, inside the container:
 
   1. Create the scratch database: `psql "$DATABASE_URL" -c 'create database restore_trial'`.
   2. Restore into it: `pg_restore --no-owner --dbname="${DATABASE_URL%/*}/restore_trial" /tmp/terms-<date>.dump`.
@@ -411,7 +412,8 @@ Backups, in each environment's Postgres service → **Backups** [R7][R8]:
      ```
 
   4. Drop the copy with `psql "$DATABASE_URL" -c 'drop database restore_trial'`. The drop must name
-     `restore_trial`, never `railway`, which is the live database. Then delete the dump file.
+     `restore_trial`, never `railway`, which is the live database. Then delete the dump with
+     `rm /tmp/terms-<date>.dump`, and do step 5 of the dump (or steps 4 and 5, to keep it offsite).
 
   Run on dev on 2026-12-24 ([readiness.md](launch/readiness.md#launch-proofs)): every table (`_sqlx_migrations`,
   `provenance_verdicts`, `terms_acceptances`) had the same row count and checksum in the copy as in the original.
