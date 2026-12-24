@@ -1,9 +1,9 @@
 //! Billing with Stripe (docs/website-api.md): free for organisations with few members; above that, $10 a month for
 //! each member past the free limit, never more than $100 a month, after a no-card trial.
 //!
-//! The Stripe price is $10 per unit per month; a subscription's quantity is the number of members it pays for
-//! ([`billed_members`]), kept in step with the member count. Changes apply from the next invoice, without proration.
-//! While it pays for none its invoice collection is paused, so Stripe sends no USD 0 invoices
+//! The Stripe price is $10 per unit per month; a subscription's quantity is its monthly price in those units
+//! ([`pricing::stripe_quantity`]), kept in step with the member count. Changes apply from the next invoice, without
+//! proration. While it pays for none its invoice collection is paused, so Stripe sends no USD 0 invoices
 //! ([`subscription_change`]).
 //!
 //! Stripe is the source of truth and there is no database. Each subscription's metadata names its GitHub
@@ -39,6 +39,7 @@ use crate::{
     error::ApiError,
     github::{RequestId, now_secs},
     metrics::{Metrics, SendRecorded},
+    pricing,
 };
 
 /// Reads keep working this long after a subscription's last paid period ends.
@@ -47,10 +48,6 @@ pub const READ_GRACE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const REFRESH: Duration = Duration::from_secs(10 * 60);
 /// How far a webhook's timestamp may be from our clock, against replays (Stripe's own libraries use 5 minutes).
 const WEBHOOK_TOLERANCE_SECS: u64 = 5 * 60;
-/// The most members an organisation pays for: past this, the price stays at its cap ($100 a month).
-pub const MAX_BILLED_MEMBERS: u64 = 10;
-/// The price of each member past the free limit, per month: the Stripe price (`scripts/stripe-setup.sh`).
-pub const MEMBER_PRICE_USD: u64 = 10;
 /// The Stripe API version of our requests, and of the webhook endpoint (`scripts/stripe-setup.sh`).
 const API_VERSION: &str = "2026-08-26.dahlia";
 const ORG_ID_KEY: &str = "github_org_id";
@@ -186,14 +183,6 @@ fn subscription_change(quantity: u64, paused: bool, billed: u64) -> Option<Subsc
         pause: (paused != pause).then_some(pause),
     };
     (change.quantity.is_some() || change.pause.is_some()).then_some(change)
-}
-
-/// How many members an organisation pays for: those past the free limit, up to [`MAX_BILLED_MEMBERS`]. Zero for a
-/// free organisation, whose subscription (if it has one) then costs nothing until it grows again.
-pub fn billed_members(members: u64, free_member_limit: u64) -> u64 {
-    members
-        .saturating_sub(free_member_limit)
-        .min(MAX_BILLED_MEMBERS)
 }
 
 impl Subscription {
@@ -605,14 +594,16 @@ impl Billing {
         members.is_none_or(|n| n <= self.free_member_limit)
     }
 
-    /// How many members the organisation pays for (see [`billed_members`]).
+    /// The subscription's quantity for this many members ([`pricing::stripe_quantity`]). Zero for a free
+    /// organisation, whose subscription (if it has one) then costs nothing until it grows again.
     fn billed(&self, members: Option<u64>) -> u64 {
-        members.map_or(0, |n| billed_members(n, self.free_member_limit))
+        pricing::stripe_quantity(self.monthly_price_usd(members))
     }
 
-    /// The monthly price in US dollars for an organisation with this many members.
+    /// The monthly price in US dollars for an organisation with this many members ([`pricing::monthly_price_usd`]);
+    /// an unknown count is free.
     pub fn monthly_price_usd(&self, members: Option<u64>) -> u64 {
-        self.billed(members) * MEMBER_PRICE_USD
+        members.map_or(0, |n| pricing::monthly_price_usd(n, self.free_member_limit))
     }
 
     /// Brings the subscription's quantity, and whether its invoice collection is paused, in line with the member
@@ -1250,15 +1241,6 @@ mod tests {
             price_id: "price".into(),
         });
         Billing::new(&config).unwrap()
-    }
-
-    #[test]
-    fn the_price_ramps_to_its_cap() {
-        let price = |members| billed_members(members, 5) * MEMBER_PRICE_USD;
-        assert_eq!(
-            [0, 5, 6, 10, 15, 16, 500].map(price),
-            [0, 0, 10, 50, 100, 100, 100]
-        );
     }
 
     #[test]

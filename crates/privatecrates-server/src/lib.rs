@@ -18,6 +18,7 @@ mod log_chain;
 pub mod members;
 pub mod metrics;
 pub mod oidc;
+pub mod pricing;
 pub mod publish;
 pub mod records;
 mod request_limits;
