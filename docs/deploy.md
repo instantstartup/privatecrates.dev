@@ -723,11 +723,13 @@ has succeeded, a later failure leaves `/healthz` at `ok` and the last known tena
 |---|---|---|
 | `REGISTRY_TOKEN_SECRET` | new value, set, deploy | outstanding `pcr_` tokens stop working; CI jobs re-exchange |
 | `SESSION_SECRET` | new value, set, deploy | everyone is signed out of the website |
-| `WEBHOOK_SECRET` | set the new value on both Apps and in Railway, close together | deliveries in between fail and are redelivered from *Recent Deliveries* |
+| `WEBHOOK_SECRET` | it takes several values separated by commas: add the new value beside the old (`old,new`), deploy; set the new value on both Apps; then remove the old value and deploy again | none |
 | App private key | App settings → *Generate a private key*; set; deploy; then delete the old key in the App settings | none |
-| `READER_APP_CLIENT_SECRET` | App settings → *Generate a new client secret*; set; deploy; delete the old one | none |
+| `READER_APP_CLIENT_SECRET` | App settings → *Generate a new client secret*; set; deploy; delete the old one | none if the new secret is set and deployed before the old one is deleted; deleting or revoking the one in use at GitHub breaks sign-in at once (registries, discovery and `/healthz` carry on) |
 | `STRIPE_WEBHOOK_SECRET` | Dashboard → webhook → *Roll secret* (Stripe keeps the old one valid for a period you choose) | none |
 | `STRIPE_SECRET_KEY` | Dashboard → API keys → *Roll key* | none if set before the old key expires |
+
+After any rotation, run §9's sign-in and webhook checks on each site.
 
 ## 13. Release the client tools
 
