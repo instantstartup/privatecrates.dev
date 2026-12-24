@@ -84,7 +84,7 @@ Dev already runs billing on a Stripe sandbox with `PREVIEW=false` (deploy.md §5
 On a machine that has never used PrivateCrates (a fresh container works: `docker run -it rust:latest`):
 
 - [ ] 4.1 `cargo install cargo-binstall && cargo binstall cargo-credential-privatecrates` (or
-      `cargo install --locked cargo-credential-privatecrates`). **Expect:** version 0.2.10 or later.
+      `cargo install --locked cargo-credential-privatecrates`). **Expect:** version 0.3.0 or later.
 - [ ] 4.2 `cargo new app && cd app`, add `.cargo/config.toml` with the `[registries.<slug>]` block from
       `$A/docs/setup`, and add `hello-private = { version = "0.1", registry = "<slug>" }` to `Cargo.toml`.
 - [ ] 4.3 `cargo login --registry <slug>`. **Expect:** a GitHub device code and URL. After you approve, cargo says

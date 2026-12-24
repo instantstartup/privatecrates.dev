@@ -14,7 +14,7 @@ this kit has been posted; every post is done by hand from the files beside this 
 - [ ] A dry run on production with a fresh demo organisation: set up, `cargo privatecrates init`, publish from a
       tag, `cargo add` from a second repository (the steps in [demo-script.md](demo-script.md)). Then add a sixth
       member and check the trial starts and `cargo publish` warns that no card is set.
-- [ ] `cargo binstall cargo-credential-privatecrates` and `cargo binstall cargo-privatecrates` install 0.2.10 on a
+- [ ] `cargo binstall cargo-credential-privatecrates` and `cargo binstall cargo-privatecrates` install 0.3.0 on a
       clean machine.
 - [ ] The demo video is recorded and uploaded, if you are using it.
 - [ ] Accounts ready, all named privatecrates.dev, none personal: Hacker News, Reddit, X, Bluesky, and a GitHub
@@ -216,7 +216,7 @@ trust page.
 |---|---|
 | Pricing page heading and trial line (paid copy) | website/src/routes/pricing/+page.svelte (PREVIEW=false branches) |
 | Trial starts past 5; `cargo publish` warns without a card | website/src/routes/pricing/+page.svelte (paid FAQ, l.195, l.210); SPEC.md §2.2 |
-| Client tools 0.2.10, binstall | crates/cargo-privatecrates/Cargo.toml, crates/cargo-credential-privatecrates/Cargo.toml; website/src/lib/snippets.ts (`RELEASE_VERSION`, `installProvider`, `installCli`) |
+| Client tools 0.3.0, binstall | crates/cargo-privatecrates/Cargo.toml, crates/cargo-credential-privatecrates/Cargo.toml; website/src/lib/snippets.ts (`RELEASE_VERSION`, `installProvider`, `installCli`) |
 | Status page and Atom feed | website/src/lib/trust.ts (`STATUS_URL`); docs/trust-and-status.md l.37 |
 | `GET /healthz` | README.md (Running the server) |
 | Railway, Stripe, europe-west4 (Netherlands) | website/src/lib/trust.ts (subprocessors); README.md |
