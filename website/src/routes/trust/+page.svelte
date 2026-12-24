@@ -125,9 +125,9 @@
 				never shared.
 			</p>
 			<p>
-				It is kept in a Postgres database in the same Railway project and region as the service (US East),
-				with Railway’s backups, for as long as the organisation uses PrivateCrates and then for 6 years, as
-				evidence of the agreement.
+				It is kept in a Postgres database in the same Railway project and region as the service (europe-west4,
+				the Netherlands), with Railway’s backups, for as long as the organisation uses PrivateCrates and then
+				for 6 years, as evidence of the agreement.
 			</p>
 			<h3>Stored: fingerprints of verified provenance</h3>
 			<p>
@@ -165,7 +165,7 @@
 				accepted terms, crate versions and how they were published, and error codes and messages. Names of
 				organisations, registries and crates, tokens and crate contents are never logged.
 			</p>
-			<p>Logs are kept at Railway and at Grafana Cloud for 30 days at the most, then deleted.</p>
+			<p>Logs are kept at Railway, and nowhere else, for 30 days at the most, then deleted.</p>
 
 			<h2 id="where-it-runs">Where it runs</h2>
 			<TableScroll label="Where it runs">
@@ -177,8 +177,8 @@
 						<tr>
 							<th scope="row">The service and this website</th>
 							<td>
-								Railway, one replica per environment, in the US East (Virginia) region, close to GitHub’s API.
-								Railway terminates TLS for our domains.
+								Railway, one replica in production, in the europe-west4 (Netherlands) region. Railway
+								terminates TLS for our domains.
 							</td>
 						</tr>
 						<tr>

@@ -51,10 +51,11 @@ What the walk found, one line each, with the code or page that shows it; each is
    but provenance fingerprints are too (`migrations/0003_provenance_verdicts.sql`; `/trust` says so further down);
    `/trust` in preview lists "requests to join the preview" as stored, a table migration 0004 dropped; `/trust`'s
    "In logs" and Grafana rows say organisation, registry and crate names are logged, where the server logs the
-   organisation's id and no crate names; `/trust`'s log retention names Railway's 30 days and not Grafana Cloud's;
+   organisation's id and no crate names; `/trust`'s log retention names Railway's 30 days, and logs go nowhere else:
+   Grafana Cloud is off in both environments (`deploy.md` §7) and no longer listed;
    `/docs/publishing` says the registry checks crates.io clashes daily, where the server checks when the compliance
    tab is opened and the daily check is the customer's verifier workflow. Each page now says what is stored and
-   logged, both log retentions, and when the registry checks crates.io names.
+   logged, the one log retention, and when the registry checks crates.io names.
 10. **Resolved: per-OS guidance on the site.** `/docs/setup#per-os` says where each OS keeps the token, the file
     fallback over SSH, in containers and WSL, `PRIVATECRATES_CREDENTIAL_STORE`, `PRIVATECRATES_CONFIG_DIR`, the config
     directories, and the targets with no prebuilt binary (Windows on ARM64, musl), which compile from source. Journey 3
@@ -90,8 +91,8 @@ list is not available right now" with a retry button when it cannot.
 |---|---|---|
 | `/` ("We hold nothing that matters"), `/trust` hero and "Held by PrivateCrates" table, `/trust` "Limiting the damage" | the only thing stored is the record of terms acceptances | the same database also holds fingerprints of verified provenance (`migrations/0003_provenance_verdicts.sql`), which `/trust` itself describes a few paragraphs lower ("Stored: fingerprints of verified provenance") |
 | `/trust` hero, while `PREVIEW` is on (as now) | "and requests to join the preview" are stored | that table was dropped (`migrations/0004_drop_invitation_requests.sql`) |
-| `/trust` "In logs", and the Grafana Labs row in `website/src/lib/trust.ts` | logs hold organisation and registry names and crate names | the server logs organisations by id and keeps crate and organisation names out of its log lines (`publish.rs` logs `org_id` and `version`; `error.rs` `InternalReason`; `lib.rs` `telemetry_never_names_a_crate_or_organisation`). The page says more is logged than is |
-| `/trust` "Logged" | logs are kept 30 days, Railway's retention | logs also go to Grafana Cloud (listed as a subprocessor in `trust.ts`), whose retention the page does not give |
+| `/trust` "In logs", and the Grafana Labs row once in `website/src/lib/trust.ts` (since removed) | logs hold organisation and registry names and crate names | the server logs organisations by id and keeps crate and organisation names out of its log lines (`publish.rs` logs `org_id` and `version`; `error.rs` `InternalReason`; `lib.rs` `telemetry_never_names_a_crate_or_organisation`). The page says more is logged than is |
+| `/trust` "Logged" | logs are kept 30 days, Railway's retention | logs go to Grafana Cloud only with the `GRAFANA_CLOUD_*` variables set, which neither environment sets (`deploy.md` §7), so Railway's retention is the only one; `trust.ts` no longer lists Grafana Labs |
 | `/docs/publishing` "Names that exist on crates.io" | "the registry checks daily" for crates.io name clashes | the server checks a tenant's names only when someone opens its compliance tab (`compliance.rs`, the `name_clash` risk, report cached for `REPORT_TTL`); the daily check is the verifier's own scheduled run in the customer's repository (`verifyWorkflow` in `snippets.ts`, `privatecrates-verify` `lib.rs`) |
 | `/docs/errors` lede (fallback text) | "every one names what to do next" | several do not: see [journey 6](#6-errors) |
 

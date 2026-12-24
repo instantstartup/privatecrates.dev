@@ -22,6 +22,10 @@ The measured numbers are rows printed by the server's load test, `crates/private
 - **GitHub:** the in-process fake of `privatecrates-testkit`, which applies GitHub's published REST rate limits
   ([G]). It answers at once unless a test slows it, so a time here is the server's own work, plus the fake's, unless
   the row says a latency. Nothing was measured against GitHub itself or a deployed server.
+  A latency a row gives, such as 150 ms a GitHub call, is one the fake was told to add, assumed and not measured
+  from any server. Production runs in Railway's europe-west4 region (the Netherlands) and GitHub's API is hosted in
+  the United States, so each call crosses the Atlantic: the 150 ms rows need a latency measured from production
+  before they are trusted.
 - **Runs:** one run of each ignored test, in three sessions. The growth sizes (`load_100`, `load_1000`, `load_10000`)
   ran first; the scenarios (`ci_burst_large`, `github_slow_large`) and `startup_1000_with_github_latency` ran later, at
   commit 1795130. Start-up was made cheaper between the first two sessions, so the growth sizes' start-up figures are

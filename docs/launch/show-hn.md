@@ -38,7 +38,7 @@ Limits, so you know before you try:
 - GitHub.com and GitHub Actions only. No GitHub Enterprise Server. Other CI can vendor crates in an Actions job or use a narrow read-only GitHub token.
 - No crates.io mirror and no download stats.
 - No SOC 2 or ISO 27001 yet.
-- Hosted in US East.
+- Hosted in the EU (Netherlands).
 
 The client tools (credential provider, `cargo privatecrates` CLI, and a verifier you run in your own CI against your storage repository) are MIT OR Apache-2.0. The server is source-available under BSL 1.1: you can read and audit it, and each version becomes Apache-2.0 after four years. We run it as a hosted service only. Code: https://github.com/instantstartup/privatecrates.dev
 
@@ -69,7 +69,7 @@ What we'd like to hear: where setup was confusing, what your CI or deploy setup 
 | No GHES, no mirror, no download stats | SPEC.md (non-goals) |
 | Other CI: vendor in Actions or narrow read-only token | website/src/routes/docs/deploy/+page.svelte |
 | No SOC 2 / ISO 27001 yet | website/src/routes/trust/+page.svelte |
-| US East | website/src/lib/trust.ts (Railway, US East) |
+| Hosted in the EU (Netherlands) | website/src/lib/trust.ts (Railway, europe-west4) |
 | Licences, BSL → Apache-2.0 after four years | README.md (Licences) |
 | Hosted only (the server itself builds from the public repo) | crates/privatecrates-server/Cargo.toml (crates.io dependencies only); deny.toml (`allow-registry`: crates.io alone) |
 | About ten minutes for an admin | website/src/routes/docs/setup/+page.svelte |

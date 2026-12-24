@@ -209,8 +209,7 @@
 					<strong>Caches</strong> are in memory only and are lost on restart; access caches expire within 5 minutes.
 				</li>
 				<li>
-					<strong>Logs</strong> are deleted after 30 days at the latest, at the hosting provider and at Grafana
-					Cloud.
+					<strong>Logs</strong> are kept at the hosting provider alone and deleted within 30 days.
 				</li>
 				<li>
 					<strong>Terms acceptances</strong> are kept for as long as the customer uses the service, then for 6 years,
@@ -226,17 +225,18 @@
 			<h2 id="transfers">8. International transfers</h2>
 			{#if PREVIEW}
 				<p>
-					The service runs in the United States, in Railway’s US East (Virginia) region. Before this agreement
-					comes into force, the EU Standard Contractual Clauses and the UK International Data Transfer
-					Addendum will be incorporated for transfers from the EU and the UK.
+					The service runs in the European Union, in Railway’s europe-west4 (Netherlands) region. GitHub and
+					Cloudflare process data in the United States and elsewhere. Before this agreement comes into force,
+					the EU Standard Contractual Clauses and the UK International Data Transfer Addendum will be
+					incorporated for transfers from the EU and the UK.
 				</p>
 			{:else}
 				<p>
-					The service runs in the United States, in Railway’s US East (Virginia) region, and the subprocessors
-					in section 4 process data in the locations listed there. Where personal data the processor handles
-					for the customer is transferred out of the European Economic Area or the United Kingdom to a country
-					without an adequacy decision, the following are incorporated into this agreement by reference, and
-					the customer and the processor enter into them by accepting the terms:
+					The service runs in the European Union, in Railway’s europe-west4 (Netherlands) region, and the
+					subprocessors in section 4 process data in the locations listed there. Where personal data the
+					processor handles for the customer is transferred out of the European Economic Area or the United
+					Kingdom to a country without an adequacy decision, the following are incorporated into this
+					agreement by reference, and the customer and the processor enter into them by accepting the terms:
 				</p>
 				<ul>
 					<li>
