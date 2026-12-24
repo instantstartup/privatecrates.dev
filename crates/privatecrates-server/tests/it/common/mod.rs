@@ -11,7 +11,7 @@ use bytes::Bytes;
 use privatecrates_common::{TERMS_VERSION, audience, sha256_hex};
 use privatecrates_server::{
     AppState,
-    config::{self, AppConfig, Config, StripeConfig},
+    config::{self, AppConfig, Config, StripeConfig, StripeMode},
     github::GitHubError,
     records::{self, Acceptance, Via},
     router,
@@ -145,6 +145,7 @@ impl Harness {
                 secret_key: privatecrates_testkit::stripe::SECRET_KEY.into(),
                 webhook_secret: privatecrates_testkit::stripe::WEBHOOK_SECRET.into(),
                 price_id: privatecrates_testkit::stripe::PRICE_ID.into(),
+                mode: StripeMode::Test,
             }),
             free_member_limit: 5,
             trial_days: 90,

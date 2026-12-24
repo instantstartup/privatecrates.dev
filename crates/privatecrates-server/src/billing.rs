@@ -1080,6 +1080,7 @@ async fn webhook(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::StripeMode;
 
     #[tokio::test]
     async fn http_errors_hold_no_url_or_body() {
@@ -1237,9 +1238,10 @@ mod tests {
         config.preview = preview;
         config.stripe = stripe.then(|| StripeConfig {
             api: "https://api.stripe.com".parse().unwrap(),
-            secret_key: "sk_test".into(),
+            secret_key: "sk_test_fake".into(),
             webhook_secret: b"whsec".to_vec(),
             price_id: "price".into(),
+            mode: StripeMode::Test,
         });
         Billing::new(&config).unwrap()
     }
