@@ -31,6 +31,7 @@
 //   ?mock=returning      subscribed once, setting up again: Subscribe (Checkout, no trial)
 //   ?mock=no-billing     12 members, billing not configured on the server
 //   ?mock=just-finished  3 members, only the registry name left: saving it makes the registry live
+//   ?mock=paused         as just-finished, but new registries are paused on the server: no name can be saved
 // Compliance dashboard (the Compliance tab of a live registry; add &tab=compliance to open it directly):
 //   ?mock=compliance           142 versions, all verified with provenance, no risks
 //   ?mock=compliance-problems  142 versions: problems, manual publishes and every kind of risk
@@ -71,6 +72,7 @@ const BILLING = [
 	'returning',
 	'no-billing',
 	'just-finished',
+	'paused',
 	'compliance',
 	'compliance-problems',
 	'compliance-empty',
@@ -213,6 +215,7 @@ function orgsFor(scenario: Scenario): OrgModel[] {
 		case 'no-billing':
 			return acme({ members: 12, billing: false });
 		case 'just-finished':
+		case 'paused':
 			return acme({ members: 3, slug: null });
 		case 'terms-pending':
 			return acme({ members: 12, termsAccepted: false });
@@ -323,6 +326,8 @@ const isActive = (sub: Sub | null) =>
 
 /** The preview is on unless a scenario turned it off with ?preview=0. */
 let previewOn = true;
+/** NEW_REGISTRIES_PAUSED on the server: on in the paused scenario alone. */
+let pausedOn = false;
 
 function planOf(o: OrgModel): Plan {
 	if (previewOn || o.members <= LIMIT) return 'free';
@@ -448,6 +453,7 @@ function onboarding(o: OrgModel): Onboarding {
 	const published = o.slug !== null && !o.empty;
 	return {
 		org: { id: o.id, login: o.login },
+		new_registries_paused: pausedOn && o.slug === null,
 		personal: o.personal ?? false,
 		steps: [
 			gh('reader_app'),
@@ -731,6 +737,7 @@ function delay<T>(value: T, ms = 350): Promise<T> {
 export const mockFetch: typeof fetch = async (input, init) => {
 	const state = sync();
 	previewOn = state.preview ?? true;
+	pausedOn = state.scenario === 'paused';
 	const url = new URL(
 		typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
 		location.href
@@ -830,6 +837,14 @@ export const mockFetch: typeof fetch = async (input, init) => {
 			billing_email?: string;
 		};
 		const slug = (body.slug ?? '').trim();
+		if (pausedOn && o.slug === null)
+			return delay(
+				error(
+					403,
+					'new registries are paused for now; existing registries are unaffected. Write to support@privatecrates.dev to be told when they open',
+					'account::new_registries_paused'
+				)
+			);
 		if (!o.done.includes('storage_app'))
 			return delay(
 				error(

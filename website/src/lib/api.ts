@@ -110,6 +110,8 @@ export interface Onboarding {
 	/** A personal account rather than an organisation. */
 	personal?: boolean;
 	steps: Step[];
+	/** New registries are paused on the server, and this organisation has none: the settings step can't be done. */
+	new_registries_paused: boolean;
 	/** The current terms and whether this organisation has accepted them. */
 	terms?: { version: string; url: string; accepted: boolean };
 	suggested_slug?: string;
