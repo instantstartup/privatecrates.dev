@@ -691,7 +691,7 @@ Each release:
 
    ```sh
    git fetch origin
-   git tag -s vX.Y.Z <sha> -m vX.Y.Z && git push origin vX.Y.Z
+   git tag -a vX.Y.Z <sha> -m vX.Y.Z && git push origin vX.Y.Z
    gh run watch $(gh run list --workflow release.yml --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId')
    gh release view vX.Y.Z                     # the archives and SHA256SUMS
    cargo search cargo-privatecrates --limit 1  # crates.io serves X.Y.Z (each of the five: crates.io/crates/<name>)
@@ -703,6 +703,11 @@ Each release:
 4. **Promote** `dev` to `main` (§10). Production gets the pages and the pin together, both naming a published release.
 
 Verify an artefact with `gh attestation verify <file> --repo instantstartup/privatecrates.dev`.
+
+The tag is annotated, not signed. What protects a release is the `v*` tag ruleset of setup step 4, under which only
+maintainers and admins create, change or delete a `v*` tag, together with GitHub's build-provenance attestations on
+the binaries, checked by the command above. Signing tags would need a key held by the repository's owner; whether to
+sign is left to a later security review.
 
 Checks afterwards, once step 4 is live:
 
