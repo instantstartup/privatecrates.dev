@@ -105,10 +105,14 @@
 	/** The free trial an admin can start, per docs/website-api.md. */
 	const trialAvailable = $derived(!preview && !!org.trial_available);
 	const registryCreated = $derived(doc.steps.some((s) => s.id === 'settings' && s.status === 'done'));
-	/** The settings step can't be done while new registries are paused: it says so, and offers no form. */
+	/**
+	 * The settings step can't be done while new registries are paused: it says so, and offers no form, and no agent
+	 * prompt is offered, since the agent would stop at the same refusal.
+	 */
 	const PAUSED =
 		'New registries are paused for now. Registries already set up are unaffected. Write to support@privatecrates.dev and we’ll tell you when they open.';
-	const pausedStep = (step: Step) => step.id === 'settings' && doc.new_registries_paused;
+	const paused = $derived(doc.new_registries_paused);
+	const pausedStep = (step: Step) => step.id === 'settings' && paused;
 	/**
 	 * What the plan step offers an admin. Until the registry exists, the settings form starts the trial with it; a
 	 * trial still available once it exists means Stripe refused it then, so the plan step offers it again.
@@ -379,7 +383,7 @@
 		{/each}
 	</ol>
 
-	{#if admin && doneCount < shown.length}
+	{#if admin && !paused && doneCount < shown.length}
 		<AgentPrompt id="agent-{doc.org.login}" title="Set up with your AI agent" prompt={agentPrompt}>
 			<p>
 				Or hand the rest to Claude Code or another coding agent. This prompt is filled in for
