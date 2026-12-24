@@ -519,13 +519,32 @@ pub struct Discovered {
 /// lookups and `/healthz` alike. A watch channel, so that a request can wait for the first discovery's outcome.
 pub struct Tenants {
     by_slug: watch::Sender<Result<HashMap<String, Arc<Tenant>>, NotDiscovered>>,
+    /// How many [`Tenants::first_discovery`] calls are waiting now.
+    waiting: watch::Sender<usize>,
 }
 
 impl Default for Tenants {
     fn default() -> Self {
         Self {
             by_slug: watch::Sender::new(Err(NotDiscovered::Discovering)),
+            waiting: watch::Sender::new(0),
         }
+    }
+}
+
+/// Counts one waiter in [`Tenants::waiting`] for as long as it lives, so a waiter cancelled mid-wait is counted out.
+struct Waiting<'a>(&'a watch::Sender<usize>);
+
+impl<'a> Waiting<'a> {
+    fn start(waiting: &'a watch::Sender<usize>) -> Self {
+        waiting.send_modify(|n| *n += 1);
+        Self(waiting)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
     }
 }
 
@@ -565,10 +584,17 @@ impl Tenants {
             return;
         }
         let mut outcome = self.by_slug.subscribe();
+        let _waiting = Waiting::start(&self.waiting);
         let ended = outcome.wait_for(|s| !matches!(s, Err(NotDiscovered::Discovering)));
         // Neither ending is an error: past `within` the lookups refuse with `Discovering`, and the channel can't close
         // while `self` holds its sender.
         let _ = tokio::time::timeout(within, ended).await;
+    }
+
+    /// How many requests are waiting in [`Self::first_discovery`], as it changes: a test waits on it to know that
+    /// requests are held by the wait rather than still on their way.
+    pub fn waiting(&self) -> watch::Receiver<usize> {
+        self.waiting.subscribe()
     }
 
     /// Rebuilds the tenant list from our Apps' installations and records the outcome: a failure keeps the last
@@ -981,14 +1007,17 @@ pub(crate) mod tests {
 
     /// A request waiting for the first discovery, already waiting when this returns; it answers how long it waited.
     async fn waiter(tenants: &Arc<Tenants>) -> tokio::task::JoinHandle<Duration> {
-        let tenants = tenants.clone();
+        let mut waiting = tenants.waiting();
+        let before = *waiting.borrow_and_update();
         let began = tokio::time::Instant::now();
-        let waiter = tokio::spawn(async move {
-            tenants.first_discovery(WAIT).await;
-            began.elapsed()
+        let waiter = tokio::spawn({
+            let tenants = tenants.clone();
+            async move {
+                tenants.first_discovery(WAIT).await;
+                began.elapsed()
+            }
         });
-        tokio::task::yield_now().await;
-        assert!(!waiter.is_finished(), "the waiter is waiting");
+        waiting.wait_for(|n| *n > before).await.unwrap();
         waiter
     }
 
@@ -1016,6 +1045,22 @@ pub(crate) mod tests {
             tenants.status(),
             Err(NotDiscovered::Refused(AppKind::Reader))
         );
+    }
+
+    /// A waiter is counted while it waits, and counted out when it ends, by the outcome or cancelled.
+    #[tokio::test(start_paused = true)]
+    async fn waiting_counts_the_requests_waiting_now() {
+        let tenants = Arc::new(Tenants::default());
+        let waiting = tenants.waiting();
+        let cancelled = waiter(&tenants).await;
+        let ended = waiter(&tenants).await;
+        assert_eq!(*waiting.borrow(), 2);
+        cancelled.abort();
+        assert!(cancelled.await.unwrap_err().is_cancelled());
+        assert_eq!(*waiting.borrow(), 1);
+        tenants.record(Ok(found_acme()));
+        ended.await.unwrap();
+        assert_eq!(*waiting.borrow(), 0);
     }
 
     #[tokio::test(start_paused = true)]

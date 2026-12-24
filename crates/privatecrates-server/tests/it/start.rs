@@ -75,8 +75,9 @@ async fn a_registry_with_many_crates_loads_with_one_archive_call() {
 }
 
 /// Requests to every router that waits, sent while the first discovery is running: a registry read on the tenant
-/// host, and on the apex the account API's sign-in and a webhook that looks up its tenant. Each is named for its
-/// router, with the status it answers once discovery has ended.
+/// host, and on the apex the account API's session and a webhook that looks up its tenant. Each looks tenants up, so
+/// without the wait it answers 503 `server::starting`. Each is named for its router, with the status it answers once
+/// discovery has ended.
 fn waiting_requests(
     h: &Harness,
     member: &str,
@@ -96,8 +97,9 @@ fn waiting_requests(
         (
             "account",
             h.client
-                .get(h.apex("/auth/github/login?return_to=/account")),
-            302,
+                .get(h.apex("/api/session"))
+                .header("Authorization", format!("Bearer {member}")),
+            200,
         ),
         (
             "webhooks",
@@ -123,29 +125,38 @@ async fn requests_during_the_first_discovery_wait_for_it() {
     .await;
     let repo = h.repo("story-engine");
     let member = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
-    // Discovery is held at GitHub, so it is still running when the requests arrive.
+    h.fake.add_member(&member, &h.org, "member");
+    // Discovery is held at GitHub until every request is waiting for it, so none can arrive after it has ended.
     let installations = h.fake.hold("/app/installations");
     let state = h.state.clone();
     let discovery = tokio::spawn(async move { state.discover().await });
     installations.until_held(1).await;
 
-    let mut requests: Vec<_> = waiting_requests(&h, &member)
+    let requests: Vec<_> = waiting_requests(&h, &member)
         .into_iter()
         .map(|(router, request, after)| {
             let sent = tokio::spawn(async move { request.send().await.unwrap() });
             (router, sent, after)
         })
         .collect();
-    // A router that doesn't wait answers in milliseconds, its 503 or its own answer: none may answer while
-    // discovery is held.
-    let routers: Vec<&str> = requests.iter().map(|(router, _, _)| *router).collect();
-    let first = futures_util::future::select_all(requests.iter_mut().map(|(_, sent, _)| sent));
-    if let Ok((answered, i, _)) = tokio::time::timeout(Duration::from_millis(300), first).await {
-        panic!(
-            "the {} router answered {} during the first discovery",
-            routers[i],
-            answered.unwrap().status()
-        );
+    // A request to a router without the wait is never counted: it answers its 503 at once. The bound turns the count
+    // it never reaches into a failure naming that router, not a hang.
+    let count = requests.len();
+    let mut waiting = h.state.tenants.waiting();
+    let all_waiting = waiting.wait_for(|n| *n == count);
+    if tokio::time::timeout(Duration::from_secs(10), all_waiting)
+        .await
+        .is_err()
+    {
+        for (router, sent, _) in requests {
+            if sent.is_finished() {
+                panic!(
+                    "the {router} router answered {} during the first discovery",
+                    sent.await.unwrap().status()
+                );
+            }
+        }
+        panic!("the requests did not all wait for the first discovery");
     }
 
     installations.release();
