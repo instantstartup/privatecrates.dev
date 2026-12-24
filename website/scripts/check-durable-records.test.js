@@ -52,8 +52,8 @@ test('the server migrations leave the two durable tables standing', () => {
 test('a table missing from either side is named', () => {
 	const found = problems(new Set(['a', 'b']), ['b', 'c']);
 	assert.equal(found.length, 2);
-	assert.match(found[0], /lists `c`, but no migration leaves it standing/);
-	assert.match(found[1], /migrations leave `a` standing, but .* does not list it/);
+	assert.match(found[0], /migrations leave `a` standing, but .* does not list it/);
+	assert.match(found[1], /lists `c`, but no migration leaves it standing/);
 });
 
 test('agreeing sides pass', () => {
