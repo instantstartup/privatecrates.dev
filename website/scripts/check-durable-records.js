@@ -39,13 +39,16 @@ export function standingTables(sqlFiles) {
 
 /**
  * The tables named in the first column of SPEC §10.1's table: the backticked names in the rows after the first
- * `| Table |` header below the `### 10.1` heading, up to the first line that is not a row. Throws when there is
- * no such header.
+ * `| Table |` header in the `### 10.1` section, up to the first line that is not a row. Throws when the section
+ * has no such header, whatever later sections hold.
  */
 export function specTables(markdown) {
 	const lines = markdown.split('\n');
 	const section = lines.findIndex((line) => line.startsWith('### 10.1 '));
-	const header = lines.findIndex((line, i) => section >= 0 && i > section && /^\|\s*Table\s*\|/.test(line));
+	const next = lines.findIndex((line, i) => section >= 0 && i > section && line.startsWith('#'));
+	const body = section < 0 ? [] : lines.slice(section + 1, next < 0 ? lines.length : next);
+	const found = body.findIndex((line) => /^\|\s*Table\s*\|/.test(line));
+	const header = found < 0 ? -1 : section + 1 + found;
 	if (header < 0) throw new Error('SPEC.md §10.1 has no table whose first column is headed "Table"');
 	const tables = new Set();
 	for (const line of lines.slice(header + 1)) {

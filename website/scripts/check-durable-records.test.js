@@ -87,10 +87,20 @@ test('the SPEC table is read from its first column, up to its end', () => {
 	assert.deepEqual([...specTables(spec)].sort(), ['a', 'b']);
 });
 
-test('a SPEC without the table fails loudly', () => {
-	const spec = '| Table | elsewhere |\n### 10.1 Trust boundary\n| Threat | Outcome |';
-	assert.throws(() => specTables(spec), /§10.1 has no table whose first column is headed "Table"/);
-});
+/** Each case: a SPEC whose §10.1 has no `| Table |` table, though another section does. */
+const withoutTable = [
+	['a table before the section', '| Table | elsewhere |\n### 10.1 Trust boundary\n| Threat | Outcome |'],
+	[
+		'a table in a later section',
+		'### 10.1 Trust boundary\n| Threat | Outcome |\n### 10.2 Next\n| Table | What |\n|---|---|\n| `z` | not §10.1 |'
+	]
+];
+
+for (const [name, spec] of withoutTable) {
+	test(`a SPEC without the table fails loudly: ${name}`, () => {
+		assert.throws(() => specTables(spec), /§10.1 has no table whose first column is headed "Table"/);
+	});
+}
 
 test('SPEC.md lists the two durable tables', () => {
 	const spec = readFileSync(new URL('../../SPEC.md', import.meta.url), 'utf8');
