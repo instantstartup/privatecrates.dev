@@ -599,8 +599,10 @@ To undo a release that added a migration, roll forward with a fix instead.
 - **Fastest:** Railway dashboard → the service → *Deployments* → the last good deployment → **⋮ → Rollback**. This
   restores that deployment's image **and its variables** [R3]; deployments older than the plan's retention window
   cannot be rolled back.
-- **Then make git agree**, or the next push redeploys the bad commit: revert on `main`, and promote the revert
-  (`git revert <bad-sha>` on `main`, push, then §10). Avoid force-pushing `production`.
+- **Then make git agree**, or the next push redeploys the bad commit: revert the bad commit on `dev` through a pull
+  request, as every change to `dev` goes, then promote that commit with §10's fast-forward once its checks pass on
+  `dev`. A revert made on `main` itself is refused: it has not run the checks `main` requires, and `main` only ever
+  fast-forwards to a `dev` commit. Avoid force-pushing `production`.
 - A bad variable: fix it with `railway variable set …`; Railway redeploys.
 - To close sign-ups without a rollback, set `NEW_REGISTRIES_PAUSED=true` (§7): no new registry can be set up, and
   existing ones are unaffected. It can be set together with a rollback.
