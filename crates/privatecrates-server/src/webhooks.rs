@@ -3,7 +3,10 @@
 //! They keep tenants, permission caches and storage snapshots current without waiting for TTLs. They are an
 //! optimisation: GitHub does not guarantee delivery, so the TTLs remain the upper bound on staleness.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -19,6 +22,7 @@ use sha2::Sha256;
 use crate::{
     AppState,
     error::ApiError,
+    github,
     tenant::{NotDiscovered, SETTINGS_PATH, Tenant},
 };
 
@@ -34,20 +38,81 @@ pub fn deliveries() -> moka::future::Cache<String, ()> {
         .build()
 }
 
+/// Deliveries refused since the server started, for `/api/status`: how many, and when the last one came (Unix
+/// seconds). Nothing about who sent them.
+#[derive(Default)]
+pub struct Refusals(Mutex<(u64, Option<u64>)>);
+
+impl Refusals {
+    fn record(&self, now_secs: u64) {
+        let mut refusals = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        refusals.0 += 1;
+        refusals.1 = Some(now_secs);
+    }
+
+    /// How many deliveries were refused, and when the last one was.
+    pub fn snapshot(&self) -> (u64, Option<u64>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// GitHub's event type as it may be logged: the header is outside input, so anything but a short lowercase name is
+/// logged as `unrecognised`.
+fn event_label(header: Option<&str>) -> &str {
+    match header {
+        Some(event)
+            if (1..=64).contains(&event.len())
+                && event.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') =>
+        {
+            event
+        }
+        _ => "unrecognised",
+    }
+}
+
+/// The log message for a refused delivery, naming the variable to check; `None` when the error is not a refusal.
+/// Static text only: a payload error's reason can quote the payload.
+fn refusal_message(err: &ApiError) -> Option<&'static str> {
+    match err {
+        ApiError::WebhookSignatureInvalid => Some(
+            "refused a GitHub webhook delivery: its signature matches none of WEBHOOK_SECRET's values",
+        ),
+        ApiError::WebhooksNotConfigured => {
+            Some("refused a GitHub webhook delivery: WEBHOOK_SECRET is not set")
+        }
+        ApiError::WebhookPayloadInvalid { .. } => {
+            Some("refused a GitHub webhook delivery: unreadable body")
+        }
+        _ => None,
+    }
+}
+
 async fn github(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    verify(&state.config.webhook_secrets, &headers, &body)?;
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let event = event_label(header("x-github-event"));
+    let refused = |err: ApiError| {
+        if let Some(message) = refusal_message(&err) {
+            state.webhook_refusals.record(github::now_secs());
+            log::warn!(event, check = "WEBHOOK_SECRET"; "{message}");
+        }
+        err
+    };
+    verify(&state.config.webhook_secrets, &headers, &body).map_err(refused)?;
     let delivery = header("x-github-delivery").map(str::to_owned);
-    if let Some(id) = &delivery
-        && state.webhook_deliveries.contains_key(id)
-    {
+    let duplicate = delivery
+        .as_ref()
+        .is_some_and(|id| state.webhook_deliveries.contains_key(id));
+    log::info!(event, duplicate; "accepted a GitHub webhook delivery");
+    if duplicate {
         return Ok(StatusCode::NO_CONTENT);
     }
-    handle(&state, header("x-github-event").unwrap_or_default(), &body).await?;
+    handle(&state, header("x-github-event").unwrap_or_default(), &body)
+        .await
+        .map_err(refused)?;
     // Recorded only once handled, so that a redelivery of a failed event is not ignored.
     if let Some(id) = delivery {
         state.webhook_deliveries.insert(id, ()).await;
@@ -285,5 +350,57 @@ mod tests {
             serde_json::from_str(r#"{"action":"revoked","sender":{"id":9}}"#).unwrap();
         assert_eq!(payload.user("github_app_authorization"), Some(9));
         assert_eq!(payload.user("team"), None);
+    }
+
+    #[test]
+    fn only_short_lowercase_event_types_are_logged() {
+        for event in ["installation_repositories", "organization"] {
+            assert_eq!(event_label(Some(event)), event);
+        }
+        let long = "a".repeat(65);
+        for header in [
+            None,
+            Some(""),
+            Some("Org Name"),
+            Some(long.as_str()),
+            Some("organización"),
+        ] {
+            assert_eq!(event_label(header), "unrecognised", "{header:?}");
+        }
+        assert_eq!(event_label(Some(&"a".repeat(64))), "a".repeat(64));
+    }
+
+    #[test]
+    fn each_refusal_has_a_static_message_naming_the_secret() {
+        for (err, says) in [
+            (
+                ApiError::WebhookSignatureInvalid,
+                "signature matches none of WEBHOOK_SECRET's values",
+            ),
+            (ApiError::WebhooksNotConfigured, "WEBHOOK_SECRET is not set"),
+            (
+                ApiError::WebhookPayloadInvalid {
+                    reason: "expected value at line 1 column 1 near \"acme\"".into(),
+                },
+                "unreadable body",
+            ),
+        ] {
+            let message = refusal_message(&err).unwrap();
+            assert!(message.ends_with(says), "{message}");
+            assert!(
+                !message.contains('{') && !message.contains("acme"),
+                "{message}"
+            );
+        }
+        assert_eq!(refusal_message(&ApiError::IndexContention), None);
+    }
+
+    #[test]
+    fn refusals_count_and_keep_the_last_time() {
+        let refusals = Refusals::default();
+        assert_eq!(refusals.snapshot(), (0, None));
+        refusals.record(1_000);
+        refusals.record(2_000);
+        assert_eq!(refusals.snapshot(), (2, Some(2_000)));
     }
 }
