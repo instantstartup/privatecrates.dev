@@ -105,7 +105,7 @@ Keep these open all of day 1. The service and the posts matter more than any sin
 ## When to close sign-ups or go back
 
 Closing sign-ups means setting `NEW_REGISTRIES_PAUSED=true` ([deploy.md §7](../deploy.md#7-environment-variables),
-[§11](../deploy.md#11-roll-back)): no new registry can be set up, and existing registries are unaffected: they keep
+[§11](../deploy.md#11-roll-back)): no new registry can be set up. Existing registries are unaffected: they keep
 serving, publishing, and their admins keep the account page. Going back means a rollback
 ([deploy.md §11](../deploy.md#11-roll-back)). The two can be done together.
 
