@@ -104,10 +104,13 @@ above does.
 ### On the website
 
 The account page is `website/src/routes/account/+page.svelte`; its checklist is `Checklist.svelte`, fed by the
-server's `onboarding_doc` (`crates/privatecrates-server/src/account.rs`), five steps in order: `reader_app`,
-`storage_repo`, `storage_app` (`account/storage_step.rs`), `settings`, `plan`. Each GitHub step's button opens
-GitHub in a new tab; when the person comes back to the tab the checklist reloads itself (`visibilitychange` in
-`Checklist.svelte`), and **I've done this: check again** does the same by hand.
+server's `onboarding_doc` (`crates/privatecrates-server/src/account.rs`), six steps in order: `reader_app`,
+`storage_repo`, `storage_app` (`account/storage_step.rs`), `settings`, `plan`, `immutable_releases`. The App install
+buttons open GitHub in the same tab, and GitHub sends the person back to `/account` with the organisation as `state`,
+which selects it (`selection.ts`); the checklist then scrolls to its current step and focuses its button. The
+new-repository button opens a new tab, as GitHub sends no one back from that form; when the person comes back to
+the tab the checklist reloads itself (`visibilitychange` in `Checklist.svelte`). **I've done this: check again** does
+the same by hand.
 
 For an organisation of 5 or fewer members, as admin (a GitHub organisation owner), with one organisation:
 
@@ -116,22 +119,21 @@ For an organisation of 5 or fewer members, as admin (a GitHub organisation owner
 | 1 | `/` | **Set up your registry** | `/account`, signed out: "Sign in with GitHub to set up your registry" |
 | 2 | `/account` | **Sign in with GitHub** | GitHub's authorisation page for the reader App (first time only) |
 | 3 | GitHub | **Authorize** | back to `/account`: "Set up your first organisation" (no organisation has the reader App yet) |
-| 4 | `/account` | **Set up a new organisation ↗** | new tab: GitHub's install page for the reader App |
-| 5–6 | GitHub | choose the organisation; **Install** (all repositories is GitHub's default) | the reader App is installed |
-| 7 | browser | back to the PrivateCrates tab | the session reloads; one organisation is selected by itself (`selectedLogin` in `+page.svelte`); step 1 is done |
-| 8 | `/account` | **Create a new repository on GitHub ↗** | GitHub's new-repository form, filled in: owner, `crates-store`, private, description (`storage_repo_step`) |
-| 9 | GitHub | **Create repository** | |
-| 10–12 | GitHub | Settings → General → Releases → turn on immutable releases | the checklist asks for this, but never checks it (below) |
-| 13 | browser | back to the tab | step 2 is done once the reader App sees `crates-store` (`suggested_repo` in `onboarding_doc`) |
-| 14 | `/account` | **Install the storage App on GitHub ↗** | GitHub's install page with the organisation and `crates-store` pre-selected (`suggested_target_id`, `repository_ids[]` in `storage_app_step`) |
-| 15 | GitHub | **Install** | |
-| 16 | browser | back to the tab | step 3 is done when the App sees exactly one repository |
-| 17–18 | `/account` | the name is filled in (the organisation's login, `suggested_slug`); tick the terms box; **Create registry** | the storage App commits `privatecrates.toml`; discovery runs; "Every step is done. Opening your registry…"; the plan step is done (free, or "Free during the preview"), so the checklist does not list it |
+| 4 | `/account` | **Set up a new organisation** | same tab: GitHub's install page for the reader App |
+| 5–6 | GitHub | choose the organisation; **Install** (all repositories is GitHub's default) | the reader App is installed; GitHub sends the person back to `/account`, where one organisation is selected by itself (`selectedLogin` in `selection.ts`); step 1 is done |
+| 7 | `/account` | **Create a new repository on GitHub ↗** | new tab: GitHub's new-repository form, filled in: owner, `crates-store`, private, description (`storage_repo_step`) |
+| 8 | GitHub | **Create repository** | |
+| 9 | browser | back to the PrivateCrates tab | step 2 is done once the reader App sees `crates-store` (`suggested_repo` in `onboarding_doc`) |
+| 10 | `/account` | **Install the storage App on GitHub** | same tab: GitHub's install page with the organisation and `crates-store` pre-selected (`suggested_target_id`, `repository_ids[]` and `state` in `storage_app_step`) |
+| 11 | GitHub | **Install** | back to `/account?state=acme&…`: acme is selected, step 3 is done when the App sees exactly one repository, and the name field has focus |
+| 12–13 | `/account` | the name is filled in (the organisation's login, `suggested_slug`); tick the terms box; **Create registry** | the storage App commits `privatecrates.toml`; discovery runs; "Every step is done. Opening your registry…"; the plan step is done (free, or "Free during the preview"), so the checklist does not list it |
+| 14 | `/account` | **Open the repository’s settings on GitHub ↗**, under "Before your first publish: turn on immutable releases" (`VerifierCard.svelte`) | new tab: `crates-store`'s settings |
+| 15–16 | GitHub | General → Releases → turn on immutable releases | never checked on the website (below); the prompt goes once a version is published |
 
-About **18 clicks over 10 pages**, 6 of them GitHub's, plus whatever GitHub adds itself (a password or two-factor
+About **16 clicks over 9 pages**, 5 of them GitHub's, plus whatever GitHub adds itself (a password or two-factor
 prompt before an install, the organisation picker when the person is in several). That fits the setup page's "about
 ten minutes" (`/docs/setup` lede) for someone who knows GitHub's settings pages; the slowest part is finding the
-immutable-releases setting, which no page links to directly.
+Releases section on the repository's settings page, which the link opens at its top.
 
 Paid mode adds, for an organisation over 5 members, a sixth step on the same page: the plan step's **Billing email**
 field and **Start 3-month free trial** (`TrialForm.svelte`; test
@@ -154,10 +156,10 @@ saved". A checklist that cannot load shows "The set-up checklist could not be lo
 that expired mid-way adds "Your sign-in may have expired. Reload the page" to any error (`ErrorNotice.svelte`).
 
 **Gaps found:**
-- **Immutable releases are not checked on the website.** The `storage_repo` step is done as soon as `crates-store`
-  exists (`storage_repo_step`), whatever the setting. The first publish then fails with
-  `publish::immutable_releases_disabled` (424; test `registry::publishing_needs_immutable_releases`), which says what
-  to do. The CLI does check it (below).
+- **Immutable releases are not checked on the website.** Neither App can read the setting, so the step stays
+  `unchecked` until the first publish: the checklist asks for it last, and the registry view asks again with the
+  link. A first publish with it off fails with `publish::immutable_releases_disabled` (424; test
+  `registry::publishing_needs_immutable_releases`), which says what to do. The CLI does check it (below).
 - **A broken `privatecrates.toml`.** The checklist's settings step says only "invalid, or its registry name is
   taken", without saying which (`onboarding_doc`); `TenantError::InvalidSettings` reaches callers as
   `registry::internal`, "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev"

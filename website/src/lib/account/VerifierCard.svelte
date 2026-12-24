@@ -1,9 +1,10 @@
 <script lang="ts">
-	// Recommends the verifier workflow once the registry holds a published crate, until the storage repository has one
-	// (SPEC §10.3): before the first publish there is nothing for it to check.
+	// What the admin does on GitHub once the registry is live, from the onboarding document. Before the first publish:
+	// turn on immutable releases, which PrivateCrates cannot read, so it asks until a version is published. After it:
+	// the verifier workflow, until the storage repository has one (SPEC §10.3); before then it has nothing to check.
 	// The admin adds it with their own GitHub account, on GitHub's new-file page filled in by the server: our storage
 	// App cannot write workflows, and should not maintain what checks it.
-	import { api, type Verifier } from '$lib/api';
+	import { api, type Step, type Verifier } from '$lib/api';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import { cli } from '$lib/snippets';
 
@@ -14,13 +15,17 @@
 	let { org }: Props = $props();
 
 	let verifier = $state<Verifier | null>(null);
+	/** The immutable releases step while it is unchecked: until the first publish. */
+	let immutable = $state<Step | null>(null);
 	let checking = $state(false);
 	let checked = $state(false);
 
 	async function load() {
 		checking = true;
 		try {
-			verifier = (await api.onboarding(org)).verifier ?? null;
+			const doc = await api.onboarding(org);
+			verifier = doc.verifier ?? null;
+			immutable = doc.steps.find((s) => s.id === 'immutable_releases' && s.status === 'unchecked') ?? null;
 		} catch {
 			// Only a recommendation: without it the page is still complete.
 		} finally {
@@ -38,6 +43,21 @@
 		checked = true;
 	}
 </script>
+
+{#if immutable?.action_url}
+	<section class="verifier" aria-labelledby="immutable-{org}">
+		<h3 id="immutable-{org}">Before your first publish: turn on immutable releases</h3>
+		<p>
+			In the storage repository’s Settings → General → Releases, so published versions can never change.
+			PrivateCrates can’t read this setting: a publish with it off is refused, and nothing is published.
+		</p>
+		<div class="actions">
+			<a class="btn btn-primary" href={immutable.action_url} target="_blank" rel="noopener">
+				Open the repository’s settings on GitHub<span class="visually-hidden"> (opens in a new tab)</span>
+			</a>
+		</div>
+	</section>
+{/if}
 
 {#if verifier && verifier.published && !verifier.installed}
 	<section class="verifier" aria-labelledby="verifier-{org}">

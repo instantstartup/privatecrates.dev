@@ -367,10 +367,6 @@ export function setupPrompt({
 		items.push(
 			`Create the storage repository with my gh login, and turn on immutable releases:\n   ${storageRepoCommands(org).replace(/\n/g, '\n   ')}`
 		);
-	else if (todo('immutable_releases'))
-		items.push(
-			`Turn on immutable releases in the storage repository with my gh login: run the gh commands ${cli(`setup ${org}`, apex)} lists under that step. PrivateCrates can't read this setting, so it reports the step as unchecked until the first publish; gh can: check it with the first of those commands`
-		);
 	if (todo('storage_app') && step('storage_app')?.warning)
 		items.push(
 			`Stop and ask me to change the PrivateCrates storage App's repository access to the storage repository only (Repository access → Only select repositories): ${link('storage_app')}`
@@ -389,6 +385,10 @@ export function setupPrompt({
 		);
 	if (!preview && todo('plan') && plan === 'subscribe')
 		items.push(`Stop and ask me to subscribe at ${account}: it needs a card, so only I can do it.`);
+	if (!makeRepo && todo('immutable_releases'))
+		items.push(
+			`Before the first publish, turn on immutable releases in the storage repository with my gh login: run the gh commands ${cli(`setup ${org}`, apex)} lists under that step. PrivateCrates can't read this setting, so it reports the step as unchecked until the first publish; gh can: check it with the first of those commands`
+		);
 	items.push(
 		`Confirm: ${cli(`setup ${org} --json`, apex)} must report every step as done, or immutable_releases as unchecked where my gh login cannot read the setting. Then tell me the registry URL.`
 	);

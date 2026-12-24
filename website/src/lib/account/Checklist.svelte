@@ -72,7 +72,7 @@
 		},
 		immutable_releases: {
 			title: 'Turn on immutable releases',
-			body: 'Turn on immutable releases in the storage repository’s Settings → General → Releases, so published versions can never change. PrivateCrates can’t read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.',
+			body: 'Before your first publish, turn on immutable releases in the storage repository’s Settings → General → Releases, so published versions can never change. PrivateCrates can’t read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.',
 			action: 'Open the repository’s settings on GitHub'
 		},
 		storage_app: {

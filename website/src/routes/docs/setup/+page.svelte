@@ -36,8 +36,8 @@
 <h2 id="organisation">For the organisation</h2>
 <p>
 	Sign in on the <a href="/account">account page</a> with GitHub and pick your organisation. The checklist there
-	walks through these steps and ticks each one off as GitHub reports it done. Only organisation admins can complete
-	them.
+	walks through these steps and ticks each one off as GitHub reports it done. Each GitHub App install brings you
+	back to it, at the next step. Only organisation admins can complete them.
 </p>
 <p>
 	A personal GitHub account can have a registry too: it appears on the account page once the reader App is
@@ -52,13 +52,10 @@
 	<li>
 		<strong>Choose the storage repository</strong>: a new private repository, conventionally
 		<code>crates-store</code>, or an existing empty one. It holds your registry and nothing else: the index,
-		and every crate file as a release. Turn on <strong>immutable releases</strong> in Settings → General →
-		Releases. Immutability means that once a version is published, nobody (including us) can change its bytes.
-		PrivateCrates can’t read this setting, so the checklist links to it and ticks the step after your first
-		successful publish; a publish with it off is refused and nothing is published. With GitHub’s
-		<a href="https://cli.github.com">gh</a> signed in as an admin,
-		<code>cargo privatecrates setup your-org --create-storage</code>
-		does both with your own login: it shows the <code>gh</code> commands, asks, then runs them.
+		and every crate file as a release. With GitHub’s <a href="https://cli.github.com">gh</a> signed in as an
+		admin, <code>cargo privatecrates setup your-org --create-storage</code>
+		creates it and turns on immutable releases (the last step) with your own login: it shows the
+		<code>gh</code> commands, asks, then runs them.
 	</li>
 	<li>
 		<strong>Install the storage App</strong> on that one repository only. It has contents write there, which it
@@ -77,6 +74,12 @@
 			<a href="/pricing">pricing</a>.
 		</li>
 	{/if}
+	<li>
+		<strong>Before your first publish, turn on immutable releases</strong> in the storage repository’s Settings →
+		General → Releases. Immutability means that once a version is published, nobody (including us) can change its
+		bytes. PrivateCrates can’t read this setting, so the account page links to it until your first successful
+		publish, and ticks it then; a publish with it off is refused and nothing is published.
+	</li>
 </ol>
 {#if PREVIEW}
 	<p>No plan to choose: every organisation is free during the preview (<a href="/pricing">pricing</a>).</p>
