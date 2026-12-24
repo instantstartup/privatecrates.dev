@@ -120,10 +120,11 @@ an admin accepting them starts its trial.
 
 1. [ ] Check that no one else accepted the earlier terms:
 
+   Inside production's Postgres container, over Railway's SSH as in
+   [deploy.md §6.3](../deploy.md#63-the-database-and-its-backups) (steps 1, 2 and 5 of the dump):
+
    ```sh
-   railway link                      # privatecrates / production / Postgres
-   railway connect postgres          # opens psql
-   select org_login, version, accepted_at from terms_acceptances order by accepted_at;
+   psql "$DATABASE_URL" -c 'select org_login, version, accepted_at from terms_acceptances order by accepted_at'
    ```
 
    If another organisation shows up, stop and tell the orchestrator: the launch assumed there were none, and that
