@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { argv, exit } from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-export const MIGRATIONS = fileURLToPath(new URL('../../crates/privatecrates-server/migrations', import.meta.url));
+const MIGRATIONS_URL = new URL('../../crates/privatecrates-server/migrations', import.meta.url);
+export const MIGRATIONS = fileURLToPath(MIGRATIONS_URL);
 const LIST = fileURLToPath(new URL('../src/lib/durable-records.json', import.meta.url));
 const LIST_NAME = 'website/src/lib/durable-records.json';
 
@@ -28,23 +29,18 @@ export function standingTables(sqlFiles) {
 	return standing;
 }
 
+function message(table, standing) {
+	return standing
+		? `durable-records: migrations leave \`${table}\` standing, but ${LIST_NAME} does not list it; add it there and to SPEC §10.1`
+		: `durable-records: ${LIST_NAME} lists \`${table}\`, but no migration leaves it standing; remove it there and from SPEC §10.1`;
+}
+
 /** One message for each table the migrations and the list disagree on, sorted. */
 export function problems(standing, listed) {
 	const listedSet = new Set(listed);
-	return [
-		...[...standing]
-			.filter((table) => !listedSet.has(table))
-			.map(
-				(table) =>
-					`durable-records: migrations leave \`${table}\` standing, but ${LIST_NAME} does not list it; add it there and to SPEC §10.1`
-			),
-		...[...listedSet]
-			.filter((table) => !standing.has(table))
-			.map(
-				(table) =>
-					`durable-records: ${LIST_NAME} lists \`${table}\`, but no migration leaves it standing; remove it there and from SPEC §10.1`
-			)
-	].sort();
+	const unlisted = [...standing].filter((table) => !listedSet.has(table));
+	const gone = [...listedSet].filter((table) => !standing.has(table));
+	return [...unlisted.map((t) => message(t, true)), ...gone.map((t) => message(t, false))].sort();
 }
 
 /** The `.sql` files in `dir`, as `{ name, text }`. */
