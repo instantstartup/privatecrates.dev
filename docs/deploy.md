@@ -590,19 +590,54 @@ One-time setup:
    approval before anything is published) and restrict it to tags `v*`.
 4. Revoke the API token; from now on no crates.io secret exists anywhere.
 
+The workflows the server and website hand out (publish, CI, verifier) install the release named by
+`RELEASE_VERSION` in `crates/privatecrates-common/src/install.rs`, mirrored in `website/src/lib/snippets.ts`. A
+workflow pinned to a release that is not published yet fails at its install step, so the pin moves only after the
+release exists: the crates' version goes up first, the release is tagged on `dev`, and the pin follows. Every page,
+on dev and in production, names a published release throughout.
+
 Each release:
 
-```sh
-# bump version = "X.Y.Z" in crates/privatecrates-common, privatecrates-auth, cargo-credential-privatecrates,
-# cargo-privatecrates and privatecrates-verify (and the shared crates' versions in the others' [dependencies]),
-# and RELEASE_VERSION in website/src/lib/snippets.ts; commit on main; CI green
-git tag -s vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z
-```
+1. **Bump the crates, not the pin.** On a pull request into `dev`, set `version = "X.Y.Z"` in
+   `crates/privatecrates-common`, `privatecrates-auth`, `cargo-credential-privatecrates`, `cargo-privatecrates` and
+   `privatecrates-verify`, the shared crates' `version =` in the others' `[dependencies]` and in
+   `crates/privatecrates-server/Cargo.toml`, and their entries in both `Cargo.lock` files. `RELEASE_VERSION` stays.
+   Merge it; CI green on `dev`.
+2. **Tag the merged commit on `dev`.** The workflow refuses a commit `dev` does not hold, and a tag that does not
+   match the five crate versions:
 
-The workflows the server and website hand out (publish, CI, verifier) install the binaries of their own version
-from its release, so tag the release as soon as the bump reaches `main`: until its binaries are published, those
-workflows fail at the install step. The workflow refuses a tag that does not match the five crate versions. Verify an artefact with
-`gh attestation verify <file> --repo instantstartup/privatecrates.dev`.
+   ```sh
+   git fetch origin
+   git tag -s vX.Y.Z <sha> -m vX.Y.Z && git push origin vX.Y.Z
+   gh run watch $(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+   gh release view vX.Y.Z                     # the archives and SHA256SUMS
+   cargo search cargo-privatecrates --limit 1  # crates.io serves X.Y.Z (each of the five: crates.io/crates/<name>)
+   ```
+
+   Production is untouched: it still runs `main` and names the previous release.
+3. **Move the pin.** On a pull request into `dev`, set `RELEASE_VERSION` to `X.Y.Z` in both files above. Merge it;
+   the dev site now hands out workflows that install X.Y.Z.
+4. **Promote** `dev` to `main` (§10). Production gets the pages and the pin together, both naming a published release.
+
+Verify an artefact with `gh attestation verify <file> --repo instantstartup/privatecrates.dev`.
+
+Checks afterwards, once step 4 is live:
+
+- §9 against `https://privatecrates.dev`.
+- A workflow generated from the live setup or publish page names X.Y.Z, and its install step succeeds on a runner.
+- `cargo binstall --dry-run cargo-privatecrates` resolves X.Y.Z.
+- With the released CLI, the setup page's commands run as shown, and `cargo privatecrates --help` (and each
+  subcommand's `--help`) lists the flags the pages use.
+
+Going back:
+
+- **The site:** §11, Railway's rollback, then the revert on `main`.
+- **The pin:** revert the pull request of step 3 (then §10). Generated workflows go back to the previous release, which
+  stays published.
+- **crates.io:** `cargo yank --version X.Y.Z -p <crate>` for each crate, with a crates.io token of an owner: trusted
+  publishing gives none outside the release workflow. A yank keeps lockfiles that already name X.Y.Z working.
+- **The GitHub release:** with immutable releases it cannot be altered or its archives replaced; a new patch release
+  replaces it, through the same four steps.
 
 ## 14. Status page
 
