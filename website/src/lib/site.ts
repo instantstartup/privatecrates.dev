@@ -11,8 +11,8 @@ export const PREVIEW = true;
  * The terms: the version an admin accepts, and when it was published. The server's TERMS_VERSION (privatecrates-common)
  * must equal it; a test there checks.
  */
-export const TERMS_VERSION = '2026-11-01';
-export const TERMS_DATE = '22 October 2026';
+export const TERMS_VERSION = '2026-12-24';
+export const TERMS_DATE = '24 December 2026';
 export const TERMS_PATH = '/legal/terms';
 /** The company that operates PrivateCrates: named as Companies House registered it. */
 export const OPERATOR = 'INSTANTSTARTUP LTD';

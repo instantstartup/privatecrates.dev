@@ -80,12 +80,12 @@ loading, trials, Checkout or portal, and `/webhooks/stripe` answers 404), and `/
 
 ## Terms
 
-An organisation admin accepts the current PrivateCrates terms (version `2026-11-01`, published at
+An organisation admin accepts the current PrivateCrates terms (version `2026-12-24`, published at
 `https://{BASE_DOMAIN}/legal/terms`) before its registry is created, and an admin of a registry set up earlier is
 asked to. Each acceptance is recorded in our own Postgres (`DATABASE_URL`), not in the customer's repository: the
 organisation (id, login), the admin (GitHub id, login), the version, the time, `via` (`website` for the session
 cookie, `cli` for a bearer token) and the exact statement accepted, "I have read and accept the PrivateCrates
-terms (2026-11-01) on behalf of {org}". The table is append-only; the first acceptance of each version is kept
+terms (2026-12-24) on behalf of {org}". The table is append-only; the first acceptance of each version is kept
 and a repeat is a no-op. A registry without an acceptance keeps working while it is free; billing needs it (see
 *Billing* above: no trial, grace period, Checkout or portal without it).
 
@@ -153,7 +153,7 @@ tokens included; drops their cached permissions; clears the cookie. `204`. Other
   ],
   "install_url": "https://github.com/apps/privatecrates-reader/installations/new",
   "preview": false,
-  "terms": { "version": "2026-11-01", "url": "https://privatecrates.dev/legal/terms" }
+  "terms": { "version": "2026-12-24", "url": "https://privatecrates.dev/legal/terms" }
 }
 ```
 `preview` is `true` during the preview (then every `plan` is `free`). `terms` (also when signed out) is the version an
@@ -191,7 +191,7 @@ there is one.
     { "id": "immutable_releases", "status": "unchecked", "detail": "Before your first publish, turn on immutable releases in acme/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.", "action_url": "https://github.com/acme/crates-store/settings" }
   ],
   "suggested_slug": "acme",
-  "terms": { "version": "2026-11-01", "url": "https://privatecrates.dev/legal/terms", "accepted": false }
+  "terms": { "version": "2026-12-24", "url": "https://privatecrates.dev/legal/terms", "accepted": false }
 }
 ```
 Only org admins can act; members see the same checklist with `todo` steps `blocked` and a note to ask an admin.
@@ -223,7 +223,7 @@ Once the registry exists, `verifier` is the recommended verifier workflow (SPEC 
 one crate, read from the server's copy of the storage repository's tree. The website offers the workflow while
 `published` is true and `installed` false: before the first publish there is nothing for it to check.
 
-### `POST /api/orgs/{org}/settings` `{"slug": "acme", "accept_terms": "2026-11-01", "allow_manual_publish": false, "billing_email": "billing@acme.example"}`
+### `POST /api/orgs/{org}/settings` `{"slug": "acme", "accept_terms": "2026-12-24", "allow_manual_publish": false, "billing_email": "billing@acme.example"}`
 Admin only. `allow_manual_publish` (optional, default `false`) is the admin's choice of whether crates may also be
 published from developers' machines; it is written to `privatecrates.toml` as the default for every repository.
 Validates the slug (format, reserved), then `accept_terms` (`account::terms_not_accepted` 400), then that the
@@ -238,7 +238,7 @@ request succeeds whatever the trial does: a trial Stripe refused is logged, the 
 `todo`, and `POST /trial` or the next refresh starts it. Without `billing_email` no trial starts here, so a
 `POST /trial` that follows it (as the command line's set-up sends) starts it with its email.
 
-### `POST /api/orgs/{org}/terms` `{"accept_terms": "2026-11-01", "billing_email": "billing@acme.example"}`
+### `POST /api/orgs/{org}/terms` `{"accept_terms": "2026-12-24", "billing_email": "billing@acme.example"}`
 Admin only. For a registry set up before the terms, or before their current version: records the admin's acceptance.
 Accepting again succeeds and records nothing new. Refused with `account::terms_not_accepted` 400 for anything but the
 current version, and `account::not_set_up` 409 if the organisation has no registry (its terms are accepted at set-up).
@@ -252,7 +252,7 @@ shows it still `todo`). Returns the onboarding document.
 
 The `plan` step is `done` when the organisation is free or has an active, trialing or
 past-due subscription; otherwise `todo` with a `detail` saying which action applies. Without the terms accepted that
-is accepting them: "12 members: an admin must accept the PrivateCrates terms, version 2026-11-01, at
+is accepting them: "12 members: an admin must accept the PrivateCrates terms, version 2026-12-24, at
 https://privatecrates.dev/legal/terms, to start your 3-month free trial, no card needed." (or "…, before
 subscribing." for a returning organisation).
 

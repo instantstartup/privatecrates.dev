@@ -8,7 +8,7 @@ availability:
 - It is **free**: no payments are taken, in any environment, until general availability. The planned prices are
   shown as planned, not charged.
 - An organisation admin must **accept the terms** before a registry is created for their organisation. There is one
-  set of terms, version `2026-11-01` (`/legal/terms`), the same with `PREVIEW` on or off: the preview terms that came
+  set of terms, version `2026-12-24` (`/legal/terms`), the same with `PREVIEW` on or off: the preview terms that came
   before them are gone, and nobody but the founder had accepted them, so nothing migrates.
 - It is **open to any GitHub organisation or personal account**.
 
@@ -21,7 +21,7 @@ availability:
   free during the preview").
 - Every organisation's `plan` is `"free"`, with `members` still reported. The onboarding `plan` step is `done`, with
   detail "Free during the private preview."
-- `GET /api/session` gains a top-level `"preview": true` and `"terms": { "version": "2026-11-01", "url":
+- `GET /api/session` gains a top-level `"preview": true` and `"terms": { "version": "2026-12-24", "url":
   "https://{apex}/legal/terms" }`.
 - Publish warnings (trial reminders) are off.
 
@@ -36,7 +36,7 @@ project and region (`DATABASE_URL`), with Railway's backups. It is one of the se
   login), the GitHub user who accepted (id, login), terms version, time, `via` (`website` or `cli`), and the exact
   statement accepted. One row per organisation and version; the first acceptance is kept.
 - **At registry creation:** `POST /api/orgs/{org}/settings` requires `{"slug": "…", "accept_terms":
-  "2026-11-01"}`, the current version, or refuses with `400 account::terms_not_accepted`. The acceptance is
+  "2026-12-24"}`, the current version, or refuses with `400 account::terms_not_accepted`. The acceptance is
   recorded first; if that fails, nothing is created.
 - **For an existing registry** (created before the terms, or when the version changes): `POST
   /api/orgs/{org}/terms` `{"accept_terms": "<current version>"}`, admin only.
@@ -53,7 +53,7 @@ project and region (`DATABASE_URL`), with Railway's backups. It is one of the se
 
 ## 3. Website
 
-- `/legal/terms` is the **Terms of service** (version `2026-11-01`), whatever `PREVIEW` says: plans and prices, the
+- `/legal/terms` is the **Terms of service** (version `2026-12-24`), whatever `PREVIEW` says: plans and prices, the
   no-card trial, billing, cancelling, acceptable use and liability. `PREVIEW` no longer switches the terms; it still
   switches billing, the privacy notice's and the DPA's wording (the DPA is a draft, not yet in force, during the
   preview) and the marketing copy.

@@ -67,7 +67,7 @@ export interface Org {
 
 /** The terms an admin accepts before a registry is created (docs/preview.md §2). */
 export interface Terms {
-	/** e.g. `2026-11-01`: sent back as `accept_terms`. */
+	/** e.g. `2026-12-24`: sent back as `accept_terms`. */
 	version: string;
 	url: string;
 }
