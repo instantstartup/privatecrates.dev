@@ -91,9 +91,11 @@ describe('our own probes fail, upstream healthy: it is ours', () => {
 			cause: 'ours',
 			reasons: [{ kind: 'ours', text: 'Signing in with GitHub fails: our configuration, being fixed' }],
 		});
-		const during = byId(evaluate(refused, upstreams(githubApiIncident('major_outage')))).signin;
+		// Our calls to GitHub failing too, so the incident is a reason and not only a note.
+		const failing = observation({ server: { ...server(counts(100, 60)), signIn: 'refused' } });
+		const during = byId(evaluate(failing, upstreams(githubApiIncident('major_outage')))).signin;
 		expect(during).toMatchObject({ state: 'outage', cause: 'ours' });
-		expect(during.reasons.map((r) => r.kind)).toEqual(['ours', 'upstream']);
+		expect(during.reasons.map((r) => r.kind)).toEqual(['ours', 'upstream', 'api-errors']);
 	});
 
 	it.each([['ok'], ['unknown'], ['absent']] as const)('a sign-in check that is %s changes nothing', (signIn) => {
