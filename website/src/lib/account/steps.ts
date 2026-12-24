@@ -1,6 +1,9 @@
 import type { Plan, Step } from '$lib/api';
 
-/** The immutable releases step's copy, shared by the checklist and the registry view's prompt. */
+/**
+ * The immutable releases step's copy for the checklist and the registry view's prompt. Both show the server's
+ * `detail`, which names the repository, and fall back to this `body` only when there is none.
+ */
 export const IMMUTABLE_RELEASES = {
 	title: 'Turn on immutable releases',
 	body: 'Before your first publish, turn on immutable releases in the storage repository’s Settings → General → Releases, so published versions can never change. PrivateCrates can’t read this setting, so it asks until your first successful publish; until then, a publish with it off is refused and nothing is published.',

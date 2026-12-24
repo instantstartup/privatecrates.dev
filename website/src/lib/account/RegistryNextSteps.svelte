@@ -48,7 +48,7 @@
 {#if immutable?.action_url}
 	<section class="card" aria-labelledby="immutable-{org}">
 		<h3 id="immutable-{org}">Before your first publish: turn on immutable releases</h3>
-		<p>{IMMUTABLE_RELEASES.body}</p>
+		<p>{immutable.detail ?? IMMUTABLE_RELEASES.body}</p>
 		<div class="actions">
 			<a class="btn btn-primary" href={immutable.action_url} target="_blank" rel="noopener">
 				{IMMUTABLE_RELEASES.action}<span class="new-tab" aria-hidden="true">↗</span><span
