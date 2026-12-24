@@ -92,12 +92,12 @@ The set of tenants is derived at start-up and kept current by webhooks (§7). Th
 
 | Environment | Website and account API | Registries | GitHub Apps | Stripe |
 |---|---|---|---|---|
-| dev | `dev.privatecrates.dev` | `{slug}.dev.privatecrates.dev` | separate dev Apps | test mode |
+| dev | `dev.privatecrates.dev` | `{slug}.dev.privatecrates.dev` | separate dev Apps | a sandbox |
 | prod | `privatecrates.dev` | `{slug}.privatecrates.dev` | production Apps | live mode |
 
 The server reads the Stripe key's mode from its prefix and refuses to start with a live key on any domain but
-`privatecrates.dev`, or a test key on it. Dev runs billing on test mode with `PREVIEW=false`, and its account page says
-that no real money is taken; production stays on the preview until general availability.
+`privatecrates.dev`, or a test key on it. Dev runs billing on a Stripe sandbox with `PREVIEW=false`, and its account
+page says that no real money is taken; production stays on the preview until general availability.
 
 One server per environment on Railway serves both: a request for the apex host gets the website (a static SvelteKit
 build) and the account API; a request for `{slug}.{apex}` gets that tenant's registry. Slugs that could be confused

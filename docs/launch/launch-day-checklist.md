@@ -6,6 +6,7 @@ this kit has been posted; every post is done by hand from the files beside this 
 ## Before launch
 
 - [ ] **Every launch blocker in [readiness.md](readiness.md) is resolved.**
+- [ ] In Stripe live mode, the trial-ending reminder email is on ([deploy.md](../deploy.md) §5 step 4).
 - [ ] Production runs the paid launch: the pricing page's heading reads "Free for small teams, never more than $500
       a month", and it shows "3 months free, and no card to start". Every price in this kit matches that page on
       the day. If any differs, the page wins: fix the posts.
