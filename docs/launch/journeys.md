@@ -140,7 +140,8 @@ Paid mode adds no step for an organisation over 5 members: the registry name's f
 and its button reads **Create registry and start 3-month free trial** (`SlugForm.svelte`; test
 `billing::the_settings_take_the_trials_billing_email`; the command line's set-up, test
 `cli_setup::an_admin_starts_the_trial_with_a_billing_email`). If Stripe fails then, the registry exists but answers
-`402` (`Standing::Lapsed` in `billing.rs` `standing`) until the periodic refresh starts the trial (test
+`402` (`Standing::Lapsed` in `billing.rs` `standing`) until the trial starts: the plan step then offers the **Billing
+email** field and **Start 3-month free trial** (`TrialForm.svelte`), and the periodic refresh starts it too (test
 `billing::the_settings_succeed_whatever_the_trial_does`).
 
 **Waits:**
