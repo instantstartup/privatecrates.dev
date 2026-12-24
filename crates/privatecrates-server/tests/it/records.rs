@@ -1,9 +1,12 @@
-//! The Postgres records (terms acceptances) against a real database. Ignored by default: they run with
-//! `DATABASE_URL` set, as CI's `postgres` job does (`cargo test -p privatecrates-server --test records -- --ignored`).
+//! The Postgres records (terms acceptances, provenance verdicts, slug holders) against a real database. Ignored by
+//! default: they run with `DATABASE_URL` set, as CI's `postgres` job does
+//! (`cargo test -p privatecrates-server --test records -- --ignored`).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use privatecrates_server::records::{Acceptance, Postgres, Records, Via};
+use privatecrates_server::records::{
+    Acceptance, HolderChange, Postgres, Records, RecordsError, Via,
+};
 
 fn database() -> Postgres {
     let url = std::env::var("DATABASE_URL").expect("DATABASE_URL is set for these tests");
@@ -102,4 +105,56 @@ async fn verified_provenance_is_remembered_by_fingerprint() {
     // Recording again is a no-op.
     db.record_provenance_verified(&fingerprint).await.unwrap();
     assert!(db.provenance_verified(&fingerprint).await.unwrap());
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn slug_holders_are_set_moved_and_never_shared() {
+    let db = database();
+    db.migrate().await.unwrap();
+    // Organisations and slugs no earlier run used: the database is shared and never cleaned.
+    let org = fresh_org_id();
+    let (a, b, c) = (org, org + 1, org + 2);
+    let slug = |name: &str| format!("{name}-{org}");
+    let hold = |name: &str, org_id| HolderChange {
+        slug: slug(name),
+        org_id,
+    };
+    let held = |pairs: &[(&str, u64)]| {
+        let db = &db;
+        let pairs: Vec<(String, u64)> = pairs.iter().map(|&(n, o)| (slug(n), o)).collect();
+        async move {
+            let holders = db.slug_holders().await.unwrap();
+            for (slug, org_id) in pairs {
+                assert_eq!(holders.get(&slug), Some(&org_id), "{slug}");
+            }
+        }
+    };
+
+    db.set_slug_holders(&[hold("acme", a), hold("globex", b)])
+        .await
+        .unwrap();
+    held(&[("acme", a), ("globex", b)]).await;
+
+    // An organisation's row moves: its old slug is free for another in the same change.
+    db.set_slug_holders(&[hold("acme-2", a), hold("acme", c)])
+        .await
+        .unwrap();
+    held(&[("acme-2", a), ("globex", b), ("acme", c)]).await;
+
+    // A slug another organisation holds is refused, and the changes before it in the batch are not kept.
+    let refused = db
+        .set_slug_holders(&[hold("initech", org + 3), hold("globex", a)])
+        .await;
+    assert!(
+        matches!(refused, Err(RecordsError::SlugHeld)),
+        "{refused:?}"
+    );
+    held(&[("acme-2", a), ("globex", b), ("acme", c)]).await;
+    assert!(
+        !db.slug_holders()
+            .await
+            .unwrap()
+            .contains_key(&slug("initech"))
+    );
 }

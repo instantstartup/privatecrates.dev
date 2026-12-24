@@ -738,6 +738,7 @@ write to each tenant's storage repository, through the storage App.
 |---|---|---|---|
 | `terms_acceptances` | who accepted which version of the terms for which GitHub organisation, and when | yes: GitHub logins and IDs | it is our evidence of the acceptance, and the customer can delete their repository |
 | `provenance_verdicts` | a SHA-256 fingerprint of each version whose provenance was verified, so it is checked once per version | no: the fingerprint names no crate | a verdict found in a repository we write to would vouch for nothing |
+| `slug_holders` | which GitHub organisation holds each registry name, and since when | yes: a GitHub account ID, a person's own for a personal account | the settings in a repository are what its organisation asks for; which organisation has a name can't depend on what another organisation's repository says |
 
 This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`
 mirrors it for the website, and `website/scripts/check-durable-records.js` (run by `pnpm lint`) fails unless this
