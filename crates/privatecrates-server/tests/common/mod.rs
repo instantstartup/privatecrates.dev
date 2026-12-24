@@ -135,7 +135,7 @@ impl Harness {
             session_secret: b"another test secret, long enough for a key".to_vec(),
             website_dir: options.website_dir,
             preview: options.preview,
-            // Terms acceptances are kept in memory.
+            // The durable records are kept in memory.
             database_url: None,
             stripe: stripe.as_ref().map(|s| StripeConfig {
                 api: s.url.parse().unwrap(),

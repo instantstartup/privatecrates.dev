@@ -2,6 +2,12 @@
 	import Seo from '$lib/components/Seo.svelte';
 	import TableScroll from '$lib/components/TableScroll.svelte';
 	import Lighthouse from '$lib/illustrations/Lighthouse.svelte';
+	import { durableRecords, type DurableRecord } from '$lib/trust';
+
+	function describe(record: DurableRecord) {
+		return record.personal ? `${record.what} (personal data)` : record.what;
+	}
+	const stored = durableRecords.map(describe).join('; and ');
 
 	const threats = [
 		[
@@ -40,8 +46,8 @@
 	<li><strong>What we see:</strong> callers’ tokens, and crate bytes in transit while they are published.</li>
 	<li>
 		<strong>What we store durably:</strong> no registry data and no code. Caches only, keyed by hashes of
-		tokens, never tokens. The durable records are each organisation’s acceptance of the
-		<a href="/legal/terms">terms</a> (who accepted, for which organisation, when).
+		tokens, never tokens. The durable records are {stored}. What an acceptance agrees to is in the
+		<a href="/legal/terms">terms</a>.
 	</li>
 	<li>
 		<strong>What we can do:</strong> write to each organisation’s storage repository, through the storage App.

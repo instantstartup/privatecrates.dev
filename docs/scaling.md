@@ -83,7 +83,7 @@ or GitHub's own wait when it is the rate limit), which Cargo waits out and retri
 | Calls signed with the App's JWT | no figure on the page read [G]; the fake applies none | not known | start-up makes one per organisation plus the installation lists' pages: 1,022 at 1,000 organisations (measured). Find the limit before several thousand organisations (§4) |
 | Server memory | about 34 KiB per organisation of 5 developers and 20 crates | measured, growth sizes | 10,000 organisations: about 332 MiB (computed: 10,000 x 34 KiB). Railway's Pro plan allows 24 GB a replica [R2]: 24 GiB / 34 KiB is about 740,000 such organisations (computed). One organisation of 1,000 developers and 5,000 crates: 58 - 33 = 25 MiB (measured, `load_one_large_org`) |
 | Replicas | exactly 1 ([deploy.md §1](deploy.md#1-decisions)) | design | growth is a larger replica, never more of them |
-| Database | one table of terms acceptances (`records.rs`) | code | a row per acceptance. The load test reports no database figure |
+| Database | the durable records of SPEC §10.1 (`records.rs`) | code | a row per acceptance, and one per verified version. The load test reports no database figure |
 | Open files | the server raises its soft limit to the hard limit at start-up and logs both (`open files limit`) | code | the deployed values are read from the server's start-up log and stay out of this repository (§4) |
 | One large organisation | 1,000 developers, 5,000 crates | measured, `load_one_large_org` | start-up 468 ms, memory 58 MiB once started, cold read p99 2.9 ms (measured) |
 

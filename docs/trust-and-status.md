@@ -2,7 +2,8 @@
 
 Plan, 27 September 2026. Companies evaluating PrivateCrates ask three things: what do you hold and who else touches
 it (trust centre), is it working and whose fault is it when it is not (status page), and can we prove what happened
-in our registry (compliance dashboard). We hold no durable customer data, which keeps all three small.
+in our registry (compliance dashboard). We hold no customer registry data, only the few durable records of SPEC §10.1,
+which keeps all three small.
 
 ## 1. Status page: `status.privatecrates.dev`
 

@@ -131,7 +131,7 @@ impl AppState {
             Some(url) => Box::new(Postgres::connect_lazy(url)?),
             None => {
                 log::warn!(
-                    "DATABASE_URL is not set, so terms acceptances are kept in memory and lost at every restart"
+                    "DATABASE_URL is not set, so the durable records (terms acceptances, provenance verdicts) are kept in memory and lost at every restart"
                 );
                 Box::new(Memory::default())
             }

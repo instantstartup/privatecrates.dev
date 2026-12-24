@@ -43,10 +43,10 @@ for CI* the deploy starts only once CI has passed on that commit [R3]. Tags (`vX
 memory and updates them from webhooks; a second replica would miss the webhooks the first received. Do not raise
 the replica count or enable App Sleeping (serverless).
 
-**One small Postgres database per environment, for terms acceptances only.** Everything else the server knows comes
-from GitHub or Stripe and is rebuilt at start-up. The record that an organisation admin accepted the terms
-(docs/preview.md §2) is our evidence, so it cannot live in the customer's storage repository, which they can delete:
-it is kept in Railway Postgres, in the same project and region (§6.3). The `terms_acceptances` table is
+**One small Postgres database per environment, for the durable records listed in SPEC §10.1.** Everything else the
+server knows comes from GitHub or Stripe and is rebuilt at start-up. The record that an organisation admin accepted the
+terms (docs/preview.md §2) is our evidence, so it cannot live in the customer's storage repository, which they can
+delete: it is kept in Railway Postgres, in the same project and region (§6.3). The `terms_acceptances` table is
 **append-only**: the server only inserts (the first acceptance of each version is kept, and a repeat is a no-op) and
 never updates or deletes a row. Deployments refuse to start without `DATABASE_URL`, so that a registry is never
 created without its acceptance recorded.
@@ -246,7 +246,7 @@ Customers, Subscriptions, Checkout Sessions and Customer portal, and read access
 cd <your clone of instantstartup/privatecrates.dev>
 railway init --name privatecrates                 # new project; its first environment is "production"
 railway add --service privatecrates --repo instantstartup/privatecrates.dev
-railway add --database postgres                   # the terms acceptances (§6.3); service "Postgres"
+railway add --database postgres                   # the durable records (SPEC §10.1, §6.3); service "Postgres"
 railway environment new dev --duplicate production
 railway link                                      # choose privatecrates / dev / privatecrates
 ```
@@ -315,8 +315,8 @@ password manager.
 
 The server runs its migrations (embedded in the binary, `crates/privatecrates-server/migrations`) at start-up, so
 there is nothing to run by hand. `DATABASE_URL` is the private-network URL, so the server's queries never leave
-Railway. The only table, `terms_acceptances`, is append-only (§1): nobody should update or delete its rows, not even
-by hand, except to honour a legal obligation, and then with a note of why.
+Railway. Its tables are the durable records of SPEC §10.1. `terms_acceptances` is append-only (§1): nobody should
+update or delete its rows, not even by hand, except to honour a legal obligation, and then with a note of why.
 
 Backups, in each environment's Postgres service → **Backups** [R7][R8]:
 
@@ -343,7 +343,7 @@ secrets must never be logged, committed or shared).
 | Variable | Secret | dev | production | Purpose, source |
 |---|---|---|---|---|
 | `BASE_DOMAIN` | no | `dev.privatecrates.dev` | `privatecrates.dev` | Apex host; tenants are `{slug}.BASE_DOMAIN`. |
-| `DATABASE_URL` | **yes** | `${{Postgres.DATABASE_URL}}` | `${{Postgres.DATABASE_URL}}` | §6.3. A Railway reference to the environment's Postgres; the terms acceptances. Required: the server refuses to start without it (except for local development over `http`). |
+| `DATABASE_URL` | **yes** | `${{Postgres.DATABASE_URL}}` | `${{Postgres.DATABASE_URL}}` | §6.3. A Railway reference to the environment's Postgres; the durable records (SPEC §10.1). Required: the server refuses to start without it (except for local development over `http`). |
 | `REGISTRY_TOKEN_SECRET` | **yes** | generated | generated | §3. Signs `pcr_` tokens; ≥ 32 bytes. |
 | `SESSION_SECRET` | **yes** | generated | generated | §3. Encrypts the `pc_session` cookie. |
 | `WEBHOOK_SECRET` | **yes** | generated | generated | §3. GitHub webhook signatures; set on both Apps. |
@@ -515,7 +515,11 @@ To promote an older commit: `git push origin <sha>:main` (must still be a fast-f
 
 ## 11. Roll back
 
-The service is stateless (all durable state is on GitHub and Stripe), so rolling back is always safe.
+Registry data is on GitHub and billing on Stripe; the server's own durable records (SPEC §10.1) are in Postgres,
+which a rollback leaves as it is. So a rollback is safe as long as the deployment rolled back to knows every migration
+the database has applied. One built before a migration refuses to start (`records::migrate`: sqlx will not run
+against a database holding a migration it lacks), fails its health check, and the current deployment keeps serving.
+To undo a release that added a migration, roll forward with a fix instead.
 
 - **Fastest:** Railway dashboard → the service → *Deployments* → the last good deployment → **⋮ → Rollback**. This
   restores that deployment's image **and its variables** [R3]; deployments older than the plan's retention window
