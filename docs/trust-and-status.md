@@ -62,13 +62,20 @@ The server's own view, with nothing about any customer:
     "latency_ms_p50": 180, "latency_ms_p95": 640,
     "last_error_at": "2026-09-27T14:20:01Z"
   },
-  "stripe": { "configured": true, "requests": 12, "errors": 0 }
+  "stripe": { "configured": true, "requests": 12, "errors": 0 },
+  "sign_in": { "state": "ok", "checked_at": "2026-09-27T14:28:23Z" }
 }
 ```
 
 Counts from a sliding 5-minute window of GitHub (and Stripe) calls made by the server, classified by outcome
 (`ok`, `error`, `rate_limited`; 404s used as "not found" answers count as ok). No organisation names, no URLs, no
 tokens, and not the number of customers.
+
+`sign_in` says whether GitHub accepts the Reader App's client secret, which only the website's sign-in uses: the
+server exchanges a made-up code at start-up, every 15 minutes and on each sign-in, and GitHub's answer tells an
+accepted secret (`ok`) from a refused one (`refused`). `state` is `unknown` until one of those two answers came, and
+`checked_at` is when the last one did; any other outcome, such as GitHub not answering, changes neither. A refused
+secret leaves `/healthz` and the registries as they are.
 
 ## 3. Trust centre: `/trust` (website, public)
 

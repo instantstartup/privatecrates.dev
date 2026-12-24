@@ -25,6 +25,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Response {
         .metrics()
         .map(|m| m.summary())
         .unwrap_or_default();
+    let sign_in = state.sign_in.current();
     let mut response = Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "started_at": rfc3339(Some(state.started_at)),
@@ -42,6 +43,10 @@ async fn status(State(state): State<Arc<AppState>>) -> Response {
             "requests": stripe.requests,
             // Rate limits count as errors: the status page shows no more detail for Stripe.
             "errors": stripe.errors + stripe.rate_limited,
+        },
+        "sign_in": {
+            "state": sign_in.state.as_str(),
+            "checked_at": rfc3339(sign_in.at),
         },
     }))
     .into_response();

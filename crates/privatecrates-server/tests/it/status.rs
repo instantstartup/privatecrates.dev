@@ -1,7 +1,9 @@
 //! `GET /api/status` (docs/trust-and-status.md §2): the server's own view, with nothing about any customer.
 
 use crate::common::{Crate, Harness, Options};
-use serde_json::Value;
+use privatecrates_server::sign_in_check;
+use privatecrates_testkit::READER_CLIENT_SECRET;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn the_status_shows_counts_and_nothing_about_customers() {
@@ -36,7 +38,10 @@ async fn the_status_shows_counts_and_nothing_about_customers() {
         keys.sort();
         keys
     };
-    assert_eq!(keys(&status), ["github", "started_at", "stripe", "version"]);
+    assert_eq!(
+        keys(&status),
+        ["github", "sign_in", "started_at", "stripe", "version"]
+    );
     assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
     assert!(status["started_at"].as_str().unwrap().ends_with('Z'));
 
@@ -69,6 +74,56 @@ async fn the_status_shows_counts_and_nothing_about_customers() {
 
     // Registry hosts do not serve it.
     assert_eq!(h.get("/api/status", None).await.status(), 404);
+}
+
+async fn sign_in_status(h: &Harness) -> Value {
+    let status: Value = h
+        .client
+        .get(h.apex("/api/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    status["sign_in"].clone()
+}
+
+/// Whether GitHub accepts the Reader App's client secret is reported, and a refused one takes down neither
+/// `/healthz` nor the registries.
+#[tokio::test]
+async fn the_status_reports_the_sign_in_secret() {
+    for (secret, state) in [(READER_CLIENT_SECRET, "ok"), ("wrong", "refused")] {
+        let (h, discovered) = Harness::start_prepared(|_, config| {
+            config.reader_client_secret = secret.into();
+        })
+        .await;
+        discovered.unwrap();
+        assert_eq!(
+            sign_in_status(&h).await,
+            json!({ "state": "unknown", "checked_at": null })
+        );
+
+        sign_in_check::check_once(&h.state).await;
+        let sign_in = sign_in_status(&h).await;
+        assert_eq!(sign_in["state"], state, "{secret}");
+        assert!(sign_in["checked_at"].as_str().unwrap().ends_with('Z'));
+        assert!(!sign_in.to_string().contains(secret));
+
+        let health = h.client.get(h.apex("/healthz")).send().await.unwrap();
+        assert_eq!(health.status(), 200);
+        assert_eq!(health.text().await.unwrap(), "ok");
+        assert_eq!(h.get("/index/config.json", None).await.status(), 401);
+    }
+}
+
+/// A sign-in's own code exchange answers the same question: a successful one says the secret is accepted.
+#[tokio::test]
+async fn a_sign_in_records_that_the_secret_is_accepted() {
+    let h = Harness::start().await;
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.sign_in(&token).await;
+    assert_eq!(sign_in_status(&h).await["state"], "ok");
 }
 
 #[tokio::test]
