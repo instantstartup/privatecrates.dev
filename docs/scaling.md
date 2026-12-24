@@ -112,8 +112,9 @@ work, 5 ms per organisation in `load_10000` before start-up was made cheaper, is
 | 300 ms | 38.9 x 300 / 150 = 77.8 ms | 778 s | 120 / 0.0778 = about 1,540 | about 770 |
 
 So the first limit is met at **about 1,500 organisations** if a margin of 2x is kept at 150 ms, and at about 3,000
-with none. These are organisations of 5 developers and 20 crates; how a large organisation moves the figure is not
-measured.
+with none. These are organisations of 5 developers and 20 crates. With GitHub answering at once, one organisation of
+1,000 developers and 5,000 crates starts in 468 ms with 7 GitHub calls, against 0.52 s and 2,404 calls for `load_100`
+(measured, [§1](#one-large-organisation-measured)); its start-up under GitHub's latency is not measured.
 
 [load-test.md](load-test.md#start-up-with-githubs-latency) also has rows measured at 64 organisations, of about 57 ms
 per organisation. The 1,000 row is the one used here, as the larger and the nearer to the limit.
@@ -187,6 +188,7 @@ bounds.
 |---|---|---|
 | Memory, one organisation (5 developers, 20 crates) | 34 KiB = 0.0000324 GB, x 10 | 0.0003 a month |
 | Memory, 10,000 such organisations | 332 MiB = 0.32 GB, x 10 | 3.24 a month |
+| Memory, one organisation of 1,000 developers and 5,000 crates | 58 - 33 = 25 MiB (measured, `load_one_large_org`) = 0.024 GB, x 10 | 0.24 a month |
 | CPU, one cached read | 0.3 ms x 0.0000077 | 0.0000000023 |
 | CPU, one download | 6 ms x 0.0000077 | 0.000000046 |
 | CPU, one 5 MB publish | 180 ms x 0.0000077 | 0.0000014 |
@@ -216,9 +218,10 @@ Against the price (SPEC §2.2: free up to 5 members, then USD 10 a month for eac
 | At the cap, 15 members or more | 100 | about 0.25 | 0.25% |
 
 Publishing 5 MB crates is nearly all of the cost. A free organisation with the example load costs about USD 3 a year,
-so one organisation paying USD 50 a month covers about 200 of them (50 / 0.25). A larger organisation holds more
-memory than the measured shape; even at 100 times the measured 34 KiB it is USD 0.03 a month (computed, the factor
-assumed).
+so one organisation paying USD 50 a month covers about 200 of them (50 / 0.25). An organisation of 1,000
+developers and 5,000 crates holds about 25 MiB, USD 0.24 a month (measured memory, computed cost): about as much as
+the example load's whole cost, so with that load it costs about 0.24 + 0.25 = USD 0.49 a month, 0.5% of the USD 100
+it pays at the cap.
 
 Not in these figures: Stripe's fees, the fixed USD 20 a month of the plan, the dev environment, the status page
 (inside Cloudflare's free allowance, [deploy.md §14.4](deploy.md#144-changes-and-rollback)), and anyone's time.
