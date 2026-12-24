@@ -17,6 +17,25 @@ pub struct FileLimit {
     pub error: Option<std::io::Error>,
 }
 
+impl FileLimit {
+    /// Writes the `open files limit` line: at info, or at warn with the error when the soft limit could not be raised.
+    pub fn log(&self) {
+        let FileLimit {
+            soft_before,
+            soft_after,
+            hard,
+            error,
+        } = self;
+        match error {
+            None => log::info!(soft_before:?, soft_after:?, hard:?; "open files limit"),
+            Some(e) => log::warn!(
+                soft_before:?, soft_after:?, hard:?, error:% = crate::log_chain::LogChain(e);
+                "open files limit"
+            ),
+        }
+    }
+}
+
 /// Raises this process's open-files soft limit as far as [`raised_soft`] allows, and reports the limit as it now
 /// stands. A refusal is returned in [`FileLimit::error`], not as a failure, so the server still starts.
 pub fn raise() -> FileLimit {
