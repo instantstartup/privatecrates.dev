@@ -58,12 +58,11 @@ impl SignInCheck {
         *self.0.lock().expect("no panic while held")
     }
 
-    /// Records what a code exchange at `now` says of the secret. An answer that says nothing of it (GitHub
-    /// unreachable, rate limited, any other error) keeps the last one: the caller logs it.
-    pub fn record<T>(&self, result: &Result<T, GitHubError>, now: u64) {
-        let Some(state) = outcome(result) else {
-            return;
-        };
+    /// Records what a code exchange at `now` says of the secret, and answers it. A refusal is logged here; an answer
+    /// that says nothing of the secret (`None`: GitHub unreachable, rate limited, any other error) keeps the last one,
+    /// and the caller logs it.
+    pub fn record<T>(&self, result: &Result<T, GitHubError>, now: u64) -> Option<SecretState> {
+        let state = outcome(result)?;
         let before = std::mem::replace(
             &mut *self.0.lock().expect("no panic while held"),
             Checked {
@@ -81,6 +80,7 @@ impl SignInCheck {
             }
             _ => {}
         }
+        Some(state)
     }
 }
 
@@ -117,12 +117,11 @@ pub async fn check_once(state: &AppState) {
             &session::callback_url(config),
         )
         .await;
-    if let Err(e) = &result
-        && outcome(&result).is_none()
+    if state.sign_in.record(&result, now_secs()).is_none()
+        && let Err(e) = &result
     {
         log::warn!(error:% = crate::log_chain::LogChain(e); "checking the Reader App's client secret failed");
     }
-    state.sign_in.record(&result, now_secs());
 }
 
 /// Runs `check` forever: at once, then every [`EVERY`].
@@ -221,8 +220,9 @@ mod tests {
                 checked(SecretState::Accepted, 50),
             ),
         ] {
-            check.record(&result, now);
+            let answered = check.record(&result, now);
             assert_eq!(check.current(), after, "{result:?} at {now}");
+            assert_eq!(answered, outcome(&result), "{result:?} at {now}");
         }
     }
 

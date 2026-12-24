@@ -21,11 +21,8 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    AppState,
-    auth::Credential,
-    config::Config,
-    error::ApiError,
-    github::{GitHubError, now_secs},
+    AppState, auth::Credential, config::Config, error::ApiError, github::now_secs,
+    sign_in_check::SecretState,
 };
 
 pub const SESSION_COOKIE: &str = "pc_session";
@@ -268,10 +265,9 @@ pub async fn callback(
             &callback_url(&state.config),
         )
         .await;
-    state.sign_in.record(&exchanged, now_secs());
+    let secret = state.sign_in.record(&exchanged, now_secs());
     let token = exchanged.map_err(|e| {
-        // `record` logged a refused secret.
-        if !matches!(e, GitHubError::ClientSecretRefused) {
+        if secret != Some(SecretState::Refused) {
             log::warn!(error:% = crate::log_chain::LogChain(&e); "sign-in code exchange failed");
         }
         ApiError::SignInFailed
