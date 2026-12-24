@@ -542,13 +542,49 @@ git fetch origin
 git push origin origin/dev:main      # fast-forward only; fails if main has diverged
 ```
 
-Protect `main` in *GitHub → Settings → Rules*: restrict updates to maintainers, block force pushes and deletion,
-and require the CI status checks. Protect `dev` with a ruleset too, since releases are tagged on it (§13): block
-force pushes and deletion, and require a pull request with at least one approving review and the CI status checks,
-so every commit `dev` holds was reviewed and tested. Railway deploys production once CI has passed on the commit (Wait
-for CI). Then run §9 against `https://privatecrates.dev`.
-
 To promote an older commit: `git push origin <sha>:main` (must still be a fast-forward).
+
+The branches are protected by rulesets in *GitHub → Settings → Rules*, none of which anyone bypasses except where
+named:
+
+- **`dev`** (ruleset "dev"): no deletion, no force push, and changes only through a pull request, merged by squash
+  or by merge commit. The pull request needs no approving review on GitHub: lane pull requests are opened, reviewed
+  and merged under one GitHub account, which cannot approve its own, and keel's review rounds and the final review
+  are the review. So every commit `dev` holds came through a pull request, which matters as releases are tagged on
+  it (§13).
+- **`main`** (ruleset "main"): no deletion, no force push, and these CI checks green on the commit pushed:
+  - `Rust, open-source crates (fmt, clippy, test)`
+  - `Rust, server (fmt, clippy, test)`
+  - `Client tools on their minimum Rust (rust-version)`
+  - `Rust, server (Postgres records)`
+  - `Website (check, lint, build)`
+  - `Status page (test, type-check, dry-run deploy)`
+  - `Docker image builds`
+  - `Workflow files (actionlint)`
+
+  The dependency job is left out, as a new advisory can turn it red with no change. A second ruleset, "main
+  updaters", lets only maintainers and admins update `main`. The promotion above passes both: it is a fast-forward
+  to a `dev` commit whose CI already ran on `dev`.
+
+Railway deploys production once CI has passed on the commit (Wait for CI). Then run §9 against
+`https://privatecrates.dev`.
+
+To merge `main` into `dev` by hand, open a pull request from `main` into `dev` and merge it with a merge commit once
+its checks pass.
+
+Dependabot security updates are on. Their pull requests open against `main`, the default branch, where only
+maintainers and admins can merge them; retarget each onto `dev` and land it there.
+
+In an emergency, a repository admin turns a ruleset off, makes the fix, and turns it back on:
+
+```sh
+gh api -X PUT repos/instantstartup/privatecrates.dev/rulesets/<id> -f enforcement=disabled
+# … the fix …
+gh api -X PUT repos/instantstartup/privatecrates.dev/rulesets/<id> -f enforcement=active
+```
+
+`gh api repos/instantstartup/privatecrates.dev/rulesets` lists the ids. The change shows in the ruleset's history
+(*Settings → Rules →* the ruleset *→ History*) and in the organisation's audit log.
 
 ## 11. Roll back
 
@@ -627,9 +663,10 @@ One-time setup:
    `instantstartup`, repository `privatecrates.dev`, workflow `release.yml`, environment `crates-io` [C1].
 3. In GitHub → repository *Settings → Environments*, create `crates-io`; optionally add required reviewers (a manual
    approval before anything is published) and restrict it to tags `v*`.
-4. In *GitHub → Settings → Rules*, add a **tag** ruleset targeting `v*`: restrict creations, updates and deletions
-   to maintainers. Pushing a tag publishes to crates.io, so tagging is the step that needs a maintainer, and with
-   `dev`'s ruleset (§10) only a reviewed commit can be tagged.
+4. In *GitHub → Settings → Rules*, add a **tag** ruleset ("release tags") targeting `v*`: restrict creations,
+   updates and deletions, with maintainers and admins allowed to bypass. Pushing a tag publishes to crates.io, so
+   tagging is the step that needs a maintainer, and with `dev`'s ruleset (§10) only a commit that came through a
+   pull request can be tagged.
 5. Revoke the API token; from now on no crates.io secret exists anywhere.
 
 The workflows the server and website hand out (publish, CI, verifier) install the release named by
