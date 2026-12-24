@@ -26,7 +26,7 @@
 <Seo
 	title={PREVIEW ? 'Data processing agreement (draft)' : 'Data processing agreement'}
 	description={PREVIEW
-		? 'Draft template of the PrivateCrates data processing agreement, for legal review: parties, processing details, subprocessors, security measures, breach notification and deletion.'
+		? 'Draft template of the PrivateCrates data processing agreement, not yet in force: parties, processing details, subprocessors, security measures, breach notification and deletion.'
 		: 'The PrivateCrates data processing agreement: parties, processing details, subprocessors, security measures, breach notification, deletion, and the EU and UK transfer clauses.'}
 	path="/legal/dpa"
 />
@@ -37,11 +37,10 @@
 			<h1>Data processing agreement</h1>
 			<DraftBanner />
 			{#if PREVIEW}
-				<Callout title="A template for legal review">
+				<Callout title="A template">
 					<p>
-						This sets out the structure and the facts of how PrivateCrates processes data. The legal wording
-						and every highlighted gap need review by a lawyer before anyone signs it. The facts it relies on
-						are on the <a href="/trust">trust centre</a>.
+						This sets out the structure and the facts of how PrivateCrates processes data. Nobody signs it
+						while it is a draft. The facts it relies on are on the <a href="/trust">trust centre</a>.
 					</p>
 				</Callout>
 			{:else}

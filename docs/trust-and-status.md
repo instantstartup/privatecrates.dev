@@ -87,7 +87,7 @@ tokens, and not the number of customers.
   target times. Link `status.privatecrates.dev`.
 - **Vulnerability disclosure**: `/.well-known/security.txt` (RFC 9116: `Contact: mailto:security@privatecrates.dev`,
   `Expires`, `Policy`, `Preferred-Languages: en`, `Canonical`), and `/security` policy text.
-- **Documents**: a DPA template (Markdown, clearly a draft for legal review, no invented company details), the
+- **Documents**: a DPA template (Markdown, clearly a draft, no invented company details), the
   subprocessor list, licences.
 
 ## 4. Compliance dashboard (per organisation, on `/account`)

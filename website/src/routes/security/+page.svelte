@@ -33,11 +33,8 @@
 			</p>
 
 			{#if PREVIEW}
-				<Callout title="Draft for review">
-					<p>
-						The safe-harbour wording below has not been reviewed by a lawyer yet, and the response targets are
-						not set. Highlighted items are not decided yet.
-					</p>
+				<Callout title="Draft">
+					<p>The response targets are not set. Highlighted items are not decided yet.</p>
 				</Callout>
 			{/if}
 		</div>
@@ -100,8 +97,7 @@
 			</p>
 			<p>
 				This commitment is given by {COMPANY.name} (company number {COMPANY.number}), which runs
-				PrivateCrates.{#if PREVIEW}{' '}
-					It will be reviewed by a lawyer before general availability.{/if}
+				PrivateCrates.
 			</p>
 
 			<h2 id="report">What to include</h2>

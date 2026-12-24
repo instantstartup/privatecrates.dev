@@ -14,11 +14,6 @@
 	 */
 	const allRoadmap: [string, string, (string | null)?][] = [
 		[
-			'Legal review of the terms, privacy notice and DPA (governed by the law of England and Wales)',
-			'Terms fit for paying customers',
-			null
-		],
-		[
 			'International transfer mechanism (EU SCCs and the UK addendum)',
 			'EU customers’ data processed in the US',
 			null

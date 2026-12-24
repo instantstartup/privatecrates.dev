@@ -45,7 +45,7 @@ export const legalDocuments: LegalDocLink[] = [
 					href: '/legal/dpa',
 					title: 'Data processing agreement',
 					short: 'DPA (draft)',
-					status: 'a template, in draft for legal review, not yet in force during the preview'
+					status: 'a template, in draft, not yet in force during the preview'
 				}
 			]
 		: [

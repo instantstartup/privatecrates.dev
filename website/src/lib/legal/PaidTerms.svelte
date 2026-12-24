@@ -218,10 +218,22 @@
 
 	<h2 id="service">10. The service and support</h2>
 	<p>
-		We provide PrivateCrates with reasonable care and skill, and keep it secure as described on the
-		<a href="/trust">trust centre</a>. Apart from that, and to the extent the law allows, we give no other
-		warranty, guarantee or condition, express or implied: in particular, we do not promise that the service
-		will be uninterrupted or free of errors, or that it suits a particular purpose.
+		What we promise depends on whether your organisation pays. The part that applies to a claim is the one
+		that applied when the event the claim is about happened. An organisation that starts or stops paying moves
+		to the other part from that day.
+	</p>
+	<p>
+		<strong>While you pay nothing</strong> (a personal account, an organisation with {FREE_MEMBER_LIMIT} members
+		or fewer, a free trial, or any other time we charge you nothing), we provide PrivateCrates “as is” and “as available”,
+		and you use it at your own risk. To the fullest extent the law allows, we give no warranty, guarantee or condition
+		of any kind, express, implied or statutory, including of satisfactory quality, fitness for a particular purpose,
+		title and non-infringement. We do not promise that the service will be uninterrupted, secure or free of errors.
+	</p>
+	<p>
+		<strong>While you pay</strong>, we provide PrivateCrates with reasonable care and skill, and keep it
+		secure as described on the <a href="/trust">trust centre</a>. Apart from that, and to the extent the law
+		allows, we give no other warranty, guarantee or condition, express or implied: in particular, we do not
+		promise that the service will be uninterrupted or free of errors, or that it suits a particular purpose.
 	</p>
 	<p>
 		There is no service level agreement. We post incidents on the <a href={STATUS_URL}>status page</a> and fix
@@ -267,11 +279,16 @@
 			changed or compromised;
 		</li>
 		<li>
-			our total liability to your organisation for everything arising out of or in connection with these terms
-			or PrivateCrates, in any 12 months, is limited to the greater of the amount your organisation paid us in
-			the 12 months before the claim and US$100.
+			<strong>while you pay nothing,</strong> we are not liable for any loss or damage arising from PrivateCrates
+			or your use of it, however it arises, including in negligence;
+		</li>
+		<li>
+			<strong>while you pay,</strong> our total liability to your organisation for everything arising out of or
+			in connection with these terms or PrivateCrates is limited to the amount your organisation paid us in the
+			12 months before the event the claim is about.
 		</li>
 	</ul>
+	<p>Section 10 says which of these applies to a claim.</p>
 	<p>
 		Nothing in these terms limits liability that the law does not allow to be limited, such as liability for
 		death or personal injury caused by negligence, or for fraud.

@@ -38,6 +38,13 @@
 					refund part-months, but we do refund billing errors.
 				</li>
 				<li>
+					<strong>Free use is as is.</strong> While you pay nothing, there is no warranty and we accept no liability.
+				</li>
+				<li>
+					<strong>Paid use is capped.</strong> Our liability is limited to what your organisation paid us in the
+					12 months before the event.
+				</li>
+				<li>
 					<strong>Built on GitHub and others.</strong> When a service we depend on fails, PrivateCrates may too.
 				</li>
 				<li>
