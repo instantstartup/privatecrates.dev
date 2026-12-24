@@ -55,7 +55,9 @@ ORG=pc-launch-check
       terms version and links to the paid terms; the registry is created; `crates-store` gets a commit of
       `privatecrates.toml`, by the storage App, marked **Verified**. The checklist's last step, and then the registry
       view, say "Before your first publish: turn on immutable releases"; use the link and turn it on in
-      *Settings → General → Releases*. **Expect:** the prompt stays until the first publish (section 3).
+      *Settings → General → Releases*. **Expect:** the prompt stays until the first publish (section 3). On dev
+      (0.1), the form also asks for a **Billing email**, and its button reads "Create registry and start 3-month
+      free trial": enter an email you can read; the trial is checked in section 6.
 - [ ] 2.6 At 390 px wide, reload `$A/account`. **Expect:** the checklist and the registry panel fit the screen
       (PC-10).
 - [ ] 2.7 `curl -fsS -H "Authorization: $(gh auth token)" https://<slug>.<apex>/index/config.json`, where `<apex>` is
@@ -101,9 +103,8 @@ On dev, with `FREE_MEMBER_LIMIT=0` (0.1), the organisation is billable. On produ
 an organisation of more than 5 members; otherwise, check only that the checklist lists no plan step and the registry
 panel says "n of 5 members, so `$ORG` is on the free plan".
 
-- [ ] 6.1 Account page → the plan step. **Expect:** a **Billing email** field and a button to start the free trial,
-      with no card asked for. Enter an email you can read and start the trial. **Expect:** the plan step leaves the
-      checklist, and the registry panel reads as a trial with the days left and the price after it.
+- [ ] 6.1 The trial started with the registry (2.5), with no card asked for. **Expect:** the checklist lists no plan
+      step, and the registry panel reads as a trial with the days left and the price after it.
 - [ ] 6.2 In the Stripe Dashboard (test mode on dev), *Customers*. **Expect:** a customer named after `$ORG` with your
       email, and a subscription in **trialing**, with quantity equal to the billed members.
 - [ ] 6.3 **Add a card** opens the Stripe portal. On dev, add `4242 4242 4242 4242`, any future expiry, any CVC.
