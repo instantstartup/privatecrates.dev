@@ -41,7 +41,7 @@
 			orgs.map((o) => o.login)
 		)
 	);
-	/** GitHub sent the admin back here from an App's install or settings page. */
+	/** GitHub sent the admin back here from an App's install page. */
 	const backFromGitHub = $derived(params.has('setup_action'));
 	const selected = $derived(orgs.find((o) => o.login === selectedLogin) ?? null);
 	const installUrl = $derived(session?.install_url ?? null);

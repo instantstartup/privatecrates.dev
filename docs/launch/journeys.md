@@ -18,10 +18,11 @@ there is no billing control on any page. Where a journey differs once it is off,
 
 What the walk found, one line each, with the code or page that shows it; each is detailed in its journey below.
 
-1. **The website's checklist never checks immutable releases**, so the first publish fails with
-   `publish::immutable_releases_disabled` (424), whose message says how to fix it. The storage-repository step is
-   done once `crates-store` exists (`storage_repo_step` in `account.rs`); `cargo privatecrates setup` does check, with
-   `gh`. Stops the first publish until an admin turns the setting on.
+1. **The website can't check immutable releases**: the checklist asks for them last, and the registry view asks
+   again with the link, but the step stays `unchecked` until the first publish (`immutable_releases_step` in
+   `account.rs`). A first publish with the setting off fails with `publish::immutable_releases_disabled` (424), whose
+   message says how to fix it; `cargo privatecrates setup` does check, with `gh`. Stops the first publish until an
+   admin turns the setting on.
 2. **An unparseable `privatecrates.toml`** leaves the registry unusable with no pointer to the cause: the checklist
    says only "invalid, or its registry name is taken" (`onboarding_doc`), and every request answers
    `registry::internal`, "internal error; please try again. If it keeps failing, see https://status.privatecrates.dev"
@@ -108,9 +109,9 @@ server's `onboarding_doc` (`crates/privatecrates-server/src/account.rs`), six st
 `storage_repo`, `storage_app` (`account/storage_step.rs`), `settings`, `plan`, `immutable_releases`. The App install
 buttons open GitHub in the same tab, and GitHub sends the person back to `/account` with the organisation as `state`,
 which selects it (`selection.ts`); the checklist then scrolls to its current step and focuses its button. The
-new-repository button opens a new tab, as GitHub sends no one back from that form; when the person comes back to
-the tab the checklist reloads itself (`visibilitychange` in `Checklist.svelte`). **I've done this: check again** does
-the same by hand.
+new-repository button, and the storage App's installation-settings button shown when it sees the wrong repositories,
+open a new tab, as GitHub sends no one back from those pages; when the person comes back to the tab the checklist
+reloads itself (`visibilitychange` in `Checklist.svelte`). **I've done this: check again** does the same by hand.
 
 For an organisation of 5 or fewer members, as admin (a GitHub organisation owner), with one organisation:
 

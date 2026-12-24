@@ -201,8 +201,10 @@ needed only before the first publish; the registry view repeats it until then.
 
 Every App install `action_url` (`reader_app`, and `storage_app` when it installs) carries `state={login}`. GitHub hands
 `state` back to the App's setup URL, `/account`, which selects that organisation as it does `?org=` (`org` wins; a
-`state` naming no organisation in the session is ignored). These links open in the same tab; `storage_repo`'s, GitHub's
-new-repository form, sends no one back, so it opens a new one.
+`state` naming no organisation in the session is ignored). These links open in the same tab. GitHub sends no one back
+from `storage_repo`'s link (its new-repository form) or from `storage_app`'s when it has a `warning` (the
+installation's settings: the Apps don't ask to be sent back on an update), so those open a new tab, and the checklist
+reads the document again when the admin comes back to it.
 
 A step may carry a `warning`: something set up wrongly that the admin must change, shown prominently above its
 `detail`. Only `storage_app` sets one, when the storage App is installed but sees no repository or more than one (it

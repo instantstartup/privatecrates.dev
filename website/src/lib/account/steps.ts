@@ -18,6 +18,16 @@ export function allDone(doc: { steps: Pick<Step, 'status'>[] }): boolean {
 }
 
 /**
+ * Whether a step's GitHub link opens in a new tab. App installs open in this tab: GitHub sends the admin back to
+ * /account with the organisation as `state`. GitHub sends no one back from its new-repository form, nor from an
+ * installation's settings (the storage App's link when it has a warning; the Apps don't ask to be sent back on an
+ * update), so those open in a new tab and the checklist checks again when the admin returns to it.
+ */
+export function opensNewTab(step: Pick<Step, 'id' | 'warning'>): boolean {
+	return step.id === 'storage_repo' || (step.id === 'storage_app' && !!step.warning);
+}
+
+/**
  * The setup steps the checklist lists, in order. A done plan step asks nothing of the admin (free, personal, the
  * preview, a trial or paid), so it is left out; past due asks for a card, so it stays. The agent prompt is given
  * every step, not these.

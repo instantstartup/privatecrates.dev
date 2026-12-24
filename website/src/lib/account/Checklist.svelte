@@ -18,7 +18,7 @@
 	import ErrorNotice from './ErrorNotice.svelte';
 	import { baseDomain, plural } from './format';
 	import SlugForm from './SlugForm.svelte';
-	import { isPlanStep, listedSteps, stepComplete } from './steps';
+	import { isPlanStep, listedSteps, opensNewTab, stepComplete } from './steps';
 	import TrialForm from './TrialForm.svelte';
 
 	interface Props {
@@ -181,10 +181,6 @@
 	// Steps PrivateCrates cannot check hold nothing back, so the registry opens with them still unticked.
 	const complete = $derived(shown.every(stepComplete));
 
-	// The App links open in this tab, and GitHub sends the admin back to /account with the organisation as `state`.
-	// GitHub's new-repository form sends no one back, so the storage repository step opens in a new tab and this one
-	// checks again when the admin returns to it.
-	const opensNewTab = (step: Step) => step.id === 'storage_repo';
 	let awaitingGitHub = $state(false);
 
 	// Back from GitHub: put the admin at the step that is next. Once, as the checklist appears; never a redirect on to
