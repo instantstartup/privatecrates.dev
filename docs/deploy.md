@@ -239,6 +239,24 @@ portal.
 For the server's key you may use a restricted key (`rk_…`) instead of the secret key: it needs write access to
 Customers, Subscriptions, Checkout Sessions and Customer portal, and read access to Prices and Products.
 
+The server reads the key's mode from its prefix and refuses to start with a key of the wrong mode for its
+`BASE_DOMAIN`: a live key (`sk_live_…`, `rk_live_…`) only on `privatecrates.dev`, a test key (`sk_test_…`,
+`rk_test_…`) on every other domain. A deploy with the wrong key fails its health check, and the running deploy keeps
+serving.
+
+### 5.1 Dev runs on Stripe's test mode
+
+Dev runs billing all the time, on Stripe's test mode: `PREVIEW=false`, with a restricted `rk_test_…` key holding the
+rights above. Production stays on the preview (`PREVIEW=true`, no Stripe variables) until general availability. On
+dev, `PREVIEW=false` means:
+
+- Organisations above `FREE_MEMBER_LIMIT` members get the no-card trial, and the setup form asks for a billing email.
+- The account page shows prices and subscription controls, under a notice that billing uses Stripe's test mode, no
+  real money is taken, and which test card to pay with (`4242 4242 4242 4242`, any future date, any CVC).
+- `/api/status` reports Stripe as configured, and the status page judges dev's Billing component from it.
+- The static pages (home, pricing, legal) keep their preview wording: `PREVIEW` in `website/src/lib/site.ts` is a
+  build constant, the same for both environments, and only production's switch-over changes it.
+
 ## 6. Railway
 
 ### 6.1 Project, service and environments
@@ -370,7 +388,7 @@ Leave these unset (the defaults are right for both environments):
 | `PUBLIC_SCHEME` | `https` | `http` only for local testing. |
 | `GITHUB_API_URL`, `GITHUB_WEB_URL` | `https://api.github.com`, `https://github.com` | Tests point these at a fake. |
 | `STRIPE_API_URL` | Stripe's API | Tests point this at a fake. |
-| `PREVIEW` | `true` | The preview (docs/preview.md): free for everyone, billing off whatever Stripe configuration is set. `false` from general availability. |
+| `PREVIEW` | `true` | The preview (docs/preview.md): free for everyone, billing off whatever Stripe configuration is set. Dev sets `false`, billing on Stripe's test mode (§5.1); production keeps `true` until general availability. |
 | `NEW_REGISTRIES_PAUSED` | `false` | `true` stops new registries being set up: the settings step (the account page and `cargo privatecrates setup --slug`) answers `account::new_registries_paused`, and the setup page says new registries are paused. Existing registries are unaffected: they keep serving, publishing, and their admins keep the account page. Turn it on with `railway variable set -e $E -s $S NEW_REGISTRIES_PAUSED=true`, which redeploys; `false` turns it off the same way. |
 | `TELEMETRY_CONFIG` | built in | A YAML file for apollo-opentelemetry that replaces the built-in configuration (`crates/privatecrates-server/src/telemetry.yaml`: JSON logs to standard output, at most 20 a second). Use it to export logs, spans and metrics over OTLP. |
 | `GRAFANA_CLOUD_INSTANCE_ID`, `GRAFANA_CLOUD_API_KEY`, `GRAFANA_CLOUD_OTLP_ENDPOINT` | none | With the API key set (a sealed variable), logs, request spans and metrics also go to Grafana Cloud (`telemetry-grafana-cloud.yaml`). The endpoint is the stack's OTLP gateway, e.g. `https://otlp-gateway-prod-eu-west-2.grafana.net/otlp`. Neither environment sets them today. Setting them sends logs, which hold personal data (GitHub ids), to Grafana Labs, a new subprocessor: name it in `website/src/lib/trust.ts`, /trust, /legal/privacy and /legal/dpa first, before the variables are set. |
