@@ -304,7 +304,7 @@ the domains to it; the image defaults to 8080.
 Duplicating production gives dev its own Postgres, with its own data. In a project whose environments already exist,
 run `railway add --database postgres` in each (`railway link` to the environment first). Put each environment's
 Postgres service in `europe-west4`. In production that is the server's region; dev's server runs in `us-east4`, so
-dev's queries to its database cross the Atlantic.
+dev's queries to its database cross the Atlantic. Then turn on its backups and read them back (§6.3).
 
 Connect production's source only once its variables are set (§6.2), or its first deploy fails to start. The
 Railway CLI's `service source connect` sets the source for every environment at once; set per-environment branches
@@ -353,25 +353,69 @@ update or delete its rows, not even by hand, except to honour a legal obligation
 
 Backups, in each environment's Postgres service → **Backups** [R7][R8]:
 
-- Turn on the **Daily** (kept 6 days), **Weekly** (kept about a month) and **Monthly** (kept about 3 months)
-  schedules; several can run at once, and a backup can also be taken by hand, for instance before a migration [R7].
-  They are incremental, copy-on-write snapshots, billed like volume storage for the data they alone hold [R7].
+- The **Daily** (kept 6 days), **Weekly** (kept 27 days) and **Monthly** (kept 89 days) schedules are on in dev and
+  in production since 2026-12-24. Several can run at once, and a backup can also be taken by hand, for instance
+  before a migration [R7]. They are incremental, copy-on-write snapshots, billed like volume storage for the data
+  they alone hold [R7]. To read them back, open the environment's Postgres service, then **Backups**: it lists each
+  schedule with its retention, and each backup with its date and when it expires. Setting up a new environment
+  includes turning the three schedules on and reading them back there.
 - A backup restores only into the same project and environment, restoring removes the backups newer than it, and
   **wiping the volume deletes every backup** [R7][R8]. So in production, also keep an offsite logical dump from time
-  to time (the only copy that survives deleting the project [R8]), in the password manager's secure file storage:
+  to time (the only copy that survives deleting the project [R8]), in the password manager's secure file storage.
 
-  ```sh
-  railway link                                   # privatecrates / production / Postgres
-  railway connect postgres --tunnel-only         # prints a local connection; in another terminal:
-  pg_dump "<the tunnel's URL>" --format=custom --no-owner --file=terms-$(date +%F).dump
-  ```
+  Neither database has a public address: each is reached only inside Railway or through Railway's SSH. Run
+  `pg_dump`, `pg_restore` and `psql` inside the Postgres service's own container, whose tools match the server's
+  version, and bring the dump out through the SSH session:
 
-  If `railway connect` cannot open its tunnel, run `pg_dump` (and `pg_restore` and `psql`) inside the Postgres
-  service's own container over Railway's SSH, so that the tools match the server's version, and bring the dump out
-  through that session.
+  1. Make a key for the job and add its public half to the Railway account. Adding or removing a key asks for the
+     account's second factor if it is on.
 
-- Try a restore into a scratch database once, so that it is known to work before it is needed [R8]; it was tried on
-  dev on 2026-12-24 ([readiness.md](launch/readiness.md#launch-proofs)).
+     ```sh
+     ssh-keygen -t ed25519 -f <job key>          # add <job key>.pub to the Railway account
+     ```
+
+  2. SSH to the Postgres service, offering only that key, at the address Railway gives for the service's SSH:
+
+     ```sh
+     ssh -o IdentitiesOnly=yes -i <job key> <the address Railway gives for the service's SSH>
+     ```
+
+  3. Inside the container, dump the database to a file:
+
+     ```sh
+     pg_dump --format=custom --no-owner --dbname="$DATABASE_URL" --file=/tmp/terms-$(date +%F).dump
+     ```
+
+  4. Bring the file out through the session, then delete it from the container:
+
+     ```sh
+     ssh -o IdentitiesOnly=yes -i <job key> <the address Railway gives for the service's SSH> \
+       cat /tmp/terms-$(date +%F).dump > terms-$(date +%F).dump
+     ```
+
+  5. Remove the key from the Railway account and delete both halves from the machine.
+
+  `railway connect postgres --tunnel-only` failed every time it was tried for this, so the SSH route is the one to
+  use.
+
+- Try a restore into a scratch database, so that it is known to work before it is needed [R8]. Inside the
+  container, with a dump made as above:
+
+  1. Create the scratch database: `psql "$DATABASE_URL" -c 'create database restore_trial'`.
+  2. Restore into it: `pg_restore --no-owner --dbname="${DATABASE_URL%/*}/restore_trial" /tmp/terms-<date>.dump`.
+  3. For each table, run on the original and on the copy, and compare:
+
+     ```sql
+     select count(*) from <table>;
+     select md5(coalesce(string_agg(t::text, '' order by t::text), '')) from <table> t;
+     ```
+
+  4. Drop the copy with `psql "$DATABASE_URL" -c 'drop database restore_trial'`. The drop must name
+     `restore_trial`, never `railway`, which is the live database. Then delete the dump file.
+
+  Run on dev on 2026-12-24 ([readiness.md](launch/readiness.md#launch-proofs)): every table (`_sqlx_migrations`,
+  `provenance_verdicts`, `terms_acceptances`) had the same row count and checksum in the copy as in the original.
+  The database was about 7.8 MB; the dump took about 1.4 s and the restore about 1.6 s.
 
 ## 7. Environment variables
 
