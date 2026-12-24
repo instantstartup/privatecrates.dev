@@ -41,6 +41,7 @@ header included; the rows of several runs paste together under one header.
 | `load_10000` | 10,000 | 5 | 20 | no |
 | `load_one_large_org` | 1 | 1,000 | 5,000 | no |
 | `startup_64_with_latency` | 64 | 5 | 20 | yes |
+| `startup_64_with_github_latency` | 64 | 5 | 20 | no |
 | `startup_1000_with_latency` | 1,000 | 5 | 20 | no |
 
 The large sizes take memory and minutes: run them on a machine with room to spare, and one at a time.
@@ -155,11 +156,18 @@ server restarts or a webhook clears it, and a download link `DOWNLOAD_URL_TTL` (
 ## Start-up with GitHub's latency
 
 The fake answers at once, so the growth sizes above time the server's own work, not how long a deploy waits on GitHub.
-The `startup_*_with_latency` tests slow every fake GitHub call to 150 ms (GitHub's REST API answers in roughly 100 to
-300 ms at the median) and time the first discovery alone. Their row gives the most calls to
-`/installation/repositories` and to `/app/` answered at once, the start-up, its share per organisation, and the
-GitHub and App calls. `startup_64_with_latency` holds its calls exactly (1,538, of which 66 are App calls: one token
-mint per organisation and one page of each installation list); its time is printed, never asserted.
+The `startup_*` tests slow every fake GitHub call and time the first discovery alone. Their row gives the latency,
+the most calls to `/installation/repositories` and to `/app/` answered at once, the start-up, its share per
+organisation, and the GitHub and App calls. `startup_1000_with_latency` and `startup_64_with_github_latency` slow each
+call to 150 ms (GitHub's REST API answers in roughly 100 to 300 ms at the median). `startup_64_with_latency`, in the
+suite, slows each to 20 ms: the counts depend on which calls overlap, as concurrent misses merge, and a round's calls
+all overlap at 20 ms as they do at 150 ms, so it runs in about a second rather than eight. Both 64-organisation tests
+hold the calls exactly (1,538, of which 66 are App calls: one token mint per organisation and one page of each
+installation list); their time is printed, never asserted. To time start-up at GitHub's latency:
+
+```sh
+cargo nextest run --test load --run-ignored only startup_64_with_github_latency --no-capture
+```
 
 Measured at 64 organisations while choosing the two bounds (`APP_CALL_CONCURRENCY` in `github.rs`,
 `TENANT_CONCURRENCY` in `tenant.rs`):
