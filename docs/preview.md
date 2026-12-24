@@ -80,13 +80,12 @@ project and region (`DATABASE_URL`), with Railway's backups. It is one of the se
 | # | Item | Why |
 |---|---|---|
 | 1 | Form a company; publish its name, number and address (done: INSTANTSTARTUP LTD, named on the site 7 October 2026) | The operator for terms, DPA and billing |
-| 2 | Legal review of the terms, privacy notice and DPA (governing law: England and Wales, decided 28 September 2026) | Terms fit for paying customers |
-| 3 | International transfer mechanism (EU SCCs and the UK addendum) | EU customers' data processed in the US |
-| 4 | Turn on billing (Stripe live mode), with at least 30 days' notice to existing organisations | Revenue |
-| 5 | Incident commitments: time to first status update, breach notification deadline (72 hours) | Enterprise reviews ask |
-| 6 | Security response targets by severity; a PGP key or other encrypted channel | Disclosure policy completeness |
-| 7 | App keys and the token-signing key in a KMS | Least exposure of the most sensitive keys |
-| 8 | Independent penetration test, with a summary on the trust centre | Evidence for reviewers |
-| 9 | SOC 2 Type I, then Type II | The usual enterprise gate |
+| 2 | International transfer mechanism (EU SCCs and the UK addendum) | EU customers' data processed in the US |
+| 3 | Turn on billing (Stripe live mode), with at least 30 days' notice to existing organisations | Revenue |
+| 4 | Incident commitments: time to first status update, breach notification deadline (72 hours) | Enterprise reviews ask |
+| 5 | Security response targets by severity; a PGP key or other encrypted channel | Disclosure policy completeness |
+| 6 | App keys and the token-signing key in a KMS | Least exposure of the most sensitive keys |
+| 7 | Independent penetration test, with a summary on the trust centre | Evidence for reviewers |
+| 8 | SOC 2 Type I, then Type II | The usual enterprise gate |
 
 The trust centre shows this roadmap publicly, with "2027, subject to demand".

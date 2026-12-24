@@ -19,16 +19,15 @@ so these numbers name different tickets there: don't look them up in it.
 
 | Key | What | Kind | State |
 |---|---|---|---|
-| PC-29 | Paid legal pages: paid terms, a refunds and cancellation page, privacy naming Stripe, the DPA in force | code (text), then the founder's legal review in PC-32 | done: #34 (aa629f6); the legal review stays in PC-32 |
+| PC-29 | Paid legal pages: paid terms, a refunds and cancellation page, privacy naming Stripe, the DPA in force | code (text) | done: #34 (aa629f6); launched without a solicitor's review, the founder's decision of 24 December 2026 (founder-steps.md §5) |
 | PC-30 | Turn `PREVIEW` off: a paid terms version, a terms check on trial, checkout and portal, and paid copy everywhere the preview is still mentioned | code; needs PC-29 | done: #35 (c90696c), #43 (5df443d); production still sets `PREVIEW=false` in PC-32 |
-| PC-32 | Founder pre-launch steps: Stripe live mode, production environment, legal review, ICO fee, notice to existing orgs | founder, outside the code | open: every step in founder-steps.md, including company details on Stripe invoices (§2.3), the legal review (§5) and the switch-over (§6) |
+| PC-32 | Founder pre-launch steps: Stripe live mode, production environment, ICO fee, notice to existing orgs | founder, outside the code | open: every step in founder-steps.md, including company details on Stripe invoices (§2.3) and the switch-over (§6) |
 | PC-31 | Billing address, tax ID and optional Stripe automatic tax; prices shown "excl. tax" when taxed | code; **blocks only if** the founder decides to charge tax from day one (founder-steps.md §3) | open: `billing.rs` sends no tax fields yet; waits on the founder's decision in founder-steps.md §3 |
 
 The code blockers PC-29 and PC-30 are merged. What is left, in order: PC-32's check that there are no existing
-organisations to tell (founder-steps.md §4; the preview terms are gone, PC-33), the founder's legal review of the
-terms, privacy notice, refunds page and DPA (§5), and PC-31 if the founder decides to charge tax from day one (§3);
-then the switch-over (live Stripe keys and `PREVIEW=false` in production, §6), and then the live run in
-[walkthrough.md](walkthrough.md).
+organisations to tell (founder-steps.md §4; the preview terms are gone, PC-33), and PC-31 if the founder decides to
+charge tax from day one (§3); then the switch-over (live Stripe keys and `PREVIEW=false` in production, §6), and then
+the live run in [walkthrough.md](walkthrough.md).
 
 ## Findings by area
 
@@ -56,7 +55,7 @@ not needed for launch).
 | Terms of service for a paid service | ready | `legal/terms` is the terms of service, the only terms (PC-29, PC-33) | PC-29 |
 | Refund and cancellation page | ready | `website/src/routes/legal/refunds/+page.svelte` (`/legal/refunds`, `REFUNDS_DOC` in `website/src/lib/legal/docs.ts`): billed monthly in advance, no refund for part of a month, member changes billed from the next invoice without proration, billing errors refunded. `website/src/lib/legal/PaidTerms.svelte` §7 "Cancelling and refunds" and the pricing FAQ "Do you refund part of a month?" say the same. The trust page and the DPA no longer promise a prorated refund. This matches the portal's cancel at period end (`stripe-setup.sh`) and `sync_quantity`'s `proration_behavior=none` (`billing.rs`; test `billing::growing_past_the_limit_starts_the_trial`) | PC-29 |
 | Privacy notice | ready | `website/src/routes/legal/privacy/+page.svelte` names Stripe as processor of billing data (the billing email, card details entered on Stripe's pages, billing address and tax ID), keeps billing records at Stripe for as long as tax law requires, and covers Stripe's transfers by the EU SCCs and the UK Addendum or the Data Privacy Framework | PC-29 |
-| DPA | ready (text); in force once production sets `PREVIEW=false` after the founder's legal review (founder-steps.md §5) | `website/src/routes/legal/dpa/+page.svelte`: the draft wording and `DraftBanner` (`website/src/lib/components/DraftBanner.svelte`) show only `{#if PREVIEW}`; with `PREVIEW` false, §8 "International transfers" incorporates the EU SCCs (Decision 2021/914, Module 2) and the UK International Data Transfer Addendum | PC-29, PC-32 |
+| DPA | ready (text); in force once production sets `PREVIEW=false` | `website/src/routes/legal/dpa/+page.svelte`: the draft wording and `DraftBanner` (`website/src/lib/components/DraftBanner.svelte`) show only `{#if PREVIEW}`; with `PREVIEW` false, §8 "International transfers" incorporates the EU SCCs (Decision 2021/914, Module 2) and the UK International Data Transfer Addendum | PC-29, PC-32 |
 | Pricing page | ready (copy) | `website/src/routes/pricing/+page.svelte` has a paid branch with an FAQ on growth, trial end, cancelling, failed payment and who manages billing. Its "unlimited users" means there is no cap on users (the price stops at USD 100: 10 billed members, reached at 15 members), which is consistent with per-member pricing | — |
 | Tax: prices, invoices, VAT/sales tax | **blocker if taxed** | `billing.rs` sends no `automatic_tax`, `billing_address_collection` or `tax_id_collection`; the pricing page says nothing about tax | PC-31 |
 | Failed-payment and trial-ending emails | not blocking | `invoice.*` webhooks are ignored; the emails are Stripe's, turned on by hand (founder-steps.md §2.4). Automatic-trial customers have no email until an admin enters one, so the cargo publish warning is their only reminder: `publish.rs` `trial_reminder` warns on every publish while a trial or grace period has no card (test `billing::every_publish_warns_while_a_trial_has_no_card`) | — |

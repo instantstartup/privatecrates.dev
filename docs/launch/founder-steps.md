@@ -8,8 +8,8 @@ Ticket numbers PC-10 to PC-51 in this document are from an earlier tracker. The 
 so these numbers name different tickets there: don't look them up in it.
 
 The code blockers (PC-29 legal pages, PC-30 `PREVIEW` off, and PC-31 tax if needed) must be merged before §6, the
-switch-over. The notice to existing organisations (§4) must have run out and the legal review (§5) be done before it
-too: billing never starts before the notice period ends.
+switch-over. The notice to existing organisations (§4) must have run out before it too: billing never starts before
+the notice period ends.
 
 ## 1. The legal entity
 
@@ -130,22 +130,22 @@ an admin accepting them starts its trial.
    organisation is owed the 30 days' notice the preview terms promised before this deploys.
 2. [ ] Accept version `2026-11-01` for your own organisation from the account page.
 
-## 5. Legal review
+## 5. The legal pages
 
-- [ ] Have a solicitor review the PC-29 pages before `PREVIEW=false` (§6): the paid terms, the refund and
-      cancellation page, the privacy notice, the DPA (with the SCCs and the UK addendum) and the safe harbour in
-      the vulnerability disclosure policy (`/security`, which drops its "not reviewed by a lawyer" note in paid
-      mode). In particular, they
-      should settle the refund promise: the trust page and DPA promise a "prorated refund of anything prepaid", but
-      Stripe cancels at period end without one (readiness.md, "Refund and cancellation page").
-- [ ] Consumer rules: the terms should say the service is for businesses. If consumers can subscribe, UK
+The founder decided on 24 December 2026 to launch without a solicitor's review of the legal pages. It does not hold
+the switch-over (§6) back. The terms say free use is "as is" with no liability, and cap paid use's liability at what
+the organisation paid in the 12 months before the event.
+
+- [ ] Check the refund promise reads the same everywhere: Stripe cancels at period end without a prorated refund
+      (readiness.md, "Refund and cancellation page").
+- [ ] Consumer rules: the terms say the service is for businesses (section 2). If consumers can subscribe, UK
       consumer law adds a 14-day cancellation right for digital services, with conditions
-      (<https://www.gov.uk/accepting-returns-and-giving-refunds>). Ask the solicitor whether that applies.
+      (<https://www.gov.uk/accepting-returns-and-giving-refunds>).
 
 ## 6. Production environment (the switch-over)
 
 Only after all of these: PC-29 and PC-30 are merged and deployed to production with `PREVIEW` still true; §2 is
-done; §4's notice period has run out (or §4 step 1 found no organisations); and §5's legal review is done.
+done; and §4's notice period has run out (or §4 step 1 found no organisations).
 
 - [ ] Set the live Stripe variables on the production service (docs/deploy.md §6.2, with `E=production`):
 

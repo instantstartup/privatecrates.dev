@@ -18,7 +18,7 @@
 	<article class="prose legal">
 		<h1>Privacy notice</h1>
 		{#if PREVIEW}
-			<p class="lede">For the preview. It will be reviewed by a lawyer before general availability.</p>
+			<p class="lede">For the preview.</p>
 		{:else}
 			<LegalMeta version={PRIVACY_DOC.version} date={PRIVACY_DOC.date} />
 		{/if}
