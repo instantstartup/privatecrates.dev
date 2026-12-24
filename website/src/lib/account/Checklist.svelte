@@ -13,13 +13,12 @@
 	} from '$lib/api';
 	import AgentPrompt from '$lib/components/AgentPrompt.svelte';
 	import Callout from '$lib/components/Callout.svelte';
-	import { FREE_MEMBER_LIMIT, TRIAL_MONTHS } from '$lib/site';
+	import { TRIAL_MONTHS } from '$lib/site';
 	import { setupPrompt } from '$lib/snippets';
 	import ErrorNotice from './ErrorNotice.svelte';
-	import { baseDomain, plural } from './format';
+	import { baseDomain } from './format';
 	import SlugForm from './SlugForm.svelte';
 	import { IMMUTABLE_RELEASES, isPlanStep, listedSteps, opensNewTab, stepComplete } from './steps';
-	import TrialForm from './TrialForm.svelte';
 
 	interface Props {
 		doc: Onboarding;
@@ -29,7 +28,10 @@
 		/** Re-reads the onboarding document (after a step done on GitHub). */
 		onrefresh: () => Promise<void>;
 		onchange: (doc: Onboarding) => void;
-		/** Called after the free trial starts, with the new onboarding document already passed to onchange. */
+		/**
+		 * Called after the registry is created with the free trial, with the new onboarding document already passed to
+		 * onchange.
+		 */
 		ontrialstarted?: () => void;
 		refreshing: boolean;
 		/** The terms to accept with the registry name (session.terms). */
@@ -97,17 +99,14 @@
 		}
 	};
 
-	const limit = $derived(org.free_member_limit ?? FREE_MEMBER_LIMIT);
-	const members = $derived(org.members ?? null);
-	/** What the plan step offers an admin, per docs/website-api.md. */
-	const planAction = $derived<'trial' | 'checkout' | null>(
-		preview
-			? null
-			: org.trial_available
-				? 'trial'
-				: planOf(org) === 'inactive' && hasSubscription(org)
-					? 'checkout'
-					: null
+	/** The free trial an admin starts with the registry name, per docs/website-api.md. */
+	const trialAvailable = $derived(!preview && !!org.trial_available);
+	/**
+	 * What the plan step offers an admin. The trial is started by the settings form; a plan step still to do with a
+	 * trial available means Stripe failed then, and the registry panel offers it again.
+	 */
+	const planAction = $derived<'checkout' | null>(
+		!preview && !trialAvailable && planOf(org) === 'inactive' && hasSubscription(org) ? 'checkout' : null
 	);
 
 	const shown = $derived(listedSteps(doc.steps, planOf(org), preview));
@@ -115,14 +114,8 @@
 	function planCopy(step: Step): StepCopy {
 		// Listed once done only when past due: the server's detail says what to do.
 		if (step.status === 'done') return { title: 'Plan', body: step.detail ?? '' };
-		const count = members === null ? 'This organisation' : `${plural(members, 'member')}:`;
-		if (planAction === 'trial')
-			return {
-				title: `Start your ${TRIAL_MONTHS}-month free trial`,
-				body:
-					step.detail ??
-					`${count} more than the ${limit} the free plan covers. Start a ${TRIAL_MONTHS}-month free trial, no card needed.`
-			};
+		if (trialAvailable)
+			return { title: `Start your ${TRIAL_MONTHS}-month free trial`, body: step.detail ?? '' };
 		if (planAction === 'checkout')
 			return {
 				title: 'Subscribe',
@@ -165,7 +158,7 @@
 				...s,
 				action_url: s.action_url ? new URL(s.action_url, location.origin).href : undefined
 			})),
-			plan: planAction === 'trial' ? 'trial' : planAction === 'checkout' ? 'subscribe' : null,
+			plan: trialAvailable ? 'trial' : planAction === 'checkout' ? 'subscribe' : null,
 			personal: org.personal ?? false,
 			terms,
 			preview
@@ -211,9 +204,9 @@
 		return e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
 	}
 
-	function trialStarted(started: Onboarding) {
-		onchange(started);
-		ontrialstarted?.();
+	function saved(created: Onboarding) {
+		onchange(created);
+		if (trialAvailable) ontrialstarted?.();
 	}
 
 	async function subscribe() {
@@ -292,16 +285,15 @@
 									org={doc.org.login}
 									suggested={doc.suggested_slug}
 									{terms}
-									onsaved={onchange}
+									trial={trialAvailable ? { price: priceOf(org) } : undefined}
+									onsaved={saved}
 									bind:slug={chosenSlug}
 								/>
 							{:else if isPlanStep(step)}
 								{#if planError}
 									<ErrorNotice error={planError} title={planErrorTitle} />
 								{/if}
-								{#if planAction === 'trial'}
-									<TrialForm org={doc.org.login} price={priceOf(org)} onstarted={trialStarted} />
-								{:else if planAction === 'checkout'}
+								{#if planAction === 'checkout'}
 									<div class="row">
 										<button
 											class="btn btn-primary"

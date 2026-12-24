@@ -20,7 +20,8 @@
 // Billing scenarios, each with the single organisation acme (add &preview=0: in the preview they are all free):
 //   ?mock=free           3 members: free, live
 //   ?mock=free-again     4 members, with a paid subscription still running (the "you can cancel" note)
-//   ?mock=over-limit     12 members, set up, before its trial: the plan step offers the trial
+//   ?mock=over-limit     12 members, set up, before its trial (Stripe failed as the registry was created): the plan
+//                        step shows the server's detail until the refresh starts the trial
 //   ?mock=trial          mid-trial, no card
 //   ?mock=trial-ending   9 days of trial left, no card: the banner
 //   ?mock=auto-trial     the trial started by itself (grew past 5): asks an admin for a billing email
@@ -35,7 +36,7 @@
 //   ?mock=compliance-problems  142 versions: problems, manual publishes and every kind of risk
 //   ?mock=compliance-empty     a live registry with nothing published yet
 // Every other live registry answers with the clean data. The audit log pages 25 entries at a time (?before=).
-// The trial step asks for a billing email: an address without "@" and a dot after it gets billing::email_invalid.
+// Starting the trial asks for a billing email: an address without "@" and a dot after it gets billing::email_invalid.
 // The "Set up with your AI agent" prompt: the set-up variant beside the checklist (?mock=admin, acme; or
 // ?mock=just-finished), and the crate-repository variant in the ready guide (?mock=free, trial, paid).
 // Onboarding: the action links for GitHub steps come back to /account with ?mock_done=<step>, which completes them
@@ -823,7 +824,11 @@ export const mockFetch: typeof fetch = async (input, init) => {
 		);
 
 	if (action === 'settings') {
-		const body = JSON.parse(String(init?.body ?? '{}')) as { slug?: string; accept_terms?: string };
+		const body = JSON.parse(String(init?.body ?? '{}')) as {
+			slug?: string;
+			accept_terms?: string;
+			billing_email?: string;
+		};
 		const slug = (body.slug ?? '').trim();
 		if (!o.done.includes('storage_app'))
 			return delay(
@@ -846,8 +851,16 @@ export const mockFetch: typeof fetch = async (input, init) => {
 		if (TAKEN.includes(slug) && slug !== login)
 			return delay(error(409, `${slug} is taken. Choose another name.`, 'account::slug_taken'));
 		if (body.accept_terms !== TERMS_VERSION) return termsRefused();
+		const email = body.billing_email?.trim();
+		if (email !== undefined && !EMAIL.test(email)) return emailRefused(email);
 		o.slug = slug;
 		o.termsAccepted = true;
+		// A billing email starts the trial with the registry, as the server does.
+		if (email !== undefined && trialAvailable(o)) {
+			o.sub = trialing(TRIAL_DAYS);
+			o.trialUsed = true;
+			o.billingEmail = email;
+		}
 		save(state);
 		return delay(json(onboarding(o)), 700);
 	}
