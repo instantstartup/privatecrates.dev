@@ -1166,12 +1166,18 @@ impl FakeGitHub {
     }
 
     pub fn install_app(&self, org: &Org, app_id: u64) {
-        let installation = if app_id == READER_APP_ID {
-            org.reader_installation
-        } else {
-            org.storage_installation
-        };
-        self.world().web.uninstalled.remove(&installation);
+        self.world()
+            .web
+            .uninstalled
+            .remove(&installation_of(org, app_id));
+    }
+
+    /// Removes one of our Apps from `org`, as its admin can: GitHub no longer lists the installation.
+    pub fn uninstall_app(&self, org: &Org, app_id: u64) {
+        self.world()
+            .web
+            .uninstalled
+            .insert(installation_of(org, app_id));
     }
 
     /// Changes which repositories `org`'s storage App installation can see.
@@ -1350,6 +1356,14 @@ async fn user_installation(
     Path(login): Path<String>,
 ) -> Response {
     account_installation(&fake, &headers, &login, true)
+}
+
+fn installation_of(org: &Org, app_id: u64) -> u64 {
+    if app_id == READER_APP_ID {
+        org.reader_installation
+    } else {
+        org.storage_installation
+    }
 }
 
 fn account_json(o: &Org) -> Value {

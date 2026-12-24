@@ -1,8 +1,10 @@
-//! Start-up's discovery: how widely it loads organisations, and the bound our Apps' own calls keep meanwhile.
+//! Discovery: how widely start-up loads organisations, and the bound our Apps' own calls keep meanwhile; and what an
+//! organisation whose load fails keeps serving.
 
 use crate::common::Harness;
 use privatecrates_server::github::APP_CALL_CONCURRENCY;
-use std::time::Duration;
+use privatecrates_testkit::{Org, STORAGE_APP_ID};
+use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 /// Organisations loaded: several times both bounds, so that either one held too wide shows.
@@ -49,4 +51,27 @@ async fn app_calls_stay_within_their_bound_while_tenants_load_widely() {
         tenants > APP_CALL_CONCURRENCY,
         "only {tenants} organisations loading at once, no wider than the App's calls"
     );
+}
+
+/// The requests that read `org`'s storage repository's tree.
+fn tree_path(org: &Org) -> String {
+    format!("/repos/{}/crates-store/git/trees", org.login)
+}
+
+#[tokio::test]
+async fn an_organisation_whose_load_fails_keeps_serving_its_last_known_state() {
+    let h = Harness::start().await;
+    let served = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
+    h.fake.fail_every(&tree_path(&h.org), 500, &[], "");
+    h.state.discover().await.unwrap();
+    let kept = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
+    assert!(
+        Arc::ptr_eq(&served, &kept),
+        "the same tenant, snapshot and all"
+    );
+
+    // Only an organisation GitHub no longer lists drops out, whether its load would fail or not.
+    h.fake.uninstall_app(&h.org, STORAGE_APP_ID);
+    h.state.discover().await.unwrap();
+    assert!(h.state.tenants.by_org(h.org.id).unwrap().is_none());
 }

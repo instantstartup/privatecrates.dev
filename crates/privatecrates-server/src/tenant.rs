@@ -698,7 +698,8 @@ impl Tenants {
     }
 
     /// The tenants our Apps' installations make, each claiming the slug its settings name. An organisation is a tenant
-    /// when it has installed both Apps, the storage App on exactly one repository with a valid settings file.
+    /// when it has installed both Apps, the storage App on exactly one repository with a valid settings file; one
+    /// whose load fails stays the tenant it was at the last discovery, if it was one.
     async fn find(&self, gh: &GitHub, blobs: &BlobCache) -> Result<Vec<Claimant>, GitHubError> {
         let readers: HashMap<u64, u64> = gh
             .installations(AppKind::Reader)
@@ -724,9 +725,16 @@ impl Tenants {
                     .find(|t| t.org_id == storage.account.id)
                     .cloned();
                 async move {
-                    let result =
-                        load(gh, blobs, reader, storage.id, &storage.account, existing).await;
-                    (storage, result)
+                    let result = load(
+                        gh,
+                        blobs,
+                        reader,
+                        storage.id,
+                        &storage.account,
+                        existing.clone(),
+                    )
+                    .await;
+                    (storage, existing, result)
                 }
             })
             .collect();
@@ -735,14 +743,30 @@ impl Tenants {
             .collect()
             .await;
         let mut claimants = Vec::new();
-        for (storage, result) in loaded {
-            match result {
-                Ok(tenant) => claimants.push(Claimant {
-                    tenant,
-                    installed_at: storage.created_at,
-                }),
-                Err(e) => {
-                    log::warn!(org_id = storage.account.id, error:% = crate::log_chain::LogChain(&e); "organisation is not a working tenant");
+        for (storage, existing, result) in loaded {
+            let error = match result {
+                Ok(tenant) => {
+                    claimants.push(Claimant {
+                        tenant,
+                        installed_at: storage.created_at,
+                    });
+                    continue;
+                }
+                Err(e) => e,
+            };
+            // A load can fail for a moment (GitHub, a rate limit, a settings file mid-edit): the organisation keeps
+            // serving what it served, as long as GitHub still lists the same installation. Only an organisation
+            // GitHub no longer lists stops being a tenant.
+            match existing.filter(|t| t.storage_installation == storage.id) {
+                Some(tenant) => {
+                    log::warn!(org_id = storage.account.id, error:% = crate::log_chain::LogChain(&error); "organisation's load failed; it keeps serving its last known state");
+                    claimants.push(Claimant {
+                        tenant,
+                        installed_at: storage.created_at,
+                    });
+                }
+                None => {
+                    log::warn!(org_id = storage.account.id, error:% = crate::log_chain::LogChain(&error); "organisation is not a working tenant");
                 }
             }
         }
