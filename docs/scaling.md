@@ -22,10 +22,11 @@ The measured numbers are rows printed by the server's load test, `crates/private
 - **GitHub:** the in-process fake of `privatecrates-testkit`, which applies GitHub's published REST rate limits
   ([G]). It answers at once unless a test slows it, so a time here is the server's own work, plus the fake's, unless
   the row says a latency. Nothing was measured against GitHub itself or a deployed server.
-- **Runs:** one run of each ignored test, in two sessions. The growth sizes (`load_100`, `load_1000`, `load_10000`,
-  `load_one_large_org`) ran first; the scenarios (`ci_burst_large`, `github_slow_large`) and
-  `startup_1000_with_latency` ran later, at commit 1795130. Start-up was made cheaper between the two sessions, so the
-  growth sizes' start-up figures are those of the older start-up. One run each: no spread is known.
+- **Runs:** one run of each ignored test, in three sessions. The growth sizes (`load_100`, `load_1000`, `load_10000`)
+  ran first; the scenarios (`ci_burst_large`, `github_slow_large`) and `startup_1000_with_latency` ran later, at commit
+  1795130. Start-up was made cheaper between the first two sessions, so the growth sizes' start-up figures are those of
+  the older start-up. `load_one_large_org` was re-run on its own at commit 59a22f1, after the fixes to publishing landed.
+  One run each: no spread is known.
 - **Shape:** every growth size has 5 developers and 20 crates in each organisation.
 
 ### Growth (measured)
@@ -40,9 +41,14 @@ The server's own memory (`started` less `seeded`) is about 34 KiB per organisati
 p99 0.2 to 0.3 ms; cold read about 2.1 ms; download p50 4 to 6 ms (p99 8.2 ms at 10,000); 5 MB publish about 120 ms
 p50 and 180 ms p99; calls by cached reads 0; `/healthz` and the index answer 503 for the whole start-up.
 
-`load_one_large_org` (1 organisation, 1,000 developers, 5,000 crates) gave no valid row: the organisation was never
-loaded in that run, so its requests were refused and its latencies mean nothing. Start-up's calls per crate have been
-bounded since. **An organisation of this size has no valid measurement on `dev`.**
+### One large organisation (measured)
+
+| test | organisations | start-up, fake answering at once | GitHub calls | memory MiB: before / seeded / started | `/healthz` and index read at start-up | cached read p50 / p99 | cold read p50 / p99 | download p50 / p99 | 5 MB publish p50 / p99 | calls by cached reads |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `load_one_large_org` | 1: 1,000 developers, 5,000 crates | 468.1 ms | 7 (at most 3 on one installation) | 24 / 33 / 58 | 503 / 503 (during) | 0.3 / 0.5 ms (fake 0%; 200 x 200) | 2.3 / 2.9 ms (fake 1%; 199 x 200) | 4.9 / 7.1 ms (fake 9%; 200 x 302) | 142.2 / 196.7 ms (fake 78%; 10 x 200) | 0 |
+
+The organisation loaded and no request was refused: every read answered 200, every download 302, and the publish
+figures are of 10 publishes that all answered 200. Its run took 5.4 s on a 10-core arm64 VM with 8 GiB.
 
 ### Scenarios (measured)
 
@@ -75,11 +81,11 @@ or GitHub's own wait when it is the rate limit), which Cargo waits out and retri
 | GitHub secondary limit: points a minute | 900 a minute for REST; a read costs 1 point, a write 5 [G] | published | a cold burst spends 600 calls / 200 crates = 3 on the storage installation per crate downloaded (measured), so about 900 / 3 = 300 crates first downloaded within a minute in one organisation (computed). Past it those requests answer 503 with `Retry-After` and Cargo retries. Warm downloads spend none (measured) |
 | GitHub secondary limit: content creation | 80 content-generating requests a minute, 500 an hour, in general [G] | published | at most 500 publishes an hour in one organisation (computed: a publish makes at least one), fewer if a publish makes several. The load test does not count them |
 | Calls signed with the App's JWT | no figure on the page read [G]; the fake applies none | not known | start-up makes one per organisation plus the installation lists' pages: 1,022 at 1,000 organisations (measured). Find the limit before several thousand organisations (§4) |
-| Server memory | about 34 KiB per organisation of 5 developers and 20 crates | measured, growth sizes | 10,000 organisations: about 332 MiB (computed: 10,000 x 34 KiB). Railway's Pro plan allows 24 GB a replica [R2]: 24 GiB / 34 KiB is about 740,000 such organisations (computed). Larger organisations: not measured |
+| Server memory | about 34 KiB per organisation of 5 developers and 20 crates | measured, growth sizes | 10,000 organisations: about 332 MiB (computed: 10,000 x 34 KiB). Railway's Pro plan allows 24 GB a replica [R2]: 24 GiB / 34 KiB is about 740,000 such organisations (computed). One organisation of 1,000 developers and 5,000 crates: 58 - 33 = 25 MiB (measured, `load_one_large_org`) |
 | Replicas | exactly 1 ([deploy.md §1](deploy.md#1-decisions)) | design | growth is a larger replica, never more of them |
 | Database | one table of terms acceptances (`records.rs`) | code | a row per acceptance. The load test reports no database figure |
 | Open files | not known for the deployed server | not checked | §4 |
-| One large organisation | 1,000 developers, 5,000 crates | no valid measurement | §4 |
+| One large organisation | 1,000 developers, 5,000 crates | measured, `load_one_large_org` | start-up 468 ms, memory 58 MiB once started, cold read p99 2.9 ms (measured) |
 
 ## 3. What is met first
 
@@ -106,8 +112,9 @@ work, 5 ms per organisation in `load_10000` before start-up was made cheaper, is
 | 300 ms | 38.9 x 300 / 150 = 77.8 ms | 778 s | 120 / 0.0778 = about 1,540 | about 770 |
 
 So the first limit is met at **about 1,500 organisations** if a margin of 2x is kept at 150 ms, and at about 3,000
-with none. These are organisations of 5 developers and 20 crates; how a large organisation moves the figure is not
-measured.
+with none. These are organisations of 5 developers and 20 crates. With GitHub answering at once, one organisation of
+1,000 developers and 5,000 crates starts in 468 ms with 7 GitHub calls, against 0.52 s and 2,404 calls for `load_100`
+(measured, [§1](#one-large-organisation-measured)); its start-up under GitHub's latency is not measured.
 
 [load-test.md](load-test.md#start-up-with-githubs-latency) also has rows measured at 64 organisations, of about 57 ms
 per organisation. The 1,000 row is the one used here, as the larger and the nearer to the limit.
@@ -132,7 +139,6 @@ organisation, and memory at 10,000 is about 332 MiB.
 
 Before launch:
 
-- Re-run `load_one_large_org` on `dev`: an organisation of 1,000 developers and 5,000 crates has no valid measurement.
 - Check the deployed server's open-files limit: the load test ran client and server in one process, so it shows
   nothing about the server alone.
 
@@ -165,7 +171,7 @@ What scaling adds, to watch as organisations grow:
 |---|---|---|
 | Time from a deploy's start to `/healthz` answering `ok` | it is the first limit (§3) | it passes 60 s, half the health check's 120 s |
 | The number of organisations served | start-up is about 39 ms each at 150 ms latency | it nears 1,500 |
-| The service's memory in Railway's metrics | about 34 KiB per measured organisation; a large organisation's share is not measured | it grows faster than the organisations do |
+| The service's memory in Railway's metrics | about 34 KiB per organisation of 5 developers and 20 crates; about 25 MiB for one of 1,000 developers and 5,000 crates | it grows faster than the organisations do |
 | GitHub errors in `/api/status`, which the status page reads | a rate limit shows there first | they appear with GitHub's own status healthy |
 
 Keep one replica ([deploy.md §1](deploy.md#1-decisions)): give the service more memory or CPU, never a second replica.
@@ -182,6 +188,7 @@ bounds.
 |---|---|---|
 | Memory, one organisation (5 developers, 20 crates) | 34 KiB = 0.0000324 GB, x 10 | 0.0003 a month |
 | Memory, 10,000 such organisations | 332 MiB = 0.32 GB, x 10 | 3.24 a month |
+| Memory, one organisation of 1,000 developers and 5,000 crates | 58 - 33 = 25 MiB (measured, `load_one_large_org`) = 0.024 GB, x 10 | 0.24 a month |
 | CPU, one cached read | 0.3 ms x 0.0000077 | 0.0000000023 |
 | CPU, one download | 6 ms x 0.0000077 | 0.000000046 |
 | CPU, one 5 MB publish | 180 ms x 0.0000077 | 0.0000014 |
@@ -211,9 +218,10 @@ Against the price (SPEC §2.2: free up to 5 members, then USD 10 a month for eac
 | At the cap, 15 members or more | 100 | about 0.25 | 0.25% |
 
 Publishing 5 MB crates is nearly all of the cost. A free organisation with the example load costs about USD 3 a year,
-so one organisation paying USD 50 a month covers about 200 of them (50 / 0.25). A larger organisation holds more
-memory than the measured shape; even at 100 times the measured 34 KiB it is USD 0.03 a month (computed, the factor
-assumed).
+so one organisation paying USD 50 a month covers about 200 of them (50 / 0.25). An organisation of 1,000
+developers and 5,000 crates holds about 25 MiB, USD 0.24 a month (measured memory, computed cost): about as much as
+the example load's whole cost, so with that load it costs about 0.24 + 0.25 = USD 0.49 a month, 0.5% of the USD 100
+it pays at the cap.
 
 Not in these figures: Stripe's fees, the fixed USD 20 a month of the plan, the dev environment, the status page
 (inside Cloudflare's free allowance, [deploy.md §14.4](deploy.md#144-changes-and-rollback)), and anyone's time.
