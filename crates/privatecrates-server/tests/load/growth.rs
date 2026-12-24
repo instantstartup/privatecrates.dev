@@ -277,7 +277,7 @@ async fn startup_with_latency(size: &Size, latency: Duration) -> (usize, usize) 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn startup_64_with_latency() {
+async fn startup_64_counts() {
     // Held exactly, as the per-installation ratchets are: a wider start-up may not make more calls, and the App's
     // are one token mint per organisation and one page of each installation list. The counts depend on which calls
     // overlap, as concurrent misses merge, not on how long each takes: a round's calls are all issued within
@@ -301,7 +301,7 @@ async fn startup_64_with_github_latency() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "on demand: see docs/load-test.md"]
-async fn startup_1000_with_latency() {
+async fn startup_1000_with_github_latency() {
     startup_with_latency(&orgs("1,000 orgs", 1_000), GITHUB_LATENCY).await;
 }
 

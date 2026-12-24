@@ -40,9 +40,9 @@ header included; the rows of several runs paste together under one header.
 | `load_1000` | 1,000 | 5 | 20 | no |
 | `load_10000` | 10,000 | 5 | 20 | no |
 | `load_one_large_org` | 1 | 1,000 | 5,000 | no |
-| `startup_64_with_latency` | 64 | 5 | 20 | yes |
+| `startup_64_counts` | 64 | 5 | 20 | yes |
 | `startup_64_with_github_latency` | 64 | 5 | 20 | no |
-| `startup_1000_with_latency` | 1,000 | 5 | 20 | no |
+| `startup_1000_with_github_latency` | 1,000 | 5 | 20 | no |
 
 The large sizes take memory and minutes: run them on a machine with room to spare, and one at a time.
 
@@ -158,8 +158,8 @@ server restarts or a webhook clears it, and a download link `DOWNLOAD_URL_TTL` (
 The fake answers at once, so the growth sizes above time the server's own work, not how long a deploy waits on GitHub.
 The `startup_*` tests slow every fake GitHub call and time the first discovery alone. Their row gives the latency,
 the most calls to `/installation/repositories` and to `/app/` answered at once, the start-up, its share per
-organisation, and the GitHub and App calls. `startup_1000_with_latency` and `startup_64_with_github_latency` slow each
-call to 150 ms (GitHub's REST API answers in roughly 100 to 300 ms at the median). `startup_64_with_latency`, in the
+organisation, and the GitHub and App calls. `startup_1000_with_github_latency` and `startup_64_with_github_latency` slow
+each call to 150 ms (GitHub's REST API answers in roughly 100 to 300 ms at the median). `startup_64_counts`, in the
 suite, slows each to 20 ms: the counts depend on which calls overlap, as concurrent misses merge, and a round's calls
 all overlap at 20 ms as they do at 150 ms. Both 64-organisation tests hold the calls exactly (1,538, of which 66 are
 App calls: one token mint per organisation and one page of each installation list); their time is printed, never
@@ -182,8 +182,8 @@ Measured at 64 organisations while choosing the two bounds (`APP_CALL_CONCURRENC
 At 64 organisations, more than 8 App calls at once bought nothing, and start-up followed how many organisations
 loaded at once. The server runs 8 and 32.
 
-Measured at 1,000 organisations with those bounds, one run of `startup_1000_with_latency` (the machine and the run
-are in [scaling.md §1](scaling.md#1-what-was-measured-and-how)):
+Measured at 1,000 organisations with those bounds, one run of `startup_1000_with_github_latency` (the machine and the
+run are in [scaling.md §1](scaling.md#1-what-was-measured-and-how)):
 
 | organisations | organisations at once (measured) | start-up | per organisation | GitHub calls | App calls |
 |---|---|---|---|---|---|

@@ -23,10 +23,10 @@ The measured numbers are rows printed by the server's load test, `crates/private
   ([G]). It answers at once unless a test slows it, so a time here is the server's own work, plus the fake's, unless
   the row says a latency. Nothing was measured against GitHub itself or a deployed server.
 - **Runs:** one run of each ignored test, in three sessions. The growth sizes (`load_100`, `load_1000`, `load_10000`)
-  ran first; the scenarios (`ci_burst_large`, `github_slow_large`) and `startup_1000_with_latency` ran later, at commit
-  1795130. Start-up was made cheaper between the first two sessions, so the growth sizes' start-up figures are those of
-  the older start-up. `load_one_large_org` was re-run on its own at commit 59a22f1, after the fixes to publishing landed.
-  One run each: no spread is known.
+  ran first; the scenarios (`ci_burst_large`, `github_slow_large`) and `startup_1000_with_github_latency` ran later, at
+  commit 1795130. Start-up was made cheaper between the first two sessions, so the growth sizes' start-up figures are
+  those of the older start-up. `load_one_large_org` was re-run on its own at commit 59a22f1, after the fixes to
+  publishing landed. One run each: no spread is known.
 - **Shape:** every growth size has 5 developers and 20 crates in each organisation.
 
 ### Growth (measured)
@@ -58,7 +58,7 @@ figures are of 10 publishes that all answered 200. Its run took 5.4 s on a 10-co
 | `ci_burst_large`, warm | the same jobs again | index read 5.6 / 10.3 ms, download 5.5 / 9.8 ms; 0 GitHub calls |
 | `github_slow_large`, warmed requests | every GitHub call 5 s slow | reads and downloads 1.2 / 24.1 ms; 0 GitHub calls |
 | `github_slow_large`, requests that need GitHub | the same | unwarmed read 5.0 s, unwarmed download 10.0 s, a new user's first read 10.0 s, a CI job's exchange 5.0 s |
-| `startup_1000_with_latency` | 1,000 organisations, every GitHub call 150 ms | start-up 38.9 s, 38.9 ms per organisation; 24,022 GitHub calls, 1,022 of them App calls; 8 organisations at once |
+| `startup_1000_with_github_latency` | 1,000 organisations, every GitHub call 150 ms | start-up 38.9 s, 38.9 ms per organisation; 24,022 GitHub calls, 1,022 of them App calls; 8 organisations at once |
 
 SPEC §8's targets (cached under 20 ms, cold under 500 ms, a 5 MB publish under 5 s) hold in every row where GitHub
 answers at once. A cold request's real time is the row's plus GitHub's own latency for each call it makes in a row.
@@ -71,7 +71,7 @@ or GitHub's own wait when it is the rate limit), which Cargo waits out and retri
 
 | Limit | Value | Kind and source | Met at |
 |---|---|---|---|
-| Start-up against the deploy's health check | 120 s (`railway.json`); start-up 38.9 ms per organisation at 150 ms GitHub latency | timeout: config. Start-up: measured, `startup_1000_with_latency` | about 3,085 organisations at 150 ms, about 1,540 at 300 ms (computed, §3) |
+| Start-up against the deploy's health check | 120 s (`railway.json`); start-up 38.9 ms per organisation at 150 ms GitHub latency | timeout: config. Start-up: measured, `startup_1000_with_github_latency` | about 3,085 organisations at 150 ms, about 1,540 at 300 ms (computed, §3) |
 | App calls at once | 8 (`APP_CALL_CONCURRENCY`, `github.rs`) | code; measured as 8 organisations at once | sets start-up's rate at any size (§3) |
 | Organisations loading at once | 32 (`TENANT_CONCURRENCY`, `tenant.rs`) | code | not reached at start-up: the App gate holds it to 8 (measured) |
 | Registries unavailable while starting | the whole start-up: 503 from `/healthz` and the index | measured, every growth size | every start with no earlier deployment serving, such as a restart after a crash: 39 s at 1,000 organisations (measured), about 6.5 min at 10,000 (computed, §3) |
@@ -96,8 +96,8 @@ Past that the deploy is marked failed and the previous deployment keeps serving
 
 Start-up is bound by the App call gate. Each organisation's load begins with a token mint signed with the App's JWT,
 and `github.rs` lets `APP_CALL_CONCURRENCY` = 8 of those calls run at once. So 8 organisations load at once, not the
-`TENANT_CONCURRENCY` = 32 that `tenant.rs` allows (measured: `startup_1000_with_latency` reports 8 organisations at
-once).
+`TENANT_CONCURRENCY` = 32 that `tenant.rs` allows (measured: `startup_1000_with_github_latency` reports 8 organisations
+at once).
 
 Measured: 1,000 organisations at 150 ms a call start in 38.9 s, 38.9 ms each. The gate's own floor is 1,000 mints x
 150 ms / 8 = 18.75 s (computed); the test does not break down the rest.
