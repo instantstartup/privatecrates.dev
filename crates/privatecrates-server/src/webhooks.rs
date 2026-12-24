@@ -77,18 +77,22 @@ fn event_label(header: Option<&str>) -> &str {
     }
 }
 
-/// The log message for a refused delivery, naming the variable to check; `None` when the error is not a refusal.
-/// Static text only: a payload error's reason can quote the payload.
-fn refusal_message(err: &ApiError) -> Option<&'static str> {
+/// The log message for a refused delivery, and the variable an operator should check when one could be the cause:
+/// `WEBHOOK_SECRET` for a signature refusal, none for an unreadable body, whose signature verified. `None` when the
+/// error is not a refusal. Static text only: a payload error's reason can quote the payload.
+fn refusal_message(err: &ApiError) -> Option<(&'static str, Option<&'static str>)> {
+    const SECRET: Option<&str> = Some("WEBHOOK_SECRET");
     match err {
-        ApiError::WebhookSignatureInvalid => Some(
+        ApiError::WebhookSignatureInvalid => Some((
             "refused a GitHub webhook delivery: its signature matches none of WEBHOOK_SECRET's values",
-        ),
-        ApiError::WebhooksNotConfigured => {
-            Some("refused a GitHub webhook delivery: WEBHOOK_SECRET is not set")
-        }
+            SECRET,
+        )),
+        ApiError::WebhooksNotConfigured => Some((
+            "refused a GitHub webhook delivery: WEBHOOK_SECRET is not set",
+            SECRET,
+        )),
         ApiError::WebhookPayloadInvalid { .. } => {
-            Some("refused a GitHub webhook delivery: unreadable body")
+            Some(("refused a GitHub webhook delivery: unreadable body", None))
         }
         _ => None,
     }
@@ -103,11 +107,14 @@ async fn github(
     let event = event_label(header("x-github-event"));
     // Counts and logs `err` when it refuses the delivery, answering whether it did.
     let refused = |err: &ApiError| {
-        let Some(message) = refusal_message(err) else {
+        let Some((message, check)) = refusal_message(err) else {
             return false;
         };
         state.webhook_refusals.record(github::now_secs());
-        log::warn!(event, check = "WEBHOOK_SECRET"; "{message}");
+        match check {
+            Some(check) => log::warn!(event, check; "{message}"),
+            None => log::warn!(event; "{message}"),
+        }
         true
     };
     if let Err(err) = verify(&state.config.webhook_secrets, &headers, &body) {
@@ -387,22 +394,29 @@ mod tests {
     }
 
     #[test]
-    fn each_refusal_has_a_static_message_naming_the_secret() {
-        for (err, says) in [
+    fn each_refusal_has_a_static_message_and_signature_refusals_name_the_secret() {
+        for (err, says, check) in [
             (
                 ApiError::WebhookSignatureInvalid,
                 "signature matches none of WEBHOOK_SECRET's values",
+                Some("WEBHOOK_SECRET"),
             ),
-            (ApiError::WebhooksNotConfigured, "WEBHOOK_SECRET is not set"),
+            (
+                ApiError::WebhooksNotConfigured,
+                "WEBHOOK_SECRET is not set",
+                Some("WEBHOOK_SECRET"),
+            ),
             (
                 ApiError::WebhookPayloadInvalid {
                     reason: "expected value at line 1 column 1 near \"acme\"".into(),
                 },
                 "unreadable body",
+                None,
             ),
         ] {
-            let message = refusal_message(&err).unwrap();
+            let (message, checks) = refusal_message(&err).unwrap();
             assert!(message.ends_with(says), "{message}");
+            assert_eq!(checks, check, "{message}");
             assert!(
                 !message.contains('{') && !message.contains("acme"),
                 "{message}"
