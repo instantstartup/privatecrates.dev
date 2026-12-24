@@ -3,8 +3,8 @@
 	<p class="line">
 		<strong class="tag">Test mode</strong>
 		<span>
-			Billing here uses Stripe's test mode: no real money is taken. Pay with Stripe's test cards, such as 4242 4242
-			4242 4242 with any future date and any CVC.
+			Billing here uses Stripe's test mode: no real money is taken. Pay with Stripe's test cards, such as 4242
+			4242 4242 4242 with any future date and any CVC.
 		</span>
 	</p>
 </aside>
