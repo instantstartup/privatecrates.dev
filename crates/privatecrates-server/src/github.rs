@@ -1665,10 +1665,9 @@ mod tests {
                 &code_rejected,
             ),
         ] {
-            let e = gh
-                .exchange_code(id, secret, code, callback)
-                .await
-                .unwrap_err();
+            let Err(e) = gh.exchange_code(id, secret, code, callback).await else {
+                panic!("{id} {secret} {code}: GitHub accepted the exchange");
+            };
             assert_eq!(
                 std::mem::discriminant(&e),
                 std::mem::discriminant(refused),
