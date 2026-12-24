@@ -177,7 +177,7 @@
 						<tr>
 							<th scope="row">The service and this website</th>
 							<td>
-								Railway, one replica per environment, in the europe-west4 (Netherlands) region. Railway
+								Railway, one replica in production, in the europe-west4 (Netherlands) region. Railway
 								terminates TLS for our domains.
 							</td>
 						</tr>
