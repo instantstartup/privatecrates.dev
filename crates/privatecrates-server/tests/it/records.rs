@@ -43,6 +43,37 @@ async fn migrations_run_again_harmlessly() {
     );
 }
 
+/// A migration no build has, as a newer build would leave it applied.
+const NEWER_BUILDS_VERSION: i64 = 9_000_000_000_000;
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_database_migrated_by_a_newer_build_still_starts() {
+    let db = database();
+    db.migrate().await.unwrap();
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL is set for these tests");
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    sqlx::query(
+        "insert into _sqlx_migrations (version, description, success, checksum, execution_time) \
+         values ($1, 'a newer build', true, $2, 0) \
+         on conflict (version) do nothing",
+    )
+    .bind(NEWER_BUILDS_VERSION)
+    .bind(vec![0u8])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let result = db.migrate().await;
+
+    sqlx::query("delete from _sqlx_migrations where version = $1")
+        .bind(NEWER_BUILDS_VERSION)
+        .execute(&pool)
+        .await
+        .unwrap();
+    result.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
 async fn the_first_acceptance_is_kept() {

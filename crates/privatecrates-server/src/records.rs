@@ -94,7 +94,8 @@ pub fn statement(version: &str, org_login: &str) -> String {
 
 #[async_trait]
 pub trait Records: Send + Sync {
-    /// Brings the schema up to date; run at start-up.
+    /// Brings the schema up to date; run at start-up. Also starts on a database a newer build migrated, ignoring the
+    /// applied migrations this build does not know, so that a rollback needs no hand-run SQL.
     async fn migrate(&self) -> Result<(), RecordsError>;
 
     /// Records an acceptance, unless the organisation has accepted that version already. Returns whether it was
@@ -136,7 +137,9 @@ impl Postgres {
 #[async_trait]
 impl Records for Postgres {
     async fn migrate(&self) -> Result<(), RecordsError> {
-        sqlx::migrate!().run(&self.pool).await?;
+        let mut migrator = sqlx::migrate!();
+        migrator.set_ignore_missing(true);
+        migrator.run(&self.pool).await?;
         Ok(())
     }
 
