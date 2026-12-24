@@ -15,8 +15,8 @@
 #   STRIPE_SECRET_KEY=sk_live_... scripts/stripe-setup.sh production
 #   ... scripts/stripe-setup.sh dev --recreate-webhook   # new endpoint (and signing secret) if one exists
 #
-# dev uses test mode (sk_test_/rk_test_ keys) and production live mode (sk_live_/rk_live_); the script refuses a
-# key for the wrong mode. Requires curl and jq.
+# dev uses a Stripe sandbox (sk_test_/rk_test_ keys) and production live mode (sk_live_/rk_live_); the script
+# refuses a key for the wrong mode. Requires curl and jq.
 #
 # API reference: https://docs.stripe.com/api (products, prices, webhook_endpoints, billing_portal/configurations).
 
@@ -24,8 +24,8 @@ set -euo pipefail
 
 STRIPE_API="${STRIPE_API_URL:-https://api.stripe.com}"
 # Pin the API version used for these calls and for the webhook payloads. Keep it equal to the version the
-# server's Stripe client sends. Latest at the time of writing: https://docs.stripe.com/upgrades
-STRIPE_API_VERSION="${STRIPE_API_VERSION:-2026-08-26.dahlia}"
+# server's Stripe client sends: it moves only together with the server's pin (https://docs.stripe.com/upgrades).
+STRIPE_API_VERSION="${STRIPE_API_VERSION:-2026-12-16.endive}"
 
 PRODUCT_ID="privatecrates"
 LOOKUP_KEY="privatecrates_member_monthly"

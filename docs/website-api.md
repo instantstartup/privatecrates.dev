@@ -4,7 +4,7 @@ The website (SvelteKit, static build) is served by the Rust server on the **apex
 
 | Environment | Website and account API | Tenant registries | GitHub Apps | Stripe |
 |---|---|---|---|---|
-| dev | `https://dev.privatecrates.dev` | `https://{slug}.dev.privatecrates.dev` | "PrivateCrates Dev Reader", "PrivateCrates Dev Storage" | test mode |
+| dev | `https://dev.privatecrates.dev` | `https://{slug}.dev.privatecrates.dev` | "PrivateCrates Dev Reader", "PrivateCrates Dev Storage" | a sandbox |
 | prod | `https://privatecrates.dev` | `https://{slug}.privatecrates.dev` | "PrivateCrates Reader", "PrivateCrates Storage" | live mode |
 
 `BASE_DOMAIN` is `dev.privatecrates.dev` or `privatecrates.dev`. A request whose `Host` is exactly `BASE_DOMAIN` (or

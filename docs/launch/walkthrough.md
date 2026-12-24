@@ -1,6 +1,6 @@
 # Live walkthrough before the paid launch
 
-A script for the founder, run once on **dev** (`https://dev.privatecrates.dev`, Stripe test mode) with `PREVIEW=false`
+A script for the founder, run once on **dev** (`https://dev.privatecrates.dev`, a Stripe sandbox) with `PREVIEW=false`
 and then once on **production** after the switch-over (founder-steps.md §6). Use a throwaway GitHub organisation
 (for example `pc-launch-check`, created at <https://github.com/account/organizations/new>, Free plan) and a second
 machine or a fresh container for "another machine". Tick each box. When a result differs, send back the step
@@ -16,7 +16,7 @@ ORG=pc-launch-check
 
 ## 0. Dev only: make every organisation billable
 
-Dev already runs billing on Stripe's test mode with `PREVIEW=false` (deploy.md §5.1).
+Dev already runs billing on a Stripe sandbox with `PREVIEW=false` (deploy.md §5.1).
 
 - [ ] 0.1 `railway variable set -e dev -s privatecrates FREE_MEMBER_LIMIT=0`. This makes even a
       one-member organisation billable, so §6 can be tested without 6 accounts.
@@ -110,12 +110,12 @@ panel says "n of 5 members, so `$ORG` is on the free plan".
 
 - [ ] 6.1 The trial started with the registry (2.5), with no card asked for. **Expect:** the checklist lists no plan
       step, and the registry panel reads as a trial with the days left and the price after it.
-- [ ] 6.2 In the Stripe Dashboard (test mode on dev), *Customers*. **Expect:** a customer named after `$ORG` with your
+- [ ] 6.2 In the Stripe Dashboard (dev's sandbox), *Customers*. **Expect:** a customer named after `$ORG` with your
       email, and a subscription in **trialing**, with quantity equal to the monthly price in $10 units.
 - [ ] 6.3 **Add a card** opens the Stripe portal. On dev, add `4242 4242 4242 4242`, any future expiry, any CVC.
       **Expect:** back on the account page, no "no card on file" warning.
 - [ ] 6.4 End the trial now: Dashboard → the subscription → *Actions → Update subscription* → end the trial now
-      (test mode only). **Expect:** an invoice of USD 10 × the quantity (at most USD 500), paid; the email
+      (sandbox only). **Expect:** an invoice of USD 10 × the quantity (at most USD 500), paid; the email
       receipt arrives (on dev only if your address is on the Stripe team or a verified domain). The account page
       shows an active plan.
 - [ ] 6.5 Invite one more member (on dev). **Expect:** within about 10 minutes (the periodic refresh), the subscription quantity goes up by
