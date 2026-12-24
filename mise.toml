@@ -7,3 +7,5 @@ rust = "1.100.1"
 # Keep in step with the cargo-deny install in .github/workflows/ci.yml, so keel's check and CI judge alike.
 "cargo:cargo-deny" = "0.20.2"
 node = "24.24.0"
+# Lints .github/workflows in keel's gate (instantstartup.toml).
+actionlint = "1.7.12"
