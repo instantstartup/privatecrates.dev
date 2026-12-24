@@ -1,27 +1,35 @@
-// Fails when the server's migrations leave standing a table that src/lib/durable-records.json does not list, or the
-// list names a table no migration leaves standing. The list mirrors SPEC §10.1, the one statement of what the server
-// stores durably, and the website renders it, so a new table cannot ship without being declared there.
+// Fails unless three lists of the server's durable tables agree: the tables the server's migrations leave standing,
+// the table in SPEC §10.1 (the one statement of what the server stores durably), and src/lib/durable-records.json,
+// which the website renders. A new table cannot ship without being declared in both.
 //
 // Run: node scripts/check-durable-records.js (`pnpm lint` runs it; it needs the whole repository checked out).
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { argv, exit } from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const MIGRATIONS_URL = new URL('../../crates/privatecrates-server/migrations', import.meta.url);
 export const MIGRATIONS = fileURLToPath(MIGRATIONS_URL);
+const SPEC = fileURLToPath(new URL('../../SPEC.md', import.meta.url));
 const LIST = fileURLToPath(new URL('../src/lib/durable-records.json', import.meta.url));
-const LIST_NAME = 'website/src/lib/durable-records.json';
 
-const STATEMENT = /\b(create|drop)\s+table\s+(?:if\s+(?:not\s+)?exists\s+)?"?(\w+)"?/gi;
+/** Temporary tables are matched so that they can be left out: they are not durable. */
+const STATEMENT =
+	/\b(create|drop)\s+(?:(?:global|local)\s+)?(temp\s+|temporary\s+|unlogged\s+)?table\s+(?:if\s+(?:not\s+)?exists\s+)?"?(\w+)"?/gi;
+
+/** `sql` without its block and line comments. */
+function uncommented(sql) {
+	return sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, '');
+}
 
 /** The tables `sqlFiles` (`{ name, text }`) leave standing when run in name order. */
 export function standingTables(sqlFiles) {
 	const standing = new Set();
 	const ordered = [...sqlFiles].sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
 	for (const { text } of ordered) {
-		for (const [, verb, table] of text.replace(/--.*$/gm, '').matchAll(STATEMENT)) {
+		for (const [, verb, kind, table] of uncommented(text).matchAll(STATEMENT)) {
+			if (/^temp/i.test(kind ?? '')) continue;
 			if (verb.toLowerCase() === 'create') standing.add(table.toLowerCase());
 			else standing.delete(table.toLowerCase());
 		}
@@ -29,18 +37,46 @@ export function standingTables(sqlFiles) {
 	return standing;
 }
 
-function message(table, standing) {
-	return standing
-		? `durable-records: migrations leave \`${table}\` standing, but ${LIST_NAME} does not list it; add it there and to SPEC §10.1`
-		: `durable-records: ${LIST_NAME} lists \`${table}\`, but no migration leaves it standing; remove it there and from SPEC §10.1`;
+/**
+ * The tables named in the first column of SPEC §10.1's table: the backticked names in the rows after the first
+ * `| Table |` header below the `### 10.1` heading, up to the first line that is not a row. Throws when there is
+ * no such header.
+ */
+export function specTables(markdown) {
+	const lines = markdown.split('\n');
+	const section = lines.findIndex((line) => line.startsWith('### 10.1 '));
+	const header = lines.findIndex((line, i) => section >= 0 && i > section && /^\|\s*Table\s*\|/.test(line));
+	if (header < 0) throw new Error('SPEC.md §10.1 has no table whose first column is headed "Table"');
+	const tables = new Set();
+	for (const line of lines.slice(header + 1)) {
+		if (!line.startsWith('|')) break;
+		const name = /^\|\s*`(\w+)`\s*\|/.exec(line);
+		if (name) tables.add(name[1].toLowerCase());
+	}
+	return tables;
 }
 
-/** One message for each table the migrations and the list disagree on, sorted. */
-export function problems(standing, listed) {
-	const listedSet = new Set(listed);
-	const unlisted = [...standing].filter((table) => !listedSet.has(table));
-	const gone = [...listedSet].filter((table) => !standing.has(table));
-	return [...unlisted.map((t) => message(t, true)), ...gone.map((t) => message(t, false))].sort();
+function message(table, list, standing) {
+	return standing
+		? `durable-records: migrations leave \`${table}\` standing, but ${list} does not list it; add it there`
+		: `durable-records: ${list} lists \`${table}\`, but no migration leaves it standing; remove it there`;
+}
+
+/**
+ * One message for each table a list and the migrations disagree on, sorted. `lists` is `[{ name, tables }]`, each
+ * name as a reader finds the list.
+ */
+export function problems(standing, lists) {
+	const found = [];
+	for (const { name, tables } of lists) {
+		for (const table of standing) {
+			if (!tables.has(table)) found.push(message(table, name, true));
+		}
+		for (const table of tables) {
+			if (!standing.has(table)) found.push(message(table, name, false));
+		}
+	}
+	return found.sort();
 }
 
 /** The `.sql` files in `dir`, as `{ name, text }`. */
@@ -50,9 +86,13 @@ export function readMigrations(dir) {
 		.map((name) => ({ name, text: readFileSync(join(dir, name), 'utf8') }));
 }
 
-if (import.meta.url === `file://${argv[1]}`) {
-	const listed = JSON.parse(readFileSync(LIST, 'utf8')).map((record) => record.table);
-	const found = problems(standingTables(readMigrations(MIGRATIONS)), listed);
+if (fileURLToPath(import.meta.url) === realpathSync(argv[1])) {
+	const json = JSON.parse(readFileSync(LIST, 'utf8')).map((record) => record.table.toLowerCase());
+	const lists = [
+		{ name: 'SPEC.md §10.1', tables: specTables(readFileSync(SPEC, 'utf8')) },
+		{ name: 'website/src/lib/durable-records.json', tables: new Set(json) }
+	];
+	const found = problems(standingTables(readMigrations(MIGRATIONS)), lists);
 	for (const problem of found) console.error(problem);
 	if (found.length > 0) exit(1);
 }

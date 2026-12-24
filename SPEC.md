@@ -733,9 +733,9 @@ write to each tenant's storage repository, through the storage App.
 | `provenance_verdicts` | a SHA-256 fingerprint of each version whose provenance was verified, so it is checked once per version | no: the fingerprint names no crate | a verdict found in a repository we write to would vouch for nothing |
 
 This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`
-mirrors it for the website, and `website/scripts/check-durable-records.js` (run by `pnpm lint`) fails when the
-migrations in `crates/privatecrates-server/migrations` leave standing a table that file does not list, or the other
-way round.
+mirrors it for the website, and `website/scripts/check-durable-records.js` (run by `pnpm lint`) fails unless this
+table, that file and the tables the migrations in `crates/privatecrates-server/migrations` leave standing all name
+the same tables.
 
 Threats this design has to survive, and how:
 
