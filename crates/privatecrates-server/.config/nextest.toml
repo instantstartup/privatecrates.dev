@@ -1,0 +1,4 @@
+# A test past 15 s is reported as slow, and one past 60 s (four periods) is stopped and fails. A gate test that needs
+# that long belongs behind `#[ignore]` as an on-demand measurement (see docs/load-test.md).
+[profile.default]
+slow-timeout = { period = "15s", terminate-after = 4 }

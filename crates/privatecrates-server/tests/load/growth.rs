@@ -37,6 +37,9 @@ const _: () = assert!(
 /// How long each GitHub call takes when start-up is measured with GitHub's latency: its REST API answers in roughly
 /// 100 to 300 ms at the median.
 const GITHUB_LATENCY: Duration = Duration::from_millis(150);
+/// How long each GitHub call takes in the suite's start-up count: just long enough that a round's calls overlap, so
+/// the misses merged, and with them the counts, are the same as at [`GITHUB_LATENCY`].
+const OVERLAP_LATENCY: Duration = Duration::from_millis(20);
 
 fn orgs(name: &'static str, orgs: usize) -> Size {
     Size {
@@ -239,10 +242,10 @@ async fn run(size: &Size) -> (Row, String) {
 
 const STARTUP_HEADER: &str = "| size | GitHub latency | organisations at once | App calls at once | start-up | per organisation | GitHub calls | App calls |\n|---|---|---|---|---|---|---|---|";
 
-/// Times the first discovery of `size` alone, with every GitHub call taking [`GITHUB_LATENCY`], prints its row and
+/// Times the first discovery of `size` alone, with every GitHub call taking `latency`, prints its row and
 /// asserts it found every organisation; answers its GitHub calls and how many of those were App calls. The latencies
 /// of [`run`] are left out: with GitHub's latency they would time the fake's delay.
-async fn startup_with_latency(size: &Size) -> (usize, usize) {
+async fn startup_with_latency(size: &Size, latency: Duration) -> (usize, usize) {
     let h = Harness::start_undiscovered(|_, _| {}).await;
     let mut orgs = vec![h.org.clone()];
     orgs.extend((1..size.orgs).map(|i| h.fake.add_org(&format!("org{i}"), &format!("org{i}"))));
@@ -250,7 +253,7 @@ async fn startup_with_latency(size: &Size) -> (usize, usize) {
         seed(&h.fake, org, size);
     }
     // Every path holds a `/`.
-    h.fake.slow_down("/", GITHUB_LATENCY);
+    h.fake.slow_down("/", latency);
     h.fake.clear_calls();
     let began = Instant::now();
     let discovered = tokio::time::timeout(DISCOVERY_DEADLINE, h.state.discover()).await;
@@ -260,7 +263,7 @@ async fn startup_with_latency(size: &Size) -> (usize, usize) {
     let row = format!(
         "{STARTUP_HEADER}\n| {} | {} | {} | {} | {} | {} | {} | {app_calls} |",
         size.name,
-        ms(GITHUB_LATENCY),
+        ms(latency),
         h.fake.peak_in_flight("/installation/repositories"),
         h.fake.peak_in_flight("/app/"),
         ms(startup),
@@ -274,11 +277,13 @@ async fn startup_with_latency(size: &Size) -> (usize, usize) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn startup_64_with_latency() {
+async fn startup_64_counts() {
     // Held exactly, as the per-installation ratchets are: a wider start-up may not make more calls, and the App's
-    // are one token mint per organisation and one page of each installation list.
+    // are one token mint per organisation and one page of each installation list. The counts depend on which calls
+    // overlap, as concurrent misses merge, not on how long each takes: a round's calls are all issued within
+    // microseconds, so 20 ms overlaps them as GitHub's latency does.
     assert_eq!(
-        startup_with_latency(&orgs("64 orgs", 64)).await,
+        startup_with_latency(&orgs("64 orgs", 64), OVERLAP_LATENCY).await,
         (1_538, 66),
         "start-up's (GitHub calls, App calls) moved"
     );
@@ -286,8 +291,18 @@ async fn startup_64_with_latency() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "on demand: see docs/load-test.md"]
-async fn startup_1000_with_latency() {
-    startup_with_latency(&orgs("1,000 orgs", 1_000)).await;
+async fn startup_64_with_github_latency() {
+    assert_eq!(
+        startup_with_latency(&orgs("64 orgs", 64), GITHUB_LATENCY).await,
+        (1_538, 66),
+        "start-up's (GitHub calls, App calls) moved"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "on demand: see docs/load-test.md"]
+async fn startup_1000_with_github_latency() {
+    startup_with_latency(&orgs("1,000 orgs", 1_000), GITHUB_LATENCY).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
