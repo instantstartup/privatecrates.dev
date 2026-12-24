@@ -83,6 +83,24 @@ describe('our own probes fail, upstream healthy: it is ours', () => {
 		expect(states(ev)).toEqual(ALL_OK);
 	});
 
+	it('the server reporting its sign-in secret refused takes down sign-in only, as ours, even during a GitHub incident', () => {
+		const refused = observation({ server: { ...server(), signIn: 'refused' } });
+		const ev = evaluate(refused, upstreams());
+		expect(states(ev)).toEqual({ ...ALL_OK, signin: 'outage' });
+		expect(byId(ev).signin).toMatchObject({
+			cause: 'ours',
+			reasons: [{ kind: 'ours', text: 'Signing in with GitHub fails: our configuration, being fixed' }],
+		});
+		const during = byId(evaluate(refused, upstreams(githubApiIncident('major_outage')))).signin;
+		expect(during).toMatchObject({ state: 'outage', cause: 'ours' });
+		expect(during.reasons.map((r) => r.kind)).toEqual(['ours', 'upstream']);
+	});
+
+	it.each([['ok'], ['unknown'], ['absent']] as const)('a sign-in check that is %s changes nothing', (signIn) => {
+		const s = signIn === 'absent' ? server() : { ...server(), signIn };
+		expect(evaluate(observation({ server: s }), upstreams())).toEqual(evaluate(observation(), upstreams()));
+	});
+
 	it('our failure is listed before an upstream incident that happens at the same time', () => {
 		const ev = evaluate(
 			observation({ healthz: { ok: false, status: 503, ms: 20, error: 'HTTP 503' }, server: undefined }),

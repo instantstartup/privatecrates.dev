@@ -5,9 +5,11 @@
  *
  * 1. **Our probes.** If `/healthz` fails, every component that runs on our server is in outage; if the canary registry
  *    does not answer Cargo, the components on tenant hosts are too; if `/api/status` fails (not merely missing), the
- *    website is degraded. These probes call neither GitHub nor Stripe, so a failure is ours whatever upstream says:
- *    it is listed first, and any upstream incident after it. The exception is a `/healthz` 503 with a known reason
- *    (healthz.ts): the server is up, but its own discovery of its tenants through GitHub has not succeeded yet.
+ *    website is degraded; if the server reports GitHub refusing its sign-in client secret (our configuration), sign-in
+ *    is in outage. These probes call neither GitHub nor Stripe, and a refused secret is ours, so a failure is ours
+ *    whatever upstream says: it is listed first, and any upstream incident after it. The exception is a `/healthz` 503
+ *    with a known reason (healthz.ts): the server is up, but its own discovery of its tenants through GitHub has not
+ *    succeeded yet.
  *    - The website is served all the same: degraded (its account pages wait for the tenants).
  *    - The other components on our server are in outage.
  *    - Starting up, or GitHub refusing one of our Apps (our configuration), is ours whatever GitHub says. A discovery
@@ -177,6 +179,10 @@ function ourReasons(def: ComponentDefinition, obs: Observation): OurFindings {
 			text: 'The registry is not answering Cargo',
 			detail: `Canary registry: ${describeProbe(obs.canary)}`,
 		});
+	}
+	if (def.signInSecret && obs.server?.signIn === 'refused') {
+		state = 'outage';
+		reasons.push({ kind: 'ours', text: 'Signing in with GitHub fails: our configuration, being fixed' });
 	}
 	if (def.statusEndpoint && !obs.apiStatus.ok && !obs.apiStatusMissing) {
 		state = worst(state, 'degraded');
