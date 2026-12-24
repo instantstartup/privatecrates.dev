@@ -20,8 +20,8 @@
 // Billing scenarios, each with the single organisation acme (add &preview=0: in the preview they are all free):
 //   ?mock=free           3 members: free, live
 //   ?mock=free-again     4 members, with a paid subscription still running (the "you can cancel" note)
-//   ?mock=over-limit     12 members, set up, before its trial (Stripe failed as the registry was created): the plan
-//                        step shows the server's detail until the refresh starts the trial
+//   ?mock=over-limit     12 members, set up, before its trial (Stripe refused it as the registry was created): the
+//                        plan step offers the trial again
 //   ?mock=trial          mid-trial, no card
 //   ?mock=trial-ending   9 days of trial left, no card: the banner
 //   ?mock=auto-trial     the trial started by itself (grew past 5): asks an admin for a billing email

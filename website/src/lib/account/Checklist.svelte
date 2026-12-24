@@ -13,12 +13,13 @@
 	} from '$lib/api';
 	import AgentPrompt from '$lib/components/AgentPrompt.svelte';
 	import Callout from '$lib/components/Callout.svelte';
-	import { TRIAL_MONTHS } from '$lib/site';
+	import { FREE_MEMBER_LIMIT, TRIAL_MONTHS } from '$lib/site';
 	import { setupPrompt } from '$lib/snippets';
 	import ErrorNotice from './ErrorNotice.svelte';
-	import { baseDomain } from './format';
+	import { baseDomain, plural } from './format';
 	import SlugForm from './SlugForm.svelte';
 	import { IMMUTABLE_RELEASES, isPlanStep, listedSteps, opensNewTab, stepComplete } from './steps';
+	import TrialForm from './TrialForm.svelte';
 
 	interface Props {
 		doc: Onboarding;
@@ -29,8 +30,8 @@
 		onrefresh: () => Promise<void>;
 		onchange: (doc: Onboarding) => void;
 		/**
-		 * Called after the registry is created with the free trial, with the new onboarding document already passed to
-		 * onchange.
+		 * Called after the free trial starts, with the registry or from the plan step, with the new onboarding document
+		 * already passed to onchange.
 		 */
 		ontrialstarted?: () => void;
 		refreshing: boolean;
@@ -99,23 +100,33 @@
 		}
 	};
 
-	/** The free trial an admin starts with the registry name, per docs/website-api.md. */
+	const limit = $derived(org.free_member_limit ?? FREE_MEMBER_LIMIT);
+	const members = $derived(org.members ?? null);
+	/** The free trial an admin can start, per docs/website-api.md. */
 	const trialAvailable = $derived(!preview && !!org.trial_available);
+	const registryCreated = $derived(doc.steps.some((s) => s.id === 'settings' && s.status === 'done'));
 	/**
-	 * What the plan step offers an admin. The trial is started by the settings form; a plan step still to do with a
-	 * trial available means Stripe failed then, and the registry panel offers it again.
+	 * What the plan step offers an admin. Until the registry exists, the settings form starts the trial with it; a
+	 * trial still available once it exists means Stripe refused it then, so the plan step offers it again.
 	 */
-	const planAction = $derived<'checkout' | null>(
-		!preview && !trialAvailable && planOf(org) === 'inactive' && hasSubscription(org) ? 'checkout' : null
-	);
+	const planAction = $derived.by<'trial' | 'checkout' | null>(() => {
+		if (trialAvailable) return registryCreated ? 'trial' : null;
+		return !preview && planOf(org) === 'inactive' && hasSubscription(org) ? 'checkout' : null;
+	});
 
 	const shown = $derived(listedSteps(doc.steps, planOf(org), preview));
 
 	function planCopy(step: Step): StepCopy {
 		// Listed once done only when past due: the server's detail says what to do.
 		if (step.status === 'done') return { title: 'Plan', body: step.detail ?? '' };
+		const count = members === null ? 'This organisation' : `${plural(members, 'member')}:`;
 		if (trialAvailable)
-			return { title: `Start your ${TRIAL_MONTHS}-month free trial`, body: step.detail ?? '' };
+			return {
+				title: `Start your ${TRIAL_MONTHS}-month free trial`,
+				body:
+					step.detail ??
+					`${count} more than the ${limit} the free plan covers. Start a ${TRIAL_MONTHS}-month free trial, no card needed.`
+			};
 		if (planAction === 'checkout')
 			return {
 				title: 'Subscribe',
@@ -209,6 +220,11 @@
 		if (trialAvailable) ontrialstarted?.();
 	}
 
+	function trialStarted(started: Onboarding) {
+		onchange(started);
+		ontrialstarted?.();
+	}
+
 	async function subscribe() {
 		busy = 'checkout';
 		planError = null;
@@ -293,7 +309,9 @@
 								{#if planError}
 									<ErrorNotice error={planError} title={planErrorTitle} />
 								{/if}
-								{#if planAction === 'checkout'}
+								{#if planAction === 'trial'}
+									<TrialForm org={doc.org.login} price={priceOf(org)} onstarted={trialStarted} />
+								{:else if planAction === 'checkout'}
 									<div class="row">
 										<button
 											class="btn btn-primary"
