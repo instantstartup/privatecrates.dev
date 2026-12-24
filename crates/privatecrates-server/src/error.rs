@@ -18,7 +18,7 @@ use crate::{
     github::GitHubError,
     oidc::OidcError,
     records::RecordsError,
-    tenant::{NotDiscovered, RefreshError},
+    tenant::{DiscoveryError, NotDiscovered, RefreshError},
 };
 
 /// Clone, so that every request waiting on one cache fill gets its error: the sources that are not Clone are shared.
@@ -864,6 +864,15 @@ impl From<NotDiscovered> for ApiError {
                 retry_after: HeaderValue::from(1u64),
             },
             NotDiscovered::Refused(_) | NotDiscovered::Failed => Self::GitHubAppUnavailable,
+        }
+    }
+}
+
+impl From<DiscoveryError> for ApiError {
+    fn from(e: DiscoveryError) -> Self {
+        match e {
+            DiscoveryError::GitHub { source } => source.into(),
+            DiscoveryError::Records { source } => source.into(),
         }
     }
 }

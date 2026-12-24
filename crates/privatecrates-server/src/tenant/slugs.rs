@@ -1,0 +1,288 @@
+//! Which organisation serves each registry name (slug). An organisation's settings name the slug it asks for; the
+//! holders in our records (`Records::slug_holders`) decide which organisation has it, whatever order organisations
+//! load in and however often the server restarts.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
+};
+
+use time::OffsetDateTime;
+
+use super::Tenant;
+use crate::records::HolderChange;
+
+/// An organisation that loaded, naming the slug in its settings, with when it installed the storage App.
+pub(super) struct Claimant {
+    pub tenant: Arc<Tenant>,
+    pub installed_at: OffsetDateTime,
+}
+
+impl Claimant {
+    /// Lower is earlier: when the storage App was installed, then its installation ID, which GitHub hands out in
+    /// order.
+    fn installed(&self) -> (OffsetDateTime, u64) {
+        (self.installed_at, self.tenant.storage_installation)
+    }
+
+    fn org_id(&self) -> u64 {
+        self.tenant.org_id
+    }
+}
+
+/// What [`assign_slugs`] decided.
+pub(super) struct Assigned {
+    /// The tenant serving each slug.
+    pub served: HashMap<String, Arc<Tenant>>,
+    /// The holders to record before serving, in order.
+    pub changes: Vec<HolderChange>,
+    /// How many slugs are held once `changes` are recorded.
+    pub holders: usize,
+}
+
+/// Which claimant serves each slug, given the recorded `holders` (slug → organisation ID):
+/// - a held slug is served only to its holder, and only while the holder's settings name it;
+/// - a slug nobody holds goes to the claimant that installed the storage App first, whatever order the claimants
+///   come in, and it becomes that organisation's;
+/// - an organisation's hold moves to another slug only when its own settings name that slug and it gets it; the slug
+///   it held is then free for others.
+///
+/// Every other claimant is refused, and logged by organisation ID.
+pub(super) fn assign_slugs(holders: &HashMap<String, u64>, claimants: Vec<Claimant>) -> Assigned {
+    let loaded: HashSet<u64> = claimants.iter().map(Claimant::org_id).collect();
+    // By slug, so that the changes come out in one order whatever order the claimants came in.
+    let mut claims: BTreeMap<String, Vec<Claimant>> = BTreeMap::new();
+    for claimant in claimants {
+        claims
+            .entry(claimant.tenant.slug.clone())
+            .or_default()
+            .push(claimant);
+    }
+    let mut served = HashMap::new();
+    let mut free = Vec::new();
+    // Held slugs whose holder loaded naming another slug: free once the holder has that one.
+    let mut leaving = Vec::new();
+    for (slug, claimants) in claims {
+        match holders.get(&slug).copied() {
+            None => free.push((slug, claimants)),
+            Some(holder) if claimants.iter().any(|c| c.org_id() == holder) => {
+                serve(&mut served, slug, claimants, holder);
+            }
+            Some(holder) if loaded.contains(&holder) => leaving.push((holder, slug, claimants)),
+            Some(holder) => refuse(&claimants, holder),
+        }
+    }
+    let mut changes = Vec::new();
+    let mut moved = HashSet::new();
+    // Each round decides the free slugs, which may free slugs their winners held: at most one round per slug.
+    while !free.is_empty() {
+        for (slug, claimants) in std::mem::take(&mut free) {
+            let Some(winner) = claimants.iter().min_by_key(|c| c.installed()) else {
+                continue;
+            };
+            let winner = winner.org_id();
+            changes.push(HolderChange {
+                slug: slug.clone(),
+                org_id: winner,
+            });
+            moved.insert(winner);
+            serve(&mut served, slug, claimants, winner);
+        }
+        let (freed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut leaving)
+            .into_iter()
+            .partition(|(holder, _, _)| moved.contains(holder));
+        leaving = kept;
+        free = freed
+            .into_iter()
+            .map(|(_, slug, claimants)| (slug, claimants))
+            .collect();
+    }
+    for (holder, _, claimants) in leaving {
+        refuse(&claimants, holder);
+    }
+    let held: HashSet<u64> = holders.values().copied().collect();
+    let holders = holders.len() + changes.iter().filter(|c| !held.contains(&c.org_id)).count();
+    Assigned {
+        served,
+        changes,
+        holders,
+    }
+}
+
+/// Serves `slug` to `winner`, one of `claimants`, refusing the others.
+fn serve(
+    served: &mut HashMap<String, Arc<Tenant>>,
+    slug: String,
+    claimants: Vec<Claimant>,
+    winner: u64,
+) {
+    for claimant in claimants {
+        if claimant.org_id() == winner {
+            served.insert(slug.clone(), claimant.tenant);
+        } else {
+            log::error!(org_id = claimant.org_id(), serving_org_id = winner; "organisation's slug is claimed by another; not serving it");
+        }
+    }
+}
+
+/// Serves `claimants`' slug to none of them: `holder` holds it, and is not serving it now.
+fn refuse(claimants: &[Claimant], holder: u64) {
+    for claimant in claimants {
+        log::error!(org_id = claimant.org_id(), holder_org_id = holder; "organisation's slug is held by another; not serving it");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tenant::tests::tenant;
+
+    /// A claimant: its organisation ID, the slug its settings name, how many seconds after the first installation it
+    /// installed the storage App, and its installation ID.
+    type Claim = (u64, &'static str, i64, u64);
+
+    fn claimant(&(org_id, slug, after, installation): &Claim) -> Claimant {
+        Claimant {
+            tenant: Arc::new(Tenant {
+                org_id,
+                storage_installation: installation,
+                ..tenant(slug)
+            }),
+            installed_at: OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(after),
+        }
+    }
+
+    /// Every order of `items`.
+    fn orders<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
+        if items.is_empty() {
+            return vec![Vec::new()];
+        }
+        let mut all = Vec::new();
+        for i in 0..items.len() {
+            let mut rest = items.to_vec();
+            let first = rest.remove(i);
+            for mut order in orders(&rest) {
+                order.insert(0, first.clone());
+                all.push(order);
+            }
+        }
+        all
+    }
+
+    fn map(pairs: &[(&str, u64)]) -> BTreeMap<String, u64> {
+        pairs.iter().map(|&(s, o)| (s.to_owned(), o)).collect()
+    }
+
+    #[test]
+    fn a_slug_goes_to_its_holder_or_else_to_the_first_installation() {
+        // (case, holders, claims, served, holder changes in order)
+        let cases: [(
+            &str,
+            &[(&str, u64)],
+            &[Claim],
+            &[(&str, u64)],
+            &[(&str, u64)],
+        ); 10] = [
+            (
+                "one claim",
+                &[],
+                &[(1, "a", 0, 10)],
+                &[("a", 1)],
+                &[("a", 1)],
+            ),
+            (
+                "the holder keeps its slug against one installed earlier",
+                &[("a", 1)],
+                &[(1, "a", 5, 20), (2, "a", 0, 10)],
+                &[("a", 1)],
+                &[],
+            ),
+            (
+                "the holder keeps its slug against two",
+                &[("a", 1)],
+                &[(1, "a", 5, 20), (2, "a", 0, 10), (3, "a", 0, 5)],
+                &[("a", 1)],
+                &[],
+            ),
+            (
+                "newcomers on a free slug: the first installation",
+                &[],
+                &[(2, "a", 1, 10), (3, "a", 0, 30)],
+                &[("a", 3)],
+                &[("a", 3)],
+            ),
+            (
+                "newcomers installed at once: the lower installation ID",
+                &[],
+                &[(2, "a", 0, 30), (3, "a", 0, 10), (4, "a", 0, 20)],
+                &[("a", 3)],
+                &[("a", 3)],
+            ),
+            (
+                "three newcomers on a free slug beside a held one",
+                &[("b", 1)],
+                &[
+                    (1, "b", 9, 1),
+                    (2, "a", 2, 2),
+                    (3, "a", 1, 3),
+                    (4, "a", 3, 4),
+                ],
+                &[("a", 3), ("b", 1)],
+                &[("a", 3)],
+            ),
+            (
+                "the holder naming another slug frees the old one",
+                &[("a", 1)],
+                &[(1, "b", 0, 10), (2, "a", 1, 20)],
+                &[("a", 2), ("b", 1)],
+                &[("b", 1), ("a", 2)],
+            ),
+            (
+                "a held slug whose holder did not load is served to nobody else",
+                &[("a", 1)],
+                &[(2, "a", 0, 10), (3, "a", 1, 20)],
+                &[],
+                &[],
+            ),
+            (
+                "a holder refused the slug it now names keeps the one it held, unserved",
+                &[("a", 1)],
+                &[(1, "b", 5, 50), (3, "b", 0, 30), (2, "a", 0, 20)],
+                &[("b", 3)],
+                &[("b", 3)],
+            ),
+            (
+                "slugs freed in a chain",
+                &[("a", 1), ("b", 2)],
+                &[(1, "c", 0, 10), (2, "a", 0, 20), (3, "b", 0, 30)],
+                &[("a", 2), ("b", 3), ("c", 1)],
+                &[("c", 1), ("a", 2), ("b", 3)],
+            ),
+        ];
+        for (case, holders, claims, served, changes) in cases {
+            let holders: HashMap<String, u64> = map(holders).into_iter().collect();
+            for order in orders(claims) {
+                let context = format!("{case}, in the order {order:?}");
+                let assigned = assign_slugs(&holders, order.iter().map(claimant).collect());
+                let found: BTreeMap<String, u64> = assigned
+                    .served
+                    .iter()
+                    .map(|(slug, t)| (slug.clone(), t.org_id))
+                    .collect();
+                assert_eq!(found, map(served), "{context}");
+                let recorded: Vec<(&str, u64)> = assigned
+                    .changes
+                    .iter()
+                    .map(|c| (c.slug.as_str(), c.org_id))
+                    .collect();
+                assert_eq!(recorded, changes, "{context}");
+                let mut after = holders.clone();
+                for c in &assigned.changes {
+                    after.retain(|_, org_id| *org_id != c.org_id);
+                    after.insert(c.slug.clone(), c.org_id);
+                }
+                assert_eq!(assigned.holders, after.len(), "{context}");
+            }
+        }
+    }
+}

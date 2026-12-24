@@ -12,9 +12,9 @@ use privatecrates_common::{TERMS_VERSION, audience, sha256_hex};
 use privatecrates_server::{
     AppState,
     config::{self, AppConfig, Config, StripeConfig, StripeMode},
-    github::GitHubError,
     records::{self, Acceptance, Via},
     router,
+    tenant::DiscoveryError,
     token_bucket::TokenBucketConfig,
 };
 use privatecrates_testkit::{FakeGitHub, Org, READER_APP_ID, STORAGE_APP_ID, stripe::FakeStripe};
@@ -78,7 +78,7 @@ impl Harness {
     /// discovery gave rather than unwrapping it: the server serves whatever state that left it in.
     pub async fn start_prepared(
         prepare: impl FnOnce(&FakeGitHub, &mut Config),
-    ) -> (Self, Result<(), GitHubError>) {
+    ) -> (Self, Result<(), DiscoveryError>) {
         Self::launch(Options::default(), prepare).await
     }
 
@@ -93,7 +93,7 @@ impl Harness {
     async fn launch(
         options: Options,
         prepare: impl FnOnce(&FakeGitHub, &mut Config),
-    ) -> (Self, Result<(), GitHubError>) {
+    ) -> (Self, Result<(), DiscoveryError>) {
         let harness = Self::serve(options, prepare).await;
         let discovered = harness.state.discover().await;
         harness.state.billing.load().await.unwrap();

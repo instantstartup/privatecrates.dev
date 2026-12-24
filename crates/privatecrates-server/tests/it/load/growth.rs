@@ -8,7 +8,7 @@ use std::{
 };
 
 use privatecrates_common::index;
-use privatecrates_server::github::GitHubError;
+use privatecrates_server::tenant::DiscoveryError;
 use privatecrates_testkit::{FakeGitHub, ratelimit::Principal};
 use tokio::task::JoinHandle;
 
@@ -58,7 +58,7 @@ struct Probe {
 struct Row {
     size: &'static str,
     /// `None` when it was still running at [`DISCOVERY_DEADLINE`].
-    discovered: Option<Result<(), GitHubError>>,
+    discovered: Option<Result<(), DiscoveryError>>,
     startup: Duration,
     calls: usize,
     most_per_installation: u64,

@@ -60,11 +60,16 @@ A tenant is one GitHub organisation that has installed both of our GitHub Apps (
 own hostname, `{slug}.privatecrates.dev`. The slug is chosen at sign-up and recorded in the
 tenant's storage repository (§5), not keyed to the organisation login, so an organisation rename breaks nothing.
 
-The set of tenants is derived at start-up and kept current by webhooks (§7). There is no tenant database:
+The set of tenants is derived at start-up and kept current by webhooks (§7). There is no tenant database beyond
+which organisation holds each slug (§10.1):
 - `GET /app/installations` for each App gives the organisations that have installed it; a tenant needs both;
 - the storage App is installed on exactly one repository in the organisation, which is therefore the storage
   repository (an installation on more than one repository is a configuration error, reported and not served);
 - `privatecrates.toml` in that repository gives the slug.
+
+A name, once served, stays with its organisation: no other organisation whose settings name it is served under it,
+across restarts and while the holder's repository can't be read. A name nobody holds goes to the organisation that
+installed the storage App first, and an organisation gives up its name only by naming another that it then gets.
 
 ### 2.2 Pricing and billing
 
