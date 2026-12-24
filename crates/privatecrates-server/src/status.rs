@@ -26,7 +26,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Response {
         .map(|m| m.summary())
         .unwrap_or_default();
     let sign_in = state.sign_in.current();
-    let (refused, last_refused_at) = state.webhook_refusals.snapshot();
+    let refused = state.webhook_refusals.snapshot();
     let mut response = Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "started_at": rfc3339(Some(state.started_at)),
@@ -50,8 +50,8 @@ async fn status(State(state): State<Arc<AppState>>) -> Response {
             "checked_at": rfc3339(sign_in.at),
         },
         "webhooks": {
-            "refused_since_start": refused,
-            "last_refused_at": rfc3339(last_refused_at),
+            "refused_since_start": refused.count,
+            "last_refused_at": rfc3339(refused.last_at_secs),
         },
     }))
     .into_response();

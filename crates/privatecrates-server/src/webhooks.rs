@@ -41,17 +41,24 @@ pub fn deliveries() -> moka::future::Cache<String, ()> {
 /// Deliveries refused since the server started, for `/api/status`: how many, and when the last one came (Unix
 /// seconds). Nothing about who sent them.
 #[derive(Default)]
-pub struct Refusals(Mutex<(u64, Option<u64>)>);
+pub struct Refusals(Mutex<RefusalCount>);
+
+/// What [`Refusals`] has counted so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RefusalCount {
+    pub count: u64,
+    /// When the last refused delivery came, in Unix seconds; `None` before the first.
+    pub last_at_secs: Option<u64>,
+}
 
 impl Refusals {
     fn record(&self, now_secs: u64) {
         let mut refusals = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        refusals.0 += 1;
-        refusals.1 = Some(now_secs);
+        refusals.count += 1;
+        refusals.last_at_secs = Some(now_secs);
     }
 
-    /// How many deliveries were refused, and when the last one was.
-    pub fn snapshot(&self) -> (u64, Option<u64>) {
+    pub fn snapshot(&self) -> RefusalCount {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -94,32 +101,32 @@ async fn github(
 ) -> Result<StatusCode, ApiError> {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     let event = event_label(header("x-github-event"));
-    let refused = |err: ApiError| {
-        if let Some(message) = refusal_message(&err) {
-            state.webhook_refusals.record(github::now_secs());
-            log::warn!(event, check = "WEBHOOK_SECRET"; "{message}");
-        }
-        err
+    // Counts and logs `err` when it refuses the delivery, answering whether it did.
+    let refused = |err: &ApiError| {
+        let Some(message) = refusal_message(err) else {
+            return false;
+        };
+        state.webhook_refusals.record(github::now_secs());
+        log::warn!(event, check = "WEBHOOK_SECRET"; "{message}");
+        true
     };
-    verify(&state.config.webhook_secrets, &headers, &body).map_err(refused)?;
+    if let Err(err) = verify(&state.config.webhook_secrets, &headers, &body) {
+        refused(&err);
+        return Err(err);
+    }
     let delivery = header("x-github-delivery").map(str::to_owned);
     let duplicate = delivery
         .as_ref()
         .is_some_and(|id| state.webhook_deliveries.contains_key(id));
     if duplicate {
-        log::info!(event, duplicate; "accepted a GitHub webhook delivery");
+        log::info!(event, duplicate = true; "accepted a GitHub webhook delivery");
         return Ok(StatusCode::NO_CONTENT);
     }
-    let handled = handle(&state, header("x-github-event").unwrap_or_default(), &body)
-        .await
-        .map_err(refused);
-    // One line per delivery: an unreadable body was logged as refused, while another failure to handle it leaves
-    // the delivery accepted.
-    if !handled
-        .as_ref()
-        .is_err_and(|err| refusal_message(err).is_some())
-    {
-        log::info!(event, duplicate; "accepted a GitHub webhook delivery");
+    let handled = handle(&state, header("x-github-event").unwrap_or_default(), &body).await;
+    // One line per delivery: a failure to handle it that is not a refusal leaves the delivery accepted.
+    match &handled {
+        Err(err) if refused(err) => {}
+        _ => log::info!(event, duplicate = false; "accepted a GitHub webhook delivery"),
     }
     handled?;
     // Recorded only once handled, so that a redelivery of a failed event is not ignored.
@@ -407,9 +414,21 @@ mod tests {
     #[test]
     fn refusals_count_and_keep_the_last_time() {
         let refusals = Refusals::default();
-        assert_eq!(refusals.snapshot(), (0, None));
+        assert_eq!(
+            refusals.snapshot(),
+            RefusalCount {
+                count: 0,
+                last_at_secs: None
+            }
+        );
         refusals.record(1_000);
         refusals.record(2_000);
-        assert_eq!(refusals.snapshot(), (2, Some(2_000)));
+        assert_eq!(
+            refusals.snapshot(),
+            RefusalCount {
+                count: 2,
+                last_at_secs: Some(2_000)
+            }
+        );
     }
 }
