@@ -10,6 +10,8 @@ pub mod crate_file;
 pub mod crates_io;
 pub mod discovery;
 pub mod error;
+#[cfg(unix)]
+pub mod file_limit;
 pub mod github;
 pub mod http_error;
 mod log_chain;

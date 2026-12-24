@@ -84,7 +84,7 @@ or GitHub's own wait when it is the rate limit), which Cargo waits out and retri
 | Server memory | about 34 KiB per organisation of 5 developers and 20 crates | measured, growth sizes | 10,000 organisations: about 332 MiB (computed: 10,000 x 34 KiB). Railway's Pro plan allows 24 GB a replica [R2]: 24 GiB / 34 KiB is about 740,000 such organisations (computed). One organisation of 1,000 developers and 5,000 crates: 58 - 33 = 25 MiB (measured, `load_one_large_org`) |
 | Replicas | exactly 1 ([deploy.md §1](deploy.md#1-decisions)) | design | growth is a larger replica, never more of them |
 | Database | the durable records of SPEC §10.1 (`records.rs`) | code | a row per acceptance, and one per verified version. The load test reports no database figure |
-| Open files | not known for the deployed server | not checked | §4 |
+| Open files | the server raises its soft limit to the hard limit at start-up and logs both (`open files limit`) | code | the deployed values are read from the server's start-up log and stay out of this repository (§4) |
 | One large organisation | 1,000 developers, 5,000 crates | measured, `load_one_large_org` | start-up 468 ms, memory 58 MiB once started, cold read p99 2.9 ms (measured) |
 
 ## 3. What is met first
@@ -139,8 +139,9 @@ organisation, and memory at 10,000 is about 332 MiB.
 
 Before launch:
 
-- Check the deployed server's open-files limit: the load test ran client and server in one process, so it shows
-  nothing about the server alone.
+- Read the deployed server's open-files limit from its start-up log line, `open files limit`: the server raises its
+  soft limit to the hard limit at start-up and logs both. The load test ran client and server in one process, so it
+  shows nothing about the server alone. The values read stay out of this repository.
 
 Can wait:
 

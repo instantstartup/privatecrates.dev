@@ -46,6 +46,9 @@ tower = { version = "0.5.3", features = ["limit", "load-shed", "timeout", "util"
 tower-http = { version = "0.7.1", features = ["compression-gzip", "fs", "limit"] }
 url = "2.5.9"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.5", default-features = false, features = ["std", "process"] }
+
 [lints.rust]
 unsafe_code = "forbid"
 
