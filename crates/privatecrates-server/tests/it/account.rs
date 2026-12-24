@@ -65,7 +65,8 @@ async fn sign_in_round_trip() {
     assert_eq!(
         body,
         json!({
-            "user": null, "orgs": [], "install_url": install_url, "preview": true, "terms": terms,
+            "user": null, "orgs": [], "install_url": install_url, "preview": true,
+            "stripe_test_mode": false, "terms": terms,
         })
     );
 
@@ -100,6 +101,28 @@ async fn sign_in_round_trip() {
     assert_eq!(cleared, "pc_session=");
     let header = logout.headers()["set-cookie"].to_str().unwrap();
     assert!(header.contains("Max-Age=0"), "{header}");
+}
+
+#[tokio::test]
+async fn the_session_says_when_billing_is_in_stripe_test_mode() {
+    for (preview, expected) in [(false, true), (true, false)] {
+        let h = Harness::start_with(Options {
+            preview,
+            stripe: true,
+            ..Options::default()
+        })
+        .await;
+        let (_, session) = admin(&h).await;
+        for signed_in in ["", session.as_str()] {
+            let body: Value = h
+                .api_get("/api/session", signed_in)
+                .await
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(body["stripe_test_mode"], expected, "preview {preview}");
+        }
+    }
 }
 
 #[tokio::test]

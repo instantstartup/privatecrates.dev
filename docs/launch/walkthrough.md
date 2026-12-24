@@ -14,15 +14,20 @@ A=https://dev.privatecrates.dev     # then https://privatecrates.dev
 ORG=pc-launch-check
 ```
 
-## 0. Dev only: switch billing on
+## 0. Dev only: make every organisation billable
 
-- [ ] 0.1 `railway variable set -e dev -s privatecrates PREVIEW=false FREE_MEMBER_LIMIT=0`. This makes even a
+Dev already runs billing on Stripe's test mode with `PREVIEW=false` (deploy.md §5.1).
+
+- [ ] 0.1 `railway variable set -e dev -s privatecrates FREE_MEMBER_LIMIT=0`. This makes even a
       one-member organisation billable, so §6 can be tested without 6 accounts.
       **Expect:** a deploy, then `curl -fsS $A/healthz` prints `ok`.
       **Send back** if the deploy fails: the last 30 lines of `railway logs -e dev -s privatecrates`.
-- [ ] 0.2 Afterwards (end of §7): `railway variable set -e dev -s privatecrates PREVIEW=true FREE_MEMBER_LIMIT=5`.
+- [ ] 0.2 Afterwards (end of §7): `railway variable set -e dev -s privatecrates FREE_MEMBER_LIMIT=5`.
 
 ## 1. Public pages
+
+1.1 and 1.2 are for production only: dev's static pages keep their preview wording, as `PREVIEW` in
+`website/src/lib/site.ts` is a build constant (deploy.md §5.1).
 
 - [ ] 1.1 Open `$A/pricing`. **Expect:** no "preview" or "planned" wording; "$10 a month for each member past 5 up to
       $100", the table of steps and "never more than $500"; the trial length; a way to the terms. **Send back:** a

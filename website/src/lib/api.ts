@@ -89,6 +89,8 @@ export interface Session {
 	install_url?: string;
 	/** The preview: billing is off and every organisation is free. Absent (false) once billing is on. */
 	preview?: boolean;
+	/** Billing is on with a Stripe test-mode key: no real money is taken. Absent (false) from older servers. */
+	stripe_test_mode?: boolean;
 	/** The current terms; absent from servers older than the terms. */
 	terms?: Terms;
 }

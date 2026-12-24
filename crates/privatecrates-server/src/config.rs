@@ -88,6 +88,17 @@ pub struct StripeConfig {
     pub webhook_secret: Vec<u8>,
     /// The monthly price every subscription is for.
     pub price_id: String,
+    /// Read from `secret_key`'s prefix, and checked against `BASE_DOMAIN` at start-up.
+    pub mode: StripeMode,
+}
+
+/// Which of Stripe's modes a key belongs to. Only production takes real money.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StripeMode {
+    /// `sk_test_…` or `rk_test_…`: no real money moves.
+    Test,
+    /// `sk_live_…` or `rk_live_…`.
+    Live,
 }
 
 /// What a request's `Host` names.
@@ -125,12 +136,17 @@ impl Config {
             });
         }
         let stripe = match optional("STRIPE_SECRET_KEY") {
-            Some(secret_key) => Some(StripeConfig {
-                api: url_or("STRIPE_API_URL", "https://api.stripe.com")?,
-                secret_key,
-                webhook_secret: required("STRIPE_WEBHOOK_SECRET")?.into_bytes(),
-                price_id: required("STRIPE_PRICE_ID")?,
-            }),
+            Some(secret_key) => {
+                let mode = stripe_mode(&secret_key)?;
+                check_stripe_mode(&base_domain, mode)?;
+                Some(StripeConfig {
+                    api: url_or("STRIPE_API_URL", "https://api.stripe.com")?,
+                    secret_key,
+                    webhook_secret: required("STRIPE_WEBHOOK_SECRET")?.into_bytes(),
+                    price_id: required("STRIPE_PRICE_ID")?,
+                    mode,
+                })
+            }
             None => None,
         };
         Ok(Self {
@@ -232,6 +248,41 @@ impl Config {
 /// Whether this looks like a deployment rather than local development: one of our domains, or a public preview.
 fn database_required(base_domain: &str, public_scheme: &str, preview: bool) -> bool {
     DEPLOYED_DOMAINS.contains(&base_domain) || (preview && public_scheme == "https")
+}
+
+/// The mode of a Stripe secret (`sk_`) or restricted (`rk_`) key. The error never holds the key.
+fn stripe_mode(key: &str) -> Result<StripeMode, ConfigError> {
+    if ["sk_test_", "rk_test_"].iter().any(|p| key.starts_with(p)) {
+        Ok(StripeMode::Test)
+    } else if ["sk_live_", "rk_live_"].iter().any(|p| key.starts_with(p)) {
+        Ok(StripeMode::Live)
+    } else {
+        Err(ConfigError::Invalid {
+            name: "STRIPE_SECRET_KEY",
+            reason: "must be a Stripe secret or restricted key, starting sk_test_, rk_test_, sk_live_ or rk_live_"
+                .into(),
+        })
+    }
+}
+
+/// Live keys only on production, test keys everywhere else, as `scripts/stripe-setup.sh` sets them up: a server
+/// off production never takes real money, and production never takes test payments.
+fn check_stripe_mode(base_domain: &str, mode: StripeMode) -> Result<(), ConfigError> {
+    let reason = match (base_domain == PRODUCTION_DOMAIN, mode) {
+        (true, StripeMode::Live) | (false, StripeMode::Test) => return Ok(()),
+        (false, StripeMode::Live) => format!(
+            "it is a live-mode key, but BASE_DOMAIN {base_domain} is not production: use a test-mode key \
+             (sk_test_… or rk_test_…)"
+        ),
+        (true, StripeMode::Test) => format!(
+            "it is a test-mode key, but BASE_DOMAIN {base_domain} is production: use a live-mode key \
+             (sk_live_… or rk_live_…)"
+        ),
+    };
+    Err(ConfigError::Invalid {
+        name: "STRIPE_SECRET_KEY",
+        reason,
+    })
 }
 
 fn secret(name: &'static str) -> Result<Vec<u8>, ConfigError> {
@@ -377,6 +428,104 @@ pub(crate) mod tests {
         assert!(database_required("staging.example.com", "https", true));
         assert!(!database_required("localhost:8080", "http", true));
         assert!(!database_required("staging.example.com", "https", false));
+    }
+
+    #[test]
+    fn stripe_mode_reads_each_prefix() {
+        for (key, mode) in [
+            ("sk_test_x", StripeMode::Test),
+            ("rk_test_x", StripeMode::Test),
+            ("sk_live_x", StripeMode::Live),
+            ("rk_live_x", StripeMode::Live),
+        ] {
+            assert_eq!(stripe_mode(key).unwrap(), mode, "{key}");
+        }
+        for key in ["pk_test_x", "sk_x", "sk_test", ""] {
+            assert!(
+                matches!(
+                    stripe_mode(key),
+                    Err(ConfigError::Invalid {
+                        name: "STRIPE_SECRET_KEY",
+                        ..
+                    })
+                ),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn live_key_only_on_production() {
+        for (domain, mode, ok) in [
+            ("privatecrates.dev", StripeMode::Live, true),
+            ("dev.privatecrates.dev", StripeMode::Live, false),
+            ("localhost:8080", StripeMode::Live, false),
+            ("privatecrates.dev", StripeMode::Test, false),
+            ("dev.privatecrates.dev", StripeMode::Test, true),
+            ("localhost:8080", StripeMode::Test, true),
+        ] {
+            assert_eq!(
+                check_stripe_mode(domain, mode).is_ok(),
+                ok,
+                "{domain} {mode:?}"
+            );
+        }
+        let error = check_stripe_mode("dev.privatecrates.dev", StripeMode::Live).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "STRIPE_SECRET_KEY is invalid: it is a live-mode key, but BASE_DOMAIN dev.privatecrates.dev is not \
+             production: use a test-mode key (sk_test_… or rk_test_…)"
+        );
+    }
+
+    /// Over generated keys, valid and not: no error from reading or checking a key repeats it.
+    #[test]
+    fn no_stripe_key_error_holds_the_key() {
+        let seed: u64 = 0x5eed_57a1;
+        println!("seed {seed:#x}");
+        let mut state = seed;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        const PIECES: &[&str] = &[
+            "sk_",
+            "rk_",
+            "pk_",
+            "test_",
+            "live_",
+            "_",
+            "x",
+            "Z9",
+            "é",
+            " ",
+            "privatecrates.dev",
+        ];
+        for _ in 0..5000 {
+            let pieces = next() % 6;
+            let mut key: String = (0..pieces)
+                .map(|_| PIECES[(next() % PIECES.len() as u64) as usize])
+                .collect();
+            key.push_str(&format!("{:x}", next()));
+            let errors = match stripe_mode(&key) {
+                Err(e) => vec![e],
+                Ok(mode) => [
+                    "privatecrates.dev",
+                    "dev.privatecrates.dev",
+                    "localhost:8080",
+                ]
+                .into_iter()
+                .filter_map(|domain| check_stripe_mode(domain, mode).err())
+                .collect(),
+            };
+            for e in errors {
+                for text in [e.to_string(), format!("{e:?}")] {
+                    assert!(!text.contains(&key), "seed {seed:#x}: {key:?} in {text}");
+                }
+            }
+        }
     }
 
     #[test]

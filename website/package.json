@@ -11,7 +11,7 @@
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-		"lint": "prettier --check . && eslint . && node --test scripts/check-paid-copy.test.js scripts/check-durable-records.test.js scripts/listed-steps.test.js scripts/selected-org.test.js scripts/price-steps.test.js && node scripts/check-paid-copy.js && node scripts/check-table-scroll.js && node scripts/check-durable-records.js",
+		"lint": "prettier --check . && eslint . && node --test scripts/check-paid-copy.test.js scripts/check-durable-records.test.js scripts/listed-steps.test.js scripts/selected-org.test.js scripts/price-steps.test.js scripts/test-mode.test.js && node scripts/check-paid-copy.js && node scripts/check-table-scroll.js && node scripts/check-durable-records.js",
 		"format": "prettier --write ."
 	},
 	"devDependencies": {
