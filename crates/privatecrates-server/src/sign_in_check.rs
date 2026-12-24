@@ -89,7 +89,19 @@ fn outcome<T>(result: &Result<T, GitHubError>) -> Option<SecretState> {
     match result {
         Ok(_) | Err(GitHubError::CodeRejected) => Some(SecretState::Accepted),
         Err(GitHubError::ClientSecretRefused) => Some(SecretState::Refused),
-        Err(_) => None,
+        Err(
+            GitHubError::Sso { .. }
+            | GitHubError::Unauthorized
+            | GitHubError::AppRefused { .. }
+            | GitHubError::NotFound
+            | GitHubError::Conflict
+            | GitHubError::RateLimited { .. }
+            | GitHubError::Status { .. }
+            | GitHubError::Http { .. }
+            | GitHubError::Unexpected { .. }
+            | GitHubError::TooLarge { .. }
+            | GitHubError::Jwt { .. },
+        ) => None,
     }
 }
 
@@ -158,6 +170,9 @@ mod tests {
             ),
             (GitHubError::Unauthorized, None),
             (GitHubError::NotFound, None),
+            (GitHubError::Conflict, None),
+            (GitHubError::TooLarge { max_bytes: 1 }, None),
+            (GitHubError::Sso { url: String::new() }, None),
             (
                 GitHubError::AppRefused {
                     app: AppKind::Reader,
