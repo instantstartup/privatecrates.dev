@@ -20,7 +20,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use crate::{AppState, auth::Credential, config::Config, error::ApiError, github::now_secs};
+use crate::{
+    AppState,
+    auth::Credential,
+    config::Config,
+    error::ApiError,
+    github::{GitHubError, now_secs},
+};
 
 pub const SESSION_COOKIE: &str = "pc_session";
 /// Binds a sign-in to the browser that started it, so nobody can sign a victim in as themselves.
@@ -174,7 +180,7 @@ fn is_same_site_path(path: &str) -> bool {
         && path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
 }
 
-fn callback_url(config: &Config) -> String {
+pub(crate) fn callback_url(config: &Config) -> String {
     format!("{}{SIGN_IN_PATH}/callback", config.apex_url())
 }
 
@@ -253,7 +259,7 @@ pub async fn callback(
     }
     // Without a code, the user declined on GitHub.
     let code = query.code.ok_or(ApiError::SignInFailed)?;
-    let token = state
+    let exchanged = state
         .gh
         .exchange_code(
             &state.config.reader_client_id,
@@ -261,11 +267,15 @@ pub async fn callback(
             &code,
             &callback_url(&state.config),
         )
-        .await
-        .map_err(|e| {
+        .await;
+    state.sign_in.record(&exchanged, now_secs());
+    let token = exchanged.map_err(|e| {
+        // `record` logged a refused secret.
+        if !matches!(e, GitHubError::ClientSecretRefused) {
             log::warn!(error:% = crate::log_chain::LogChain(&e); "sign-in code exchange failed");
-            ApiError::SignInFailed
-        })?;
+        }
+        ApiError::SignInFailed
+    })?;
     let lifetime = token
         .expires_in
         .unwrap_or(MAX_SESSION_SECS)
