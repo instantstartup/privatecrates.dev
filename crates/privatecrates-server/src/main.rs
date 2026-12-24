@@ -6,6 +6,8 @@ use privatecrates_server::{AppState, config::Config, router, spawn_refresh};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Held until the server stops: dropping it flushes the last logs and spans.
     let _telemetry = privatecrates_server::telemetry::start()?;
+    #[cfg(unix)]
+    privatecrates_server::file_limit::raise().log();
     let config = Config::from_env()?;
     let bind = config.bind;
     let state = Arc::new(AppState::new(config)?);
