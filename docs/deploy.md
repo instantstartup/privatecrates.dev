@@ -647,11 +647,9 @@ gh api -X PUT repos/instantstartup/privatecrates.dev/rulesets/<id> -f enforcemen
 ## 11. Roll back
 
 Registry data is on GitHub and billing on Stripe; the server's own durable records (SPEC §10.1) are in Postgres,
-which a rollback leaves as it is. So a rollback is safe as long as the deployment rolled back to knows every migration
-the database has applied. One built before a migration refuses to start (`records::migrate`: sqlx will not run
-against a database holding a migration it lacks). On a deploy it fails its health check and the current deployment
-keeps serving; what a rollback to it does has not been tried. To undo a release that added a migration, roll forward
-with a fix instead.
+which a rollback leaves as it is. An older build starts on it, ignoring the migrations it does not know
+(`records::migrate`). That holds because every migration only adds (a new table, or a column an older build need
+not set); a table or column is dropped only once no rollback target still reads it.
 
 - **Fastest:** Railway dashboard → the service → *Deployments* → the last good deployment → **⋮ → Rollback**. This
   restores that deployment's image **and its variables** [R3]; deployments older than the plan's retention window
