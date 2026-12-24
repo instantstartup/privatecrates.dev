@@ -147,17 +147,21 @@ interface OurFindings {
 }
 
 function ourReasons(def: ComponentDefinition, obs: Observation): OurFindings {
+	// Every reason that holds whatever else the server is doing comes first, so no early return below drops it.
 	const reasons: Reason[] = [];
-	let state: State = 'operational';
+	if (def.signInSecret && obs.server?.signIn === 'refused') {
+		reasons.push({ kind: 'ours', text: 'Signing in with GitHub fails: our configuration, being fixed' });
+	}
+	let state: State = reasons.length > 0 ? 'outage' : 'operational';
 	const notReady = def.server && !obs.healthz.ok && obs.healthz.status === 503 ? obs.healthzReason : undefined;
 	const discoveryFailed = notReady === 'discovery-failed';
 	let notReadyReason: Reason | undefined;
 	if (notReady) {
 		const detail = `Health check: ${describeProbe(obs.healthz)}: ${HEALTHZ_BODIES[notReady]}`;
 		if (!def.statusEndpoint) {
-			return { state: 'outage', notReady: { kind: 'ours', text: NOT_READY[notReady], detail }, reasons: [], discoveryFailed };
+			return { state: 'outage', notReady: { kind: 'ours', text: NOT_READY[notReady], detail }, reasons, discoveryFailed };
 		}
-		state = 'degraded';
+		state = worst(state, 'degraded');
 		notReadyReason = { kind: 'ours', text: 'Account pages are unavailable until our server loads its registries', detail };
 	} else if (def.server && !obs.healthz.ok) {
 		return {
@@ -169,6 +173,7 @@ function ourReasons(def: ComponentDefinition, obs: Observation): OurFindings {
 					text: obs.healthz.status === 0 ? 'Our server is not responding' : 'Our server is failing its health check',
 					detail: `Health check: ${describeProbe(obs.healthz)}`,
 				},
+				...reasons,
 			],
 		};
 	}
@@ -179,10 +184,6 @@ function ourReasons(def: ComponentDefinition, obs: Observation): OurFindings {
 			text: 'The registry is not answering Cargo',
 			detail: `Canary registry: ${describeProbe(obs.canary)}`,
 		});
-	}
-	if (def.signInSecret && obs.server?.signIn === 'refused') {
-		state = 'outage';
-		reasons.push({ kind: 'ours', text: 'Signing in with GitHub fails: our configuration, being fixed' });
 	}
 	if (def.statusEndpoint && !obs.apiStatus.ok && !obs.apiStatusMissing) {
 		state = worst(state, 'degraded');

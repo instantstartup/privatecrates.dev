@@ -193,6 +193,27 @@ describe('/healthz 503 with a known reason: the server is up but does not know i
 		expect(byId(evaluate(notReady('discovery-failed'), upstreams(gh))).signin).toMatchObject({ state: 'outage', cause: 'ours' });
 	});
 
+	it('a refused sign-in secret keeps sign-in ours during a discovery failure GitHub would otherwise explain', () => {
+		const obs = { ...notReady('discovery-failed'), server: { ...server(), signIn: 'refused' as const } };
+		const c = byId(evaluate(obs, upstreams(githubApiIncident('major_outage'))));
+		expect(c.signin).toMatchObject({ state: 'outage', cause: 'ours' });
+		expect(c.signin.reasons.map((r) => r.text)).toEqual([
+			'Our server cannot load its registries from GitHub',
+			'Signing in with GitHub fails: our configuration, being fixed',
+			'GitHub API Requests is having an incident',
+		]);
+		// The other components on the server still take GitHub's word for the discovery failure.
+		expect(c.reads).toMatchObject({ state: 'outage', cause: 'upstream' });
+	});
+
+	it('a refused sign-in secret is listed beside a failing health check', () => {
+		const obs = observation({ healthz: { ok: false, status: 0, ms: 10000, error: 'timeout' }, server: { ...server(), signIn: 'refused' } });
+		expect(byId(evaluate(obs, upstreams())).signin.reasons.map((r) => r.text)).toEqual([
+			'Our server is not responding',
+			'Signing in with GitHub fails: our configuration, being fixed',
+		]);
+	});
+
 	it('the website’s /api/status check still applies', () => {
 		const obs = { ...notReady('discovering'), apiStatus: { ok: false, status: 500, ms: 20, error: 'HTTP 500' } };
 		const website = byId(evaluate(obs, upstreams())).website;
