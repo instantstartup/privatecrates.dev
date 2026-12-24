@@ -184,7 +184,7 @@ cargo privatecrates login                   # device code: open the link, enter 
 cargo privatecrates setup acme              # step 1: open the reader App's install link
 cargo privatecrates setup acme --create-storage  # step 2: runs gh repo create and turns on immutable releases with the admin's own gh login
 cargo privatecrates setup acme              # step 3: open the storage App's install link
-cargo privatecrates setup acme --slug acme --accept-terms 2026-11-01
+cargo privatecrates setup acme --slug acme --accept-terms 2026-12-24
 ```
 
 The CLI adds an `immutable_releases` step between the storage repository and the storage App, checked with the

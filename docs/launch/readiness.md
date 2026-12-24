@@ -50,7 +50,7 @@ not needed for launch).
 | Billing: webhooks | ready | test `billing::webhooks_must_be_signed_and_fresh`; endpoint created by `stripe-setup.sh` | — |
 | Billing: the preview never calls Stripe | ready (preview mode) | test `billing::the_preview_is_free_and_never_calls_stripe` | — |
 | Billing: trial, checkout and portal check the terms | ready (PC-33) | `account.rs` `require_terms` on `/trial`, `/checkout` and `/portal`; `lib.rs` `keep_billing_in_step` starts no automatic trial until an admin accepts; config.json and publish answer `402 billing::terms_not_accepted`; tests in `tests/it/billing.rs` | PC-30 |
-| `PREVIEW` default and terms version | ready (PC-33) | one terms version, `2026-11-01`, in `privatecrates-common` `TERMS_VERSION` and `website/src/lib/site.ts` (a test keeps them equal); `PREVIEW` no longer switches the terms. `PREVIEW` still defaults to true (`config.rs`): production sets `PREVIEW=false` (PC-32) | PC-30 |
+| `PREVIEW` default and terms version | ready (PC-33) | one terms version, `2026-12-24`, in `privatecrates-common` `TERMS_VERSION` and `website/src/lib/site.ts` (a test keeps them equal); `PREVIEW` no longer switches the terms. `PREVIEW` still defaults to true (`config.rs`): production sets `PREVIEW=false` (PC-32) | PC-30 |
 | Copy that isn't gated on `PREVIEW` and still says "preview" | ready (PC-34) | every page, component and module under `website/src` and `website/static` is checked by `website/scripts/check-paid-copy.js` in `pnpm lint`: a preview-only phrase outside a `PREVIEW` branch fails the build (docs/preview.md §3) | PC-30 |
 | Terms of service for a paid service | ready | `legal/terms` is the terms of service, the only terms (PC-29, PC-33) | PC-29 |
 | Refund and cancellation page | ready | `website/src/routes/legal/refunds/+page.svelte` (`/legal/refunds`, `REFUNDS_DOC` in `website/src/lib/legal/docs.ts`): billed monthly in advance, no refund for part of a month, member changes billed from the next invoice without proration, billing errors refunded. `website/src/lib/legal/PaidTerms.svelte` §7 "Cancelling and refunds" and the pricing FAQ "Do you refund part of a month?" say the same. The trust page and the DPA no longer promise a prorated refund. This matches the portal's cancel at period end (`stripe-setup.sh`) and `sync_quantity`'s `proration_behavior=none` (`billing.rs`; test `billing::growing_past_the_limit_starts_the_trial`) | PC-29 |
@@ -82,7 +82,7 @@ checked live in walkthrough.md steps 2.6 and 1.3.
 
 `terms_acceptances` holds every org that accepted the terms (`org_login`, `user_login`, `version`, `accepted_at`),
 and no email addresses. The only org that accepted the earlier preview terms is the founder's own; it sees the terms
-banner until an admin accepts version `2026-11-01` (`records.rs` `accepted`), and billing waits for that acceptance
+banner until an admin accepts version `2026-12-24` (`records.rs` `accepted`), and billing waits for that acceptance
 (PC-33). founder-steps.md §4 checks that no one else is there.
 
 ## Old branches
