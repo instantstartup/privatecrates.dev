@@ -128,7 +128,7 @@ For an organisation of 5 or fewer members, as admin (a GitHub organisation owner
 | 10 | `/account` | **Install the storage App on GitHub** | same tab: GitHub's install page with the organisation and `crates-store` pre-selected (`suggested_target_id`, `repository_ids[]` and `state` in `storage_app_step`) |
 | 11 | GitHub | **Install** | back to `/account?state=acme&…`: acme is selected, step 3 is done when the App sees exactly one repository, and the name field has focus |
 | 12–13 | `/account` | the name is filled in (the organisation's login, `suggested_slug`); tick the terms box; **Create registry** | the storage App commits `privatecrates.toml`; discovery runs; "Every step is done. Opening your registry…"; the plan step is done (free, or "Free during the preview"), so the checklist does not list it |
-| 14 | `/account` | **Open the repository’s settings on GitHub ↗**, under "Before your first publish: turn on immutable releases" (`VerifierCard.svelte`) | new tab: `crates-store`'s settings |
+| 14 | `/account` | **Open the repository’s settings on GitHub ↗**, under "Before your first publish: turn on immutable releases" (`RegistryNextSteps.svelte`) | new tab: `crates-store`'s settings |
 | 15–16 | GitHub | General → Releases → turn on immutable releases | never checked on the website (below); the prompt goes once a version is published |
 
 About **16 clicks over 9 pages**, 5 of them GitHub's, plus whatever GitHub adds itself (a password or two-factor
@@ -203,7 +203,7 @@ until the terms are accepted (`billing::terms_not_accepted`; `keep_billing_in_st
 - **The buyer must still:** have an organisation owner install two Apps; keep the storage App on that one
   repository; turn on immutable releases; accept the terms; over 5 members, give a billing email and later a card;
   read the billing inbox (trial reminders, failed payments); and change settings and owners files by pull request.
-  Recommended, not required: the verifier workflow (`VerifierCard.svelte`), whose failures someone must watch.
+  Recommended, not required: the verifier workflow (`RegistryNextSteps.svelte`), whose failures someone must watch.
 
 ## 3. A developer: first `cargo add` and `cargo build`
 

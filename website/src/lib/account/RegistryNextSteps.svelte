@@ -5,6 +5,7 @@
 	// The admin adds it with their own GitHub account, on GitHub's new-file page filled in by the server: our storage
 	// App cannot write workflows, and should not maintain what checks it.
 	import { api, type Step, type Verifier } from '$lib/api';
+	import { IMMUTABLE_RELEASES } from './steps';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import { cli } from '$lib/snippets';
 
@@ -45,22 +46,23 @@
 </script>
 
 {#if immutable?.action_url}
-	<section class="verifier" aria-labelledby="immutable-{org}">
+	<section class="card" aria-labelledby="immutable-{org}">
 		<h3 id="immutable-{org}">Before your first publish: turn on immutable releases</h3>
-		<p>
-			In the storage repository’s Settings → General → Releases, so published versions can never change.
-			PrivateCrates can’t read this setting: a publish with it off is refused, and nothing is published.
-		</p>
+		<p>{IMMUTABLE_RELEASES.body}</p>
 		<div class="actions">
 			<a class="btn btn-primary" href={immutable.action_url} target="_blank" rel="noopener">
-				Open the repository’s settings on GitHub<span class="visually-hidden"> (opens in a new tab)</span>
+				{IMMUTABLE_RELEASES.action}<span class="new-tab" aria-hidden="true">↗</span><span
+					class="visually-hidden"
+				>
+					(opens in a new tab)
+				</span>
 			</a>
 		</div>
 	</section>
 {/if}
 
 {#if verifier && verifier.published && !verifier.installed}
-	<section class="verifier" aria-labelledby="verifier-{org}">
+	<section class="card" aria-labelledby="verifier-{org}">
 		<h3 id="verifier-{org}">Recommended: add the verifier</h3>
 		<p>
 			<code>privatecrates-verify</code> checks your registry independently of us, in your own storage repository:
@@ -75,7 +77,9 @@
 		</p>
 		<div class="actions">
 			<a class="btn btn-primary" href={verifier.add_url} target="_blank" rel="noopener">
-				Add it on GitHub<span class="visually-hidden"> (opens in a new tab)</span>
+				Add it on GitHub<span class="new-tab" aria-hidden="true">↗</span><span class="visually-hidden">
+					(opens in a new tab)
+				</span>
 			</a>
 			<button class="btn" type="button" onclick={recheck} disabled={checking}>
 				{checking ? 'Checking…' : 'I have added it'}
@@ -95,7 +99,7 @@
 {/if}
 
 <style>
-	.verifier {
+	.card {
 		display: grid;
 		gap: var(--space-4);
 		padding: var(--space-5) var(--space-card-x);

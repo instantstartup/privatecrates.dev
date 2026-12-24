@@ -1,5 +1,12 @@
 import type { Plan, Step } from '$lib/api';
 
+/** The immutable releases step's copy, shared by the checklist and the registry view's prompt. */
+export const IMMUTABLE_RELEASES = {
+	title: 'Turn on immutable releases',
+	body: 'Before your first publish, turn on immutable releases in the storage repository’s Settings → General → Releases, so published versions can never change. PrivateCrates can’t read this setting, so it asks until your first successful publish; until then, a publish with it off is refused and nothing is published.',
+	action: 'Open the repository’s settings on GitHub'
+};
+
 export function isPlanStep(step: Pick<Step, 'id'>): boolean {
 	return step.id === 'plan';
 }

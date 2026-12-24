@@ -18,7 +18,7 @@
 	import ErrorNotice from './ErrorNotice.svelte';
 	import { baseDomain, plural } from './format';
 	import SlugForm from './SlugForm.svelte';
-	import { isPlanStep, listedSteps, opensNewTab, stepComplete } from './steps';
+	import { IMMUTABLE_RELEASES, isPlanStep, listedSteps, opensNewTab, stepComplete } from './steps';
 	import TrialForm from './TrialForm.svelte';
 
 	interface Props {
@@ -70,11 +70,7 @@
 			body: 'A private repository that holds your registry: the index, and every crate file as an immutable release. Create a new one, or use an existing empty one; it must hold nothing but PrivateCrates’ data. You pick it in the next step, when you install the storage App.',
 			action: 'Create a new repository on GitHub'
 		},
-		immutable_releases: {
-			title: 'Turn on immutable releases',
-			body: 'Before your first publish, turn on immutable releases in the storage repository’s Settings → General → Releases, so published versions can never change. PrivateCrates can’t read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.',
-			action: 'Open the repository’s settings on GitHub'
-		},
+		immutable_releases: IMMUTABLE_RELEASES,
 		storage_app: {
 			title: 'Install the storage App on that repository',
 			body: 'Choose “Only select repositories” and pick the storage repository alone. The App writes releases and index files there, and nowhere else.',
