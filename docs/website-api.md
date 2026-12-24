@@ -153,12 +153,15 @@ tokens included; drops their cached permissions; clears the cookie. `204`. Other
   ],
   "install_url": "https://github.com/apps/privatecrates-reader/installations/new",
   "preview": false,
+  "stripe_test_mode": false,
   "terms": { "version": "2026-12-24", "url": "https://privatecrates.dev/legal/terms" }
 }
 ```
-`preview` is `true` during the preview (then every `plan` is `free`). `terms` (also when signed out) is the version an
-admin accepts now and where to read it. Per organisation, `terms_accepted` says whether an admin has accepted that
-version (looked up in our records, cached for a minute; `false` if the lookup fails).
+`preview` is `true` during the preview (then every `plan` is `free`). `stripe_test_mode` (also when signed out) is
+`true` when billing is on with a Stripe test-mode key, as on dev: checkouts and trials go through Stripe's test mode
+and no real money is taken. It is `false` during the preview, without Stripe, and with a live key. `terms` (also when
+signed out) is the version an admin accepts now and where to read it. Per organisation, `terms_accepted` says whether an
+admin has accepted that version (looked up in our records, cached for a minute; `false` if the lookup fails).
 Per organisation, `plan` is one of `free` (at or under the member limit), `trial`, `paid`, `past_due` or `inactive`
 (ended or never started while over the limit); `members` is `null` when the count is unknown (the reader App is not
 installed yet). `trial_available` says whether the organisation can still start its trial: `POST /trial` works when it

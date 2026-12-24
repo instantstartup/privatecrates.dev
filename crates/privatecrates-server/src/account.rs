@@ -158,10 +158,11 @@ async fn session_info(
     // installing it; `install_url` is how the website offers that.
     let install_url = install_url(&state.config, &state.config.reader_app_slug);
     let preview = state.billing.preview();
+    let stripe_test_mode = state.billing.test_mode();
     let terms = terms_json(&state);
     let signed_out = Json(json!({
         "user": null, "orgs": [], "install_url": install_url, "preview": preview,
-        "terms": terms,
+        "stripe_test_mode": stripe_test_mode, "terms": terms,
     }));
     let Some(session) = Session::from_headers(&state, &headers)? else {
         return Ok(signed_out.into_response());
@@ -225,6 +226,7 @@ async fn session_info(
         "orgs": orgs.into_iter().map(|(_, org)| org).collect::<Vec<_>>(),
         "install_url": install_url,
         "preview": preview,
+        "stripe_test_mode": stripe_test_mode,
         "terms": terms,
     }))
     .into_response())

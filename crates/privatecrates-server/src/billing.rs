@@ -36,7 +36,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     AppState,
-    config::{Config, StripeConfig},
+    config::{Config, StripeConfig, StripeMode},
     error::ApiError,
     github::{RequestId, now_secs},
     metrics::{Metrics, SendRecorded},
@@ -536,6 +536,13 @@ impl Billing {
     /// Whether this is the preview, free for everyone.
     pub fn preview(&self) -> bool {
         self.preview
+    }
+
+    /// Whether billing is on with a Stripe test-mode key, so that no real money is taken.
+    pub fn test_mode(&self) -> bool {
+        self.stripe
+            .as_ref()
+            .is_some_and(|s| s.config.mode == StripeMode::Test)
     }
 
     /// The outcomes and latencies of our recent calls to Stripe, when it is configured.
@@ -1080,7 +1087,6 @@ async fn webhook(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::StripeMode;
 
     #[tokio::test]
     async fn http_errors_hold_no_url_or_body() {
@@ -1280,6 +1286,13 @@ mod tests {
         assert_eq!(unbilled.plan(100, Some(6)).plan, Plan::Inactive);
         assert!(!unbilled.plan(100, Some(6)).trial_available);
         assert_eq!(unbilled.standing(100, Some(6)), Standing::Active);
+    }
+
+    #[test]
+    fn test_mode_only_when_billing_is_on_with_a_test_key() {
+        assert!(billing(true).test_mode());
+        assert!(!billing_with(true, true).test_mode());
+        assert!(!billing(false).test_mode());
     }
 
     #[test]
