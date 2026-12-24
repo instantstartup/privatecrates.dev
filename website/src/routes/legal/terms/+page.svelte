@@ -30,8 +30,8 @@
 					members or fewer, pay nothing.
 				</li>
 				<li>
-					<strong>Never more than ${PRICE_CAP_USD} a month.</strong> Larger organisations pay monthly, after a free
-					trial that needs no card. We never charge without a card an admin has added.
+					<strong>Never more than ${PRICE_CAP_USD} a month.</strong> Larger organisations pay monthly, in steps by
+					size, after a free trial that needs no card. We never charge without a card an admin has added.
 				</li>
 				<li>
 					<strong>Cancel any time.</strong> It takes effect at the end of the month already paid for. We do not

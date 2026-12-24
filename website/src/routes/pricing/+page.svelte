@@ -4,6 +4,7 @@
 	import { REFUNDS_PATH } from '$lib/legal/docs';
 	import CargoShip from '$lib/illustrations/CargoShip.svelte';
 	import Crate from '$lib/illustrations/Crate.svelte';
+	import TableScroll from '$lib/components/TableScroll.svelte';
 	import {
 		FREE_MEMBER_LIMIT,
 		GA_TARGET,
@@ -11,6 +12,7 @@
 		MEMBER_PRICE_USD,
 		PRICE_CAP_USD,
 		PRICE_PHRASE,
+		PRICE_STEPS,
 		READ_GRACE_DAYS,
 		TERMS_PATH,
 		TRIAL_MONTHS
@@ -35,6 +37,21 @@
 		['Your data stays yours', 'Index and crates live in a repository your organisation owns.']
 	];
 
+	const [firstStep, secondStep] = PRICE_STEPS;
+	/** The member count at which the price per member reaches the first step's price. */
+	const rampEnd = FREE_MEMBER_LIMIT + firstStep.usd / MEMBER_PRICE_USD;
+	/** The price at each size: members of the GitHub organisation, then a month. */
+	const steps = [
+		[`Up to ${FREE_MEMBER_LIMIT}, and every personal account`, 'Free'],
+		[
+			`${FREE_MEMBER_LIMIT + 1} to ${rampEnd}`,
+			`$${MEMBER_PRICE_USD} for each member past ${FREE_MEMBER_LIMIT}, reaching $${firstStep.usd}`
+		],
+		[`${rampEnd + 1} to ${firstStep.upTo}`, `$${firstStep.usd}`],
+		[`${firstStep.upTo + 1} to ${secondStep.upTo}`, `$${secondStep.usd}`],
+		[`More than ${secondStep.upTo}`, `$${PRICE_CAP_USD}`]
+	];
+
 	const description = PREVIEW
 		? `PrivateCrates is free during the preview. Planned pricing from general availability: always free for personal GitHub accounts, and for organisations ${PRICE_PHRASE}, with unlimited users and SSO included.`
 		: `PrivateCrates is always free for personal GitHub accounts, and for organisations ${PRICE_PHRASE}, with unlimited users, SSO included and a ${TRIAL_MONTHS}-month free trial that needs no card.`;
@@ -54,8 +71,8 @@
 			<h1>Free for small teams, never more than ${PRICE_CAP_USD} a month</h1>
 			<p class="lede">
 				No enterprise tier to unlock SSO, and a price that stops growing: ${MEMBER_PRICE_USD} a month for each member
-				past {FREE_MEMBER_LIMIT}, and never more than ${PRICE_CAP_USD} a month however large your organisation.
-				Both plans have every feature.
+				past {FREE_MEMBER_LIMIT} up to ${firstStep.usd}, then flat steps, and never more than ${PRICE_CAP_USD} a month
+				however large your organisation. Both plans have every feature.
 			</p>
 		{/if}
 	</header>
@@ -64,8 +81,8 @@
 		<div class="planned-head">
 			<h2 id="planned">Planned pricing, from general availability</h2>
 			<p class="note">
-				Free during the preview, whatever your size. No per-seat maths and no enterprise tier to unlock SSO:
-				both plans will have every feature.
+				Free during the preview, whatever your size. Flat steps, not per-seat, past {rampEnd} members, and no
+				enterprise tier to unlock SSO: both plans will have every feature.
 			</p>
 		</div>
 	{/if}
@@ -104,10 +121,22 @@
 				<p class="price">
 					<span class="figure">${MEMBER_PRICE_USD}</span>
 					<span class="per">
-						a month for each member past {FREE_MEMBER_LIMIT}, never more than ${PRICE_CAP_USD} a month per organisation.
-						Unlimited users.
+						a month for each member past {FREE_MEMBER_LIMIT} up to ${firstStep.usd}, then flat steps, never more than
+						${PRICE_CAP_USD} a month per organisation. Unlimited users.
 					</span>
 				</p>
+				<TableScroll label="Price by size">
+					<table class="steps">
+						<thead>
+							<tr><th scope="col">Members of the GitHub organisation</th><th scope="col">A month</th></tr>
+						</thead>
+						<tbody>
+							{#each steps as [members, price] (members)}
+								<tr><td>{members}</td><td>{price}</td></tr>
+							{/each}
+						</tbody>
+					</table>
+				</TableScroll>
 				{#if PREVIEW}
 					<a class="btn btn-primary" href="/account">Set up your registry</a>
 					<p class="small">
@@ -161,8 +190,9 @@
 				</FaqItem>
 				<FaqItem question="What will organisations with more than {FREE_MEMBER_LIMIT} members pay?">
 					<p>
-						${MEMBER_PRICE_USD} a month for each member past {FREE_MEMBER_LIMIT}, and never more than ${PRICE_CAP_USD}
-						a month per organisation, with unlimited users, after a {TRIAL_MONTHS}-month free trial that needs
+						${MEMBER_PRICE_USD} a month for each member past {FREE_MEMBER_LIMIT} up to ${firstStep.usd}, which holds up to
+						{firstStep.upTo} members; ${secondStep.usd} up to {secondStep.upTo} members; and ${PRICE_CAP_USD} above that, never
+						more, per organisation, with unlimited users, after a {TRIAL_MONTHS}-month free trial that needs
 						no card. Organisations with {FREE_MEMBER_LIMIT} members or fewer will stay free. The notice before billing
 						starts confirms the details.
 					</p>
@@ -193,8 +223,8 @@
 						Nothing breaks. The {TRIAL_MONTHS}-month free trial starts by itself, with no card. The account
 						page, and a warning in every <code>cargo publish</code>, say when it ends and what you will pay
 						after it, until an admin adds a card. A paying organisation that grows pays the new price from its
-						next invoice, up to the ${PRICE_CAP_USD} cap. Organisations that already have more than {FREE_MEMBER_LIMIT}
-						members start the same trial with one click when they set up.
+						next invoice, the next step included, and never more than ${PRICE_CAP_USD} a month. Organisations that
+						already have more than {FREE_MEMBER_LIMIT} members start the same trial with one click when they set up.
 					</p>
 					<p>
 						Each organisation gets one trial. If it ends while you have {FREE_MEMBER_LIMIT} members or fewer, growing
@@ -324,6 +354,9 @@
 		color: var(--ink-muted);
 	}
 	.small {
+		font-size: var(--text-meta);
+	}
+	.steps {
 		font-size: var(--text-meta);
 	}
 	.plan :global(.plan-ship) {
