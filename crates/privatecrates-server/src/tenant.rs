@@ -298,6 +298,19 @@ impl Tenant {
             .cloned()
     }
 
+    /// The published crate whose name Cargo takes for `name`'s: the same once ASCII case is ignored and `-` and `_`
+    /// are taken for one another. Answers its name as its owners file has it.
+    pub fn owner_of_same_crate(&self, name: &str) -> Option<String> {
+        let folded = fold_crate_name(name);
+        self.snapshot
+            .read()
+            .expect("snapshot lock")
+            .owners
+            .keys()
+            .find(|existing| fold_crate_name(existing) == folded)
+            .cloned()
+    }
+
     pub fn owners(&self) -> Vec<(String, Owner)> {
         self.snapshot
             .read()
@@ -467,6 +480,11 @@ impl Tenant {
         }
         Ok(())
     }
+}
+
+/// A crate name as Cargo compares names: ASCII lowercase, with `-` and `_` alike.
+fn fold_crate_name(name: &str) -> String {
+    name.to_ascii_lowercase().replace('-', "_")
 }
 
 async fn blob(
@@ -1171,6 +1189,25 @@ pub(crate) mod tests {
         .await;
         assert_eq!(t.owner("A").unwrap().repository_id, 5);
         assert_eq!(t.file_sha("owners/a.toml").as_deref(), Some("s1"));
+    }
+
+    #[tokio::test]
+    async fn the_same_crate_is_found_whatever_its_dashes_and_case() {
+        let t = tenant("acme");
+        let blobs = blob_cache();
+        let owner = Bytes::from_static(b"repository_id = 5\nrepository = \"acme/a\"\n");
+        t.record_write(&blobs, "owners/foo-bar_baz.toml", "s1".into(), owner)
+            .await;
+        for (name, same) in [
+            ("foo_bar-baz", Some("foo-bar_baz")),
+            ("foo_bar_baz", Some("foo-bar_baz")),
+            ("Foo-Bar-Baz", Some("foo-bar_baz")),
+            ("foo-bar_baz", Some("foo-bar_baz")),
+            ("foo-barbaz", None),
+            ("foo-bar_baz2", None),
+        ] {
+            assert_eq!(t.owner_of_same_crate(name).as_deref(), same, "{name}");
+        }
     }
 
     #[tokio::test]

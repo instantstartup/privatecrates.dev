@@ -333,6 +333,14 @@ pub enum ApiError {
     #[http_status(403)]
     NameOnCratesIo { name: String, slug: String },
 
+    #[error(
+        "`{name}` is the same crate name as `{existing}` in this registry: Cargo treats - and _ alike. Publish \
+         `{existing}` from its owning repository, or choose another name"
+    )]
+    #[diagnostic(code(publish::name_taken))]
+    #[http_status(403)]
+    NameTaken { name: String, existing: String },
+
     #[error("could not check whether this name exists on crates.io; please try again")]
     #[diagnostic(code(publish::crates_io_unavailable))]
     #[http_status(503)]

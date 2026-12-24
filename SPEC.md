@@ -504,6 +504,8 @@ Each crate has one, recorded in `owners/{name}.toml` at its first publish. It is
 and transfers inside the organisation do not break it.
 
 **First publish.** There is no owners file yet, so:
+- the name may not equal an existing crate's once `-` and `_` are taken alike, as Cargo takes them
+  (`publish::name_taken`, naming the existing crate);
 - `package.repository` in the crate's metadata must point at a repository in the tenant's organisation;
 - the bound OIDC token's `repository_id` must be that repository;
 - the service creates `owners/{name}.toml` with that repository and the token's workflow file as the only entry in
