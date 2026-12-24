@@ -62,6 +62,14 @@ run = ["actionlint", "-shellcheck=", "-pyflakes="]
 builds = "nothing"
 when_changed = [".github", "mise.toml", "instantstartup.toml"]
 
+[[keel.steps.generate]]
+run = [
+  "sh", "-c",
+  "d=$(mktemp -d) && curl -sSfL -o $d/sums.txt https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt && curl -sSfL -o $d/actionlint_1.7.12_linux_amd64.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz && { cat $d/sums.txt; echo ---; (cd $d && sha256sum actionlint_1.7.12_linux_amd64.tar.gz); } > actionlint-sums.txt",
+]
+builds = "nothing"
+yields = ["actionlint-sums.txt"]
+
 # A check writes the lock its manifests need and hands it back to be committed.
 [[keel.steps.check]]
 run = ["cargo", "tree", "--workspace", "--depth", "0", "-q"]
