@@ -366,7 +366,12 @@ Backups, in each environment's Postgres service → **Backups** [R7][R8]:
   pg_dump "<the tunnel's URL>" --format=custom --no-owner --file=terms-$(date +%F).dump
   ```
 
-- Try a restore into a scratch database once, so that it is known to work before it is needed [R8].
+  If `railway connect` cannot open its tunnel, run `pg_dump` (and `pg_restore` and `psql`) inside the Postgres
+  service's own container over Railway's SSH, so that the tools match the server's version, and bring the dump out
+  through that session.
+
+- Try a restore into a scratch database once, so that it is known to work before it is needed [R8]; it was tried on
+  dev on 2026-12-24 ([readiness.md](launch/readiness.md#launch-proofs)).
 
 ## 7. Environment variables
 

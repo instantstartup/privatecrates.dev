@@ -37,8 +37,8 @@ What has to be shown, not only written, before the public posts.
 
 | Proof | What closes it | State |
 |---|---|---|
-| Restoring a backup | The dev database restored into a scratch database and read back ([deploy.md §6.3](../deploy.md#63-the-database-and-its-backups)) | not yet tried; a trial on dev is planned |
-| Going back a version | A rollback and roll-forward done on dev, timed, with what a sign-in, a publish and a build do during it ([deploy.md §11](../deploy.md#11-roll-back)) | not yet tried; a trial on dev is planned once dev deploys again |
+| Restoring a backup | The dev database restored into a scratch database and read back ([deploy.md §6.3](../deploy.md#63-the-database-and-its-backups)) | done on dev, 2026-12-24: the restored copy matched the original, every table's row count and checksum |
+| Going back a version | A rollback and roll-forward done on dev, timed, with what a sign-in, a publish and a build do during it ([deploy.md §11](../deploy.md#11-roll-back)) | partly done on dev, 2026-12-24: a rollback and a roll-forward each served the other version about 7 s after it was asked for, with no build, and /healthz answered 503 for about a second each way, which is being looked into; a sign-in, a publish and a build during a switch are not yet tried |
 | An alert that arrives | The status Worker's test alert ([deploy.md §14.5](../deploy.md#145-alerts-ntfy-and-email)) seen on the founder's phone | open: the founder's step |
 | A spending limit | The limit each provider that bills by use offers, set | open: kept outside this repository |
 | A second way in | For each account the service depends on, who can get in if the founder's sign-in is lost | open: kept outside this repository |
@@ -47,7 +47,7 @@ What has to be shown, not only written, before the public posts.
 | The first days | Who watches days 1 to 7, how often, and what they look at | written: [launch-day-checklist.md §The first days](launch-day-checklist.md#the-first-days) |
 | A few organisations first | A handful of invited organisations reach their first publish before any public post | written: [launch-day-checklist.md §A few organisations first](launch-day-checklist.md#a-few-organisations-first) |
 
-The restore and rollback trials are recorded here, with their date, when they are done.
+The restore and rollback trials are recorded above, with their date.
 
 ## Findings by area
 
