@@ -2590,6 +2590,7 @@ dependencies = [
  "privatecrates-testkit",
  "privatecrates-verify",
  "reqwest",
+ "rustix",
  "semver",
  "serde",
  "serde_json",
