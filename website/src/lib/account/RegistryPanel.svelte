@@ -14,7 +14,9 @@
 	import {
 		FREE_MEMBER_LIMIT,
 		MEMBER_PRICE_USD,
+		nextPriceStep,
 		PRICE_CAP_USD,
+		PRICE_STEPS,
 		READ_GRACE_DAYS,
 		TRIAL_REMINDER_DAYS
 	} from '$lib/site';
@@ -66,6 +68,17 @@
 	const price = $derived(priceOf(org));
 	const limit = $derived(org.free_member_limit ?? FREE_MEMBER_LIMIT);
 	const members = $derived(org.members ?? null);
+	/** Where the price goes next, so that no step comes as a surprise. */
+	const priceNote = $derived.by(() => {
+		const next = members === null ? null : nextPriceStep(members);
+		if (members === null || next === null)
+			return `Never more than $${PRICE_CAP_USD} a month, however many members.`;
+		if (next.at === members + 1) {
+			const [ramp, step] = PRICE_STEPS;
+			return `${plural(members, 'member')}: $${MEMBER_PRICE_USD} more for each new member up to $${ramp.usd}; above ${ramp.upTo} members it becomes $${step.usd}.`;
+		}
+		return `${plural(members, 'member')}: it stays $${price} up to ${next.at - 1} members; above that it becomes $${next.usd}.`;
+	});
 	const trialEndsIso = $derived(org.trial_ends_at ?? tenant.trial_ends_at);
 	const trialEnds = $derived(formatDate(trialEndsIso));
 	const trialDaysLeft = $derived(daysUntil(trialEndsIso));
@@ -301,7 +314,7 @@
 						{:else if plan === 'paid'}
 							${price} a month{periodEnd ? `, renews ${periodEnd}` : ''}.
 							<span class="fine">
-								${MEMBER_PRICE_USD} for each member past {FREE_MEMBER_LIMIT}, never more than ${PRICE_CAP_USD}.
+								{priceNote}
 							</span>
 						{:else if plan === 'past_due'}
 							${price} a month. Payment overdue: Stripe is retrying the card.

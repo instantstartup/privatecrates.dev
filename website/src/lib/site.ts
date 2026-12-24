@@ -30,15 +30,30 @@ export const GA_TARGET = '2027, subject to demand';
 export const FREE_MEMBER_LIMIT = 5;
 /** Price per month of each member past the free limit, in US dollars (MEMBER_PRICE_USD on the server). */
 export const MEMBER_PRICE_USD = 10;
-/** The most an organisation pays per month, in US dollars, however many members it has. */
-export const PRICE_CAP_USD = 100;
+/**
+ * The price in steps: up to `upTo` members, `usd` a month. Below the first step's members the price ramps by
+ * MEMBER_PRICE_USD a member and stops at the first step's price (PRICE_STEPS on the server).
+ */
+export const PRICE_STEPS = [{ upTo: 50, usd: 100 }, { upTo: 200, usd: 250 }] as const;
+/** The most an organisation pays per month, however many members it has (PRICE_CAP_USD on the server). */
+export const PRICE_CAP_USD = 500;
 /** The pricing in one phrase, for sentences such as "Free for personal accounts; organisations are …". */
-export const PRICE_PHRASE = `free up to ${FREE_MEMBER_LIMIT} members, then $${MEMBER_PRICE_USD} a member a month, never more than $${PRICE_CAP_USD}`;
+export const PRICE_PHRASE = `free up to ${FREE_MEMBER_LIMIT} members, then $${MEMBER_PRICE_USD} a member a month up to $${PRICE_STEPS[0].usd}, $${PRICE_STEPS[1].usd} above ${PRICE_STEPS[0].upTo} members and $${PRICE_CAP_USD} above ${PRICE_STEPS[1].upTo}, never more than $${PRICE_CAP_USD}`;
 
 /** The monthly price for an organisation with this many members (the server's `monthly_price_usd`). */
 export function monthlyPriceUsd(members: number): number {
-	const billed = Math.min(Math.max(members - FREE_MEMBER_LIMIT, 0), PRICE_CAP_USD / MEMBER_PRICE_USD);
-	return billed * MEMBER_PRICE_USD;
+	if (members <= FREE_MEMBER_LIMIT) return 0;
+	const step = PRICE_STEPS.findIndex((s) => members <= s.upTo);
+	if (step === 0) return Math.min((members - FREE_MEMBER_LIMIT) * MEMBER_PRICE_USD, PRICE_STEPS[0].usd);
+	return step === -1 ? PRICE_CAP_USD : PRICE_STEPS[step].usd;
+}
+
+/** The member count at which an organisation's price next rises, and what it rises to; null at the cap. */
+export function nextPriceStep(members: number): { at: number; usd: number } | null {
+	const next = Math.max(members, FREE_MEMBER_LIMIT) + 1;
+	if (monthlyPriceUsd(next) > monthlyPriceUsd(members)) return { at: next, usd: monthlyPriceUsd(next) };
+	const step = PRICE_STEPS.find((s) => members <= s.upTo);
+	return step ? { at: step.upTo + 1, usd: monthlyPriceUsd(step.upTo + 1) } : null;
 }
 /** Length of the no-card free trial for larger organisations (TRIAL_DAYS on the server). */
 export const TRIAL_DAYS = 90;
