@@ -1,12 +1,64 @@
 //! GitHub webhooks (SPEC §7): verification, and their effect on tenants, permission caches and storage snapshots.
 
-use crate::common::{Crate, Harness, READER_WEBHOOK_SECRET, STORAGE_WEBHOOK_SECRET};
+use crate::common::{Crate, Harness, READER_WEBHOOK_SECRET, STORAGE_WEBHOOK_SECRET, error_code};
 use serde_json::{Value, json};
 
 /// Delivers a webhook from the reader App, which sends most events.
 async fn webhook(h: &Harness, event: &str, delivery: &str, payload: &Value) -> reqwest::Response {
     h.github_webhook(READER_WEBHOOK_SECRET, event, delivery, payload)
         .await
+}
+
+#[tokio::test]
+async fn refused_deliveries_are_counted_in_the_status() {
+    let h = Harness::start().await;
+    let webhooks = || async {
+        let status: Value = h
+            .client
+            .get(h.apex("/api/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        status["webhooks"].clone()
+    };
+    let zen = json!({ "zen": "Approachable is better than simple." });
+
+    let accepted = webhook(&h, "ping", "d-1", &zen).await;
+    assert_eq!(accepted.status(), 204);
+    assert_eq!(
+        webhooks().await,
+        json!({ "refused_since_start": 0, "last_refused_at": null })
+    );
+
+    let wrong_secret = h
+        .github_webhook(b"another App's secret", "ping", "d-2", &zen)
+        .await;
+    assert_eq!(error_code(wrong_secret).await, "webhook::signature_invalid");
+    let unsigned = h
+        .client
+        .post(h.apex("/webhooks/github"))
+        .header("X-GitHub-Event", "ping")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(error_code(unsigned).await, "webhook::signature_invalid");
+    let refused = webhooks().await;
+    assert_eq!(refused["refused_since_start"], 2, "{refused}");
+    assert!(
+        refused["last_refused_at"].as_str().unwrap().ends_with('Z'),
+        "{refused}"
+    );
+
+    // Any of WEBHOOK_SECRET's values verifies a delivery.
+    let storage = h
+        .github_webhook(STORAGE_WEBHOOK_SECRET, "ping", "d-3", &zen)
+        .await;
+    assert_eq!(storage.status(), 204);
+    assert_eq!(webhooks().await["refused_since_start"], 2);
 }
 
 /// A crate published from `acme/story-engine`, and the index path to read it at.

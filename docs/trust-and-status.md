@@ -64,7 +64,8 @@ The server's own view, with nothing about any customer:
     "last_error_at": "2026-09-27T14:20:01Z"
   },
   "stripe": { "configured": true, "requests": 12, "errors": 0 },
-  "sign_in": { "state": "ok", "checked_at": "2026-09-27T14:28:23Z" }
+  "sign_in": { "state": "ok", "checked_at": "2026-09-27T14:28:23Z" },
+  "webhooks": { "refused_since_start": 0, "last_refused_at": null }
 }
 ```
 
@@ -77,6 +78,11 @@ server exchanges a made-up code at start-up, every 15 minutes and on each sign-i
 accepted secret (`ok`) from a refused one (`refused`). `state` is `unknown` until one of those two answers came, and
 `checked_at` is when the last one did; any other outcome, such as GitHub not answering, changes neither. A refused
 secret leaves `/healthz` and the registries as they are.
+
+`webhooks` counts the GitHub webhook deliveries the server refused since it started (a signature matching none of
+`WEBHOOK_SECRET`'s values, `WEBHOOK_SECRET` not set, or an unreadable body), and `last_refused_at` is when the last
+one came; nothing about who sent them. The log has a line for each delivery, refused or accepted, with GitHub's event
+type alone.
 
 ## 3. Trust centre: `/trust` (website, public)
 
