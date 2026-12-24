@@ -547,12 +547,14 @@ To promote an older commit: `git push origin <sha>:main` (must still be a fast-f
 The branches are protected by rulesets in *GitHub → Settings → Rules*, none of which anyone bypasses except where
 named:
 
-- **`dev`** (ruleset "dev"): no deletion, no force push, and changes only through a pull request, merged by squash
-  or by merge commit. The pull request needs no approving review on GitHub: lane pull requests are opened, reviewed
-  and merged under one GitHub account, which cannot approve its own, and keel's review rounds and the final review
-  are the review. So every commit `dev` holds came through a pull request, which matters as releases are tagged on
-  it (§13).
-- **`main`** (ruleset "main"): no deletion, no force push, and these CI checks green on the commit pushed:
+- **`dev`** (ruleset "dev", id 30434967): no deletion, no force push, and changes only through a pull request,
+  merged by squash or by merge commit. The pull request needs no approving review on GitHub: lane pull requests are
+  opened, reviewed and merged under one GitHub account, which cannot approve its own, and keel's review rounds and the
+  final review are the review. So every commit `dev` holds came through a pull request, which matters as releases are
+  tagged on it (§13). keel merges on its own gate before GitHub's checks finish, so `dev` requires no checks yet; that
+  comes once keel waits for GitHub's checks.
+- **`main`** (ruleset "main", id 30435067): no deletion, no force push, and these GitHub Actions checks green on
+  the commit pushed:
   - `Rust, open-source crates (fmt, clippy, test)`
   - `Rust, server (fmt, clippy, test)`
   - `Client tools on their minimum Rust (rust-version)`
@@ -563,8 +565,8 @@ named:
   - `Workflow files (actionlint)`
 
   The dependency job is left out, as a new advisory can turn it red with no change. A second ruleset, "main
-  updaters", lets only maintainers and admins update `main`. The promotion above passes both: it is a fast-forward
-  to a `dev` commit whose CI already ran on `dev`.
+  updaters" (id 30435068), lets only maintainers and admins update `main`. The promotion above passes both: it is a
+  fast-forward to a `dev` commit whose checks already passed on `dev`.
 
 Railway deploys production once CI has passed on the commit (Wait for CI). Then run §9 against
 `https://privatecrates.dev`.
@@ -573,7 +575,7 @@ To merge `main` into `dev` by hand, open a pull request from `main` into `dev` a
 its checks pass.
 
 Dependabot security updates are on. Their pull requests open against `main`, the default branch, where only
-maintainers and admins can merge them; retarget each onto `dev` and land it there.
+maintainers and admins can merge them; retarget each onto `dev` and land it there through keel, never into `main`.
 
 In an emergency, a repository admin turns a ruleset off, makes the fix, and turns it back on:
 
@@ -663,10 +665,10 @@ One-time setup:
    `instantstartup`, repository `privatecrates.dev`, workflow `release.yml`, environment `crates-io` [C1].
 3. In GitHub → repository *Settings → Environments*, create `crates-io`; optionally add required reviewers (a manual
    approval before anything is published) and restrict it to tags `v*`.
-4. In *GitHub → Settings → Rules*, add a **tag** ruleset ("release tags") targeting `v*`: restrict creations,
-   updates and deletions, with maintainers and admins allowed to bypass. Pushing a tag publishes to crates.io, so
-   tagging is the step that needs a maintainer, and with `dev`'s ruleset (§10) only a commit that came through a
-   pull request can be tagged.
+4. In *GitHub → Settings → Rules*, add a **tag** ruleset ("release tags", id 30435071) targeting `v*`: restrict
+   creations, updates and deletions, with maintainers and admins allowed to bypass. Pushing a tag publishes to
+   crates.io, so tagging is the step that needs a maintainer, and with `dev`'s ruleset (§10) only a commit that came
+   through a pull request can be tagged.
 5. Revoke the API token; from now on no crates.io secret exists anywhere.
 
 The workflows the server and website hand out (publish, CI, verifier) install the release named by
