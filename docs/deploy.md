@@ -515,7 +515,11 @@ To promote an older commit: `git push origin <sha>:main` (must still be a fast-f
 
 ## 11. Roll back
 
-The service is stateless (all durable state is on GitHub and Stripe), so rolling back is always safe.
+Registry data is on GitHub and billing on Stripe; the server's own durable records (SPEC §10.1) are in Postgres,
+which a rollback leaves as it is. So a rollback is safe as long as the deployment rolled back to knows every migration
+the database has applied. One built before a migration refuses to start (`records::migrate`: sqlx will not run
+against a database holding a migration it lacks), fails its health check, and the current deployment keeps serving.
+To undo a release that added a migration, roll forward with a fix instead.
 
 - **Fastest:** Railway dashboard → the service → *Deployments* → the last good deployment → **⋮ → Rollback**. This
   restores that deployment's image **and its variables** [R3]; deployments older than the plan's retention window

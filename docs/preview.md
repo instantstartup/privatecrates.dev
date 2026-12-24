@@ -29,8 +29,8 @@ availability:
 
 The acceptance protects us, so **we keep the record ourselves**: a customer can delete their storage repository or
 revoke our Apps, and the evidence must survive that. It lives in a small **Postgres database** in the same Railway
-project and region (`DATABASE_URL`), with Railway's backups. This is the service's only durable data: registry
-contents stay in the customer's organisation.
+project and region (`DATABASE_URL`), with Railway's backups. It is one of the service's durable records (SPEC
+§10.1): registry contents stay in the customer's organisation.
 
 - **Table** `terms_acceptances`, append-only (the application never updates or deletes a row): organisation (id,
   login), the GitHub user who accepted (id, login), terms version, time, `via` (`website` or `cli`), and the exact
