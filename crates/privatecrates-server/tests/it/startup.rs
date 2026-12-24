@@ -1,10 +1,16 @@
-//! Discovery: how widely start-up loads organisations, and the bound our Apps' own calls keep meanwhile; and what an
-//! organisation whose load fails keeps serving.
+//! Discovery: how widely start-up loads organisations, and the bound our Apps' own calls keep meanwhile; what an
+//! organisation whose load fails keeps serving; and which organisation serves each registry name, across restarts,
+//! failed loads, discoveries at once and records that can't be reached.
 
 use crate::common::Harness;
-use privatecrates_server::github::APP_CALL_CONCURRENCY;
+use async_trait::async_trait;
+use privatecrates_server::{
+    github::APP_CALL_CONCURRENCY,
+    records::{Acceptance, Accepted, HolderChange, Memory, Records, RecordsError},
+    tenant::{DiscoveryError, NotDiscovered, Tenants},
+};
 use privatecrates_testkit::{Org, STORAGE_APP_ID};
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 /// Organisations loaded: several times both bounds, so that either one held too wide shows.
@@ -74,4 +80,176 @@ async fn an_organisation_whose_load_fails_keeps_serving_its_last_known_state() {
     h.fake.uninstall_app(&h.org, STORAGE_APP_ID);
     h.state.discover().await.unwrap();
     assert!(h.state.tenants.by_org(h.org.id).unwrap().is_none());
+}
+
+/// The organisation `tenants` serve under `slug`.
+fn serving(tenants: &Tenants, slug: &str) -> Option<u64> {
+    tenants.get(slug).unwrap().map(|t| t.org_id)
+}
+
+/// A server started afresh on the same GitHub and `records`: what its first discovery serves.
+async fn restarted(h: &Harness, records: &dyn Records) -> Tenants {
+    let tenants = Tenants::default();
+    tenants
+        .discover(&h.state.gh, &h.state.blobs, records)
+        .await
+        .unwrap();
+    tenants
+}
+
+fn settings(slug: &str) -> String {
+    format!("slug = \"{slug}\"\n")
+}
+
+#[tokio::test]
+async fn a_recorded_holder_keeps_its_name_across_a_restart() {
+    let h = Harness::start().await;
+    let globex = h.fake.add_org("globex", "shared");
+    h.state.discover().await.unwrap();
+    // acme installed the storage App first, but globex holds the name by then.
+    h.fake.write_file(
+        h.org.storage_repo,
+        "privatecrates.toml",
+        &settings("shared"),
+    );
+    h.state.discover().await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "shared"), Some(globex.id));
+
+    let tenants = restarted(&h, h.state.terms.records()).await;
+    assert_eq!(serving(&tenants, "shared"), Some(globex.id));
+    assert!(tenants.by_org(h.org.id).unwrap().is_none());
+    // acme still holds its own name, which nobody else may take while its settings name another.
+    assert_eq!(serving(&tenants, "acme"), None);
+    let holders = h.state.terms.records().slug_holders().await.unwrap();
+    assert_eq!(holders.get("acme"), Some(&h.org.id));
+}
+
+#[tokio::test]
+async fn a_name_nobody_holds_goes_to_the_first_installation_also_after_its_record_is_lost() {
+    let h = Harness::start_undiscovered(|fake, _| {
+        fake.add_org("globex", "acme");
+    })
+    .await;
+    h.state.discover().await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(h.org.id));
+
+    let lost = Memory::default();
+    let tenants = restarted(&h, &lost).await;
+    assert_eq!(serving(&tenants, "acme"), Some(h.org.id));
+    assert_eq!(
+        lost.slug_holders().await.unwrap(),
+        HashMap::from([("acme".to_owned(), h.org.id)])
+    );
+}
+
+#[tokio::test]
+async fn a_registry_name_stays_with_its_holder_while_the_holder_fails_to_load() {
+    let h = Harness::start().await;
+    let globex = h.fake.add_org("globex", "acme");
+    h.fake.fail_every(&tree_path(&h.org), 500, &[], "");
+    h.state.discover().await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(h.org.id));
+
+    // Nor after a restart while it still fails: the record, not the load, decides.
+    let tenants = restarted(&h, h.state.terms.records()).await;
+    assert_eq!(serving(&tenants, "acme"), None);
+    assert!(tenants.by_org(globex.id).unwrap().is_none());
+
+    h.fake.clear_faults();
+    h.state.discover().await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(h.org.id));
+}
+
+#[tokio::test]
+async fn a_discovery_started_during_another_records_the_later_state() {
+    let h = Harness::start().await;
+    // The first discovery waits at the fake while reading acme's tree, after listing acme as installed.
+    let hold = h.fake.hold(&tree_path(&h.org));
+    let state = h.state.clone();
+    let first = tokio::spawn(async move { state.discover().await });
+    hold.until_held(1).await;
+
+    h.fake.uninstall_app(&h.org, STORAGE_APP_ID);
+    let state = h.state.clone();
+    let second = tokio::spawn(async move { state.discover().await });
+    hold.release();
+    first.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+    assert!(h.state.tenants.by_org(h.org.id).unwrap().is_none());
+}
+
+/// Records whose database can't be reached: every call fails.
+struct Unreachable;
+
+fn unreachable() -> RecordsError {
+    RecordsError::from(sqlx::Error::PoolTimedOut)
+}
+
+#[async_trait]
+impl Records for Unreachable {
+    async fn migrate(&self) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn accept(&self, _: &Acceptance<'_>) -> Result<bool, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn acceptance(&self, _: u64, _: &str) -> Result<Option<Accepted>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn provenance_verified(&self, _: &[u8; 32]) -> Result<bool, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_provenance_verified(&self, _: &[u8; 32]) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn set_slug_holders(&self, _: &[HolderChange]) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
+}
+
+#[tokio::test]
+async fn while_the_records_are_unreachable_discovery_fails_and_no_name_changes_hands() {
+    let h = Harness::start().await;
+    let served = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
+    let globex = h.fake.add_org("globex", "globex");
+    h.fake.write_file(
+        h.org.storage_repo,
+        "privatecrates.toml",
+        &settings("acme-2"),
+    );
+
+    let failed = h
+        .state
+        .tenants
+        .discover(&h.state.gh, &h.state.blobs, &Unreachable)
+        .await;
+    assert!(
+        matches!(failed, Err(DiscoveryError::Records { .. })),
+        "{failed:?}"
+    );
+    let kept = h.state.tenants.by_org(h.org.id).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&served, &kept), "the last known tenants serve");
+    assert_eq!(kept.slug, "acme");
+    assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
+    assert_eq!(
+        h.state.terms.records().slug_holders().await.unwrap(),
+        HashMap::from([("acme".to_owned(), h.org.id)])
+    );
+
+    // A server starting while they are unreachable knows no tenants, rather than guessing who holds a name.
+    let tenants = Tenants::default();
+    let failed = tenants
+        .discover(&h.state.gh, &h.state.blobs, &Unreachable)
+        .await;
+    assert!(matches!(failed, Err(DiscoveryError::Records { .. })));
+    assert_eq!(tenants.status(), Err(NotDiscovered::Failed));
 }
