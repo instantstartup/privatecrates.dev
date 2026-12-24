@@ -1,7 +1,7 @@
 // The checklist's rules for its setup steps (src/lib/account/steps.ts), run by Node's type stripping.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allDone, listedSteps } from '../src/lib/account/steps.ts';
+import { allDone, listedSteps, opensNewTab } from '../src/lib/account/steps.ts';
 
 test('a step PrivateCrates cannot check holds nothing back', () => {
 	const cases = [
@@ -18,6 +18,20 @@ test('a step PrivateCrates cannot check holds nothing back', () => {
 			{ id: 'plan', status: 'done' }
 		];
 		assert.equal(allDone({ steps }), want, status);
+	}
+});
+
+test('a link GitHub sends no one back from opens in a new tab', () => {
+	const cases = [
+		// [step, new tab]
+		[{ id: 'reader_app' }, false],
+		[{ id: 'storage_repo' }, true],
+		[{ id: 'storage_app' }, false],
+		[{ id: 'storage_app', warning: 'The storage App can see 3 repositories.' }, true],
+		[{ id: 'immutable_releases' }, false]
+	];
+	for (const [step, want] of cases) {
+		assert.equal(opensNewTab(step), want, JSON.stringify(step));
 	}
 });
 

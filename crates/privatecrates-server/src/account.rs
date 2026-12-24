@@ -463,6 +463,98 @@ fn install_url(config: &crate::config::Config, app: &str) -> String {
     format!("{github}/apps/{app}/installations/new")
 }
 
+/// `url`, a link to install one of our Apps, with `login` as GitHub's `state`: GitHub passes it back to the App's
+/// setup URL (`/account`) after the install, so the website opens that account's checklist again.
+fn with_state(url: &str, login: &str) -> String {
+    let mut url = url::Url::parse(url).expect("a GitHub URL");
+    url.query_pairs_mut().append_pair("state", login);
+    url.into()
+}
+
+/// What the set-up checklist knows of an account, read from GitHub and the registry.
+struct Setup<'a> {
+    org: &'a Organization,
+    personal: bool,
+    /// Whether the signed-in user is an admin of the account, who alone can take the steps.
+    admin: bool,
+    /// Whether the reader App is installed.
+    reader: bool,
+    storage_app: &'a StorageApp,
+    /// The repository the reader App sees by the storage repository's conventional name, looked for until the
+    /// storage App is installed.
+    suggested: Option<&'a Repo>,
+    /// The registry's storage repository, `owner/name`, once there is a registry.
+    registered: Option<&'a str>,
+    /// Whether the registry holds an index file.
+    published: bool,
+    /// Why the `privatecrates.toml` already in the storage repository made no registry.
+    settings_problem: Option<String>,
+}
+
+/// The checklist's steps in the order an admin takes them; the first not done is the one to do next. Immutable
+/// releases come last, as the step before the first publish: nothing else needs the setting.
+/// `reader_install` is the reader App's install link.
+fn checklist(links: &Links<'_>, reader_install: &str, setup: Setup<'_>, plan: Step) -> Vec<Step> {
+    let Setup {
+        org,
+        personal,
+        admin,
+        reader,
+        storage_app,
+        suggested,
+        registered,
+        published,
+        settings_problem,
+    } = setup;
+    let storage_ready = storage_app.ready();
+    // The storage App seeing several repositories, one of them like the storage repository, means it was made: what
+    // is left is the App's repository access.
+    let storage_repo_made = storage_ready
+        || suggested.is_some()
+        || matches!(storage_app, StorageApp::Installed(seen) if seen.lookalike.is_some());
+    let settings = match (registered, settings_problem) {
+        (Some(_), _) => Step::new("settings", true, ""),
+        (None, _) if !(reader && storage_ready) => {
+            Step::new("settings", false, "").blocked("Install both Apps first.".into())
+        }
+        (None, Some(problem)) => Step::new(
+            "settings",
+            false,
+            "Fix privatecrates.toml with a pull request.",
+        )
+        .warning(problem),
+        (None, None) => Step::new("settings", false, "Choose your registry name."),
+    };
+    let steps = vec![
+        Step::new(
+            "reader_app",
+            reader,
+            "Install the reader App on the organisation.",
+        )
+        .action(with_state(reader_install, &org.login)),
+        storage_repo_step(links.github, org, storage_repo_made),
+        storage_app_step(links, org, personal, storage_app, suggested),
+        settings,
+        plan,
+        immutable_releases_step(
+            links.github,
+            known_storage_repo(registered, storage_app, suggested),
+            published,
+        ),
+    ];
+    if admin {
+        return steps;
+    }
+    let ask = format!("Only admins of {} can do this; ask one of them.", org.login);
+    steps
+        .into_iter()
+        .map(|step| match step.status {
+            Status::Done | Status::Unchecked => step,
+            Status::Todo | Status::Blocked => step.blocked(ask.clone()),
+        })
+        .collect()
+}
+
 /// The organisation's set-up checklist.
 async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Value, ApiError> {
     let org = &membership.organization;
@@ -513,59 +605,34 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         state.discover().await?;
         tenant = state.tenants.by_org(org.id)?;
     }
-    let storage_ready = storage_app.ready();
     // An index file is written only once its version's release was confirmed immutable (SPEC §6), so it proves the
     // setting was on.
     let published = tenant.as_ref().is_some_and(|t| t.has_path(INDEX_DIR));
-    let immutable_releases = immutable_releases_step(
-        github,
-        known_storage_repo(
-            tenant.as_ref().map(|t| t.storage_repo.as_str()),
-            &storage_app,
-            suggested_repo.as_ref(),
-        ),
-        published,
-    );
-    let settings = match &tenant {
-        Some(_) => Step::new("settings", true, ""),
-        None if !(reader && storage_ready) => {
-            Step::new("settings", false, "").blocked("Install both Apps first.".into())
+    let settings_problem = match existing_settings {
+        Some((repo, content)) if tenant.is_none() && reader && storage_app.ready() => {
+            Some(settings_problem(state, &repo, &content)?)
         }
-        None => match existing_settings
-            .map(|(repo, content)| settings_problem(state, &repo, &content))
-            .transpose()?
-        {
-            Some(problem) => Step::new(
-                "settings",
-                false,
-                "Fix privatecrates.toml with a pull request.",
-            )
-            .warning(problem),
-            None => Step::new("settings", false, "Choose your registry name."),
-        },
+        _ => None,
     };
     let plan = state.plan(org.id, &org.login, membership.personal).await;
     let terms_accepted = state.terms.accepted(org.id).await;
-    let mut steps = vec![
-        Step::new(
-            "reader_app",
-            reader,
-            "Install the reader App on the organisation.",
-        )
-        .action(install_url(config, &config.reader_app_slug)),
-        storage_repo_step(config, org, storage_ready || suggested_repo.is_some()),
-        immutable_releases,
-        storage_app_step(
-            &Links {
-                github,
-                storage_app_slug: &config.storage_app_slug,
-            },
+    let steps = checklist(
+        &Links {
+            github,
+            storage_app_slug: &config.storage_app_slug,
+        },
+        &install_url(config, &config.reader_app_slug),
+        Setup {
             org,
-            membership.personal,
-            &storage_app,
-            suggested_repo.as_ref(),
-        ),
-        settings,
+            personal: membership.personal,
+            admin: membership.is_admin(),
+            reader,
+            storage_app: &storage_app,
+            suggested: suggested_repo.as_ref(),
+            registered: tenant.as_ref().map(|t| t.storage_repo.as_str()),
+            published,
+            settings_problem,
+        },
         plan_step(
             state,
             &plan,
@@ -573,17 +640,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             membership.personal,
             terms_accepted,
         ),
-    ];
-    if !membership.is_admin() {
-        let ask = format!("Only admins of {} can do this; ask one of them.", org.login);
-        steps = steps
-            .into_iter()
-            .map(|step| match step.status {
-                Status::Done | Status::Unchecked => step,
-                Status::Todo | Status::Blocked => step.blocked(ask.clone()),
-            })
-            .collect();
-    }
+    );
     let mut terms = terms_json(state);
     terms["accepted"] = terms_accepted.into();
     let verifier = match &tenant {
@@ -736,9 +793,9 @@ const STORAGE_REPO_NAME: &str = "crates-store";
 
 /// Creating the storage repository. Our Apps cannot create repositories (that needs administration rights, which
 /// could also turn immutable releases off), so the step links to GitHub's create page, pre-filled. It is done once
-/// the storage App sees its one repository, or the reader App sees one by the conventional name.
-fn storage_repo_step(config: &crate::config::Config, org: &Organization, done: bool) -> Step {
-    let github = config.github_web.as_str().trim_end_matches('/');
+/// the storage App sees its one repository or one like it among several, or the reader App sees one by the
+/// conventional name.
+fn storage_repo_step(github: &str, org: &Organization, done: bool) -> Step {
     let mut create = url::Url::parse(&format!("{github}/new")).expect("a valid URL");
     create
         .query_pairs_mut()
@@ -797,9 +854,10 @@ fn immutable_releases_step(github: &str, repo: Option<&str>, published: bool) ->
         warning: None,
         detail: (!published).then(|| {
             format!(
-                "Turn on immutable releases in {whose} Settings → General → Releases, so published versions can \
-                 never change. PrivateCrates can't read this setting, so this step is ticked after your first \
-                 successful publish; until then, a publish with it off is refused and nothing is published."
+                "Before your first publish, turn on immutable releases in {whose} Settings → General → Releases, \
+                 so published versions can never change. PrivateCrates can't read this setting, so this step is \
+                 ticked after your first successful publish; until then, a publish with it off is refused and \
+                 nothing is published."
             )
         }),
         action_url: repo.map(|repo| format!("{github}/{repo}/settings")),
@@ -1247,6 +1305,165 @@ mod tests {
         })
     }
 
+    /// An account whose reader App is installed, and nothing more, as its admin sees it.
+    fn setup<'a>(
+        org: &'a Organization,
+        storage_app: &'a StorageApp,
+        suggested: Option<&'a Repo>,
+    ) -> Setup<'a> {
+        Setup {
+            org,
+            personal: false,
+            admin: true,
+            reader: true,
+            storage_app,
+            suggested,
+            registered: None,
+            published: false,
+            settings_problem: None,
+        }
+    }
+
+    #[test]
+    fn each_half_done_state_names_its_next_step() {
+        let links = Links {
+            github: GITHUB,
+            storage_app_slug: "privatecrates-storage",
+        };
+        let reader_install = format!("{GITHUB}/apps/privatecrates-reader/installations/new");
+        let account = |id, login: &str| Organization {
+            id,
+            login: login.into(),
+            avatar_url: None,
+        };
+        let (acme, alice) = (account(7, "acme"), account(9, "alice"));
+        let store = repo("crates-store");
+        let several = StorageApp::Installed(StorageSeen {
+            installation_id: 42,
+            repos: vec![repo("web"), repo("crates-store")],
+            lookalike: Some(repo("crates-store")),
+        });
+        let create = format!(
+            "{GITHUB}/new?owner=acme&name=crates-store&visibility=private&description=PrivateCrates+registry+\
+             storage%3A+the+index+and+crate+releases"
+        );
+        let create_detail = "Create acme/crates-store (the link fills in the form), or use an existing empty \
+                             repository: it must hold nothing but PrivateCrates' index and releases.";
+        let install_detail = "Install the storage App on the storage repository only.";
+        let ask = "Only admins of acme can do this; ask one of them.";
+        // (case, the setup, the next step's id, warning, detail and link)
+        type Case<'a> = (
+            &'a str,
+            Setup<'a>,
+            &'a str,
+            Option<&'a str>,
+            &'a str,
+            String,
+        );
+        let cases: [Case; 5] = [
+            (
+                "the reader App only",
+                setup(&acme, &StorageApp::NotInstalled, None),
+                "storage_repo",
+                None,
+                create_detail,
+                create.clone(),
+            ),
+            (
+                "the storage repository made, no storage App",
+                setup(&acme, &StorageApp::NotInstalled, Some(&store)),
+                "storage_app",
+                None,
+                install_detail,
+                format!(
+                    "{GITHUB}/apps/privatecrates-storage/installations/new/permissions?suggested_target_id=7&\
+                     repository_ids[]=1&state=acme"
+                ),
+            ),
+            (
+                "a personal account, the same",
+                Setup {
+                    personal: true,
+                    ..setup(&alice, &StorageApp::NotInstalled, Some(&store))
+                },
+                "storage_app",
+                None,
+                install_detail,
+                format!(
+                    "{GITHUB}/apps/privatecrates-storage/installations/new/permissions?suggested_target_id=9&\
+                     repository_ids[]=1&state=alice"
+                ),
+            ),
+            (
+                "the storage App on several repositories",
+                setup(&acme, &several, None),
+                "storage_app",
+                Some(
+                    "The storage App can see 2 repositories. It has write access, so it must see the storage \
+                     repository alone.",
+                ),
+                "Open the installation's settings, choose Repository access → Only select repositories, and \
+                 select only acme/crates-store.",
+                format!("{GITHUB}/organizations/acme/settings/installations/42"),
+            ),
+            (
+                "not an admin",
+                Setup {
+                    admin: false,
+                    ..setup(&acme, &StorageApp::NotInstalled, None)
+                },
+                "storage_repo",
+                None,
+                ask,
+                create,
+            ),
+        ];
+        for (case, setup, id, warning, detail, action) in cases {
+            let admin = setup.admin;
+            let plan = Step::new("plan", true, "");
+            let steps = checklist(&links, &reader_install, setup, plan);
+            let ids: Vec<_> = steps.iter().map(|step| step.id).collect();
+            assert_eq!(
+                ids,
+                [
+                    "reader_app",
+                    "storage_repo",
+                    "storage_app",
+                    "settings",
+                    "plan",
+                    "immutable_releases"
+                ],
+                "{case}"
+            );
+            let mut open = steps
+                .iter()
+                .filter(|step| matches!(step.status, Status::Todo | Status::Blocked));
+            let next = open.next().unwrap();
+            assert_eq!(next.id, id, "{case}");
+            assert_eq!(next.warning.as_deref(), warning, "{case}");
+            assert_eq!(next.detail.as_deref(), Some(detail), "{case}");
+            assert_eq!(next.action_url.as_deref(), Some(action.as_str()), "{case}");
+            if !admin {
+                for step in open {
+                    assert_eq!(step.detail.as_deref(), Some(ask), "{case}: {}", step.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_state_is_the_login_query_escaped() {
+        let install = "https://github.example/apps/privatecrates-storage/installations/new";
+        assert_eq!(with_state(install, "acme"), format!("{install}?state=acme"));
+        assert_eq!(
+            with_state(
+                &format!("{install}/permissions?repository_ids[]=5"),
+                "a c&d=e#f"
+            ),
+            format!("{install}/permissions?repository_ids[]=5&state=a+c%26d%3De%23f")
+        );
+    }
+
     #[test]
     fn inactive_plan_says_what_still_works() {
         for (standing, want) in [
@@ -1329,10 +1546,10 @@ mod tests {
                 step.detail.as_deref(),
                 Some(
                     format!(
-                        "Turn on immutable releases in {whose} Settings → General → Releases, so published \
-                         versions can never change. PrivateCrates can't read this setting, so this step is ticked \
-                         after your first successful publish; until then, a publish with it off is refused and \
-                         nothing is published."
+                        "Before your first publish, turn on immutable releases in {whose} Settings → General → \
+                         Releases, so published versions can never change. PrivateCrates can't read this \
+                         setting, so this step is ticked after your first successful publish; until then, a \
+                         publish with it off is refused and nothing is published."
                     )
                     .as_str()
                 ),

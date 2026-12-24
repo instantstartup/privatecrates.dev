@@ -491,7 +491,9 @@ async fn setup_create_storage_runs_nothing_when_gh_cannot_see_a_repository_our_a
         immutable["detail"]
             .as_str()
             .unwrap()
-            .starts_with("Turn on immutable releases in globex/crates-store's Settings"),
+            .starts_with(
+                "Before your first publish, turn on immutable releases in globex/crates-store's Settings"
+            ),
         "{immutable}"
     );
     assert_eq!(

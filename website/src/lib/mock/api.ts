@@ -298,7 +298,8 @@ function sync(): State {
 	}
 	const preview = params.get('preview');
 	if (preview !== null) state.preview = preview !== '0' && preview !== 'false';
-	const target = state.orgs.find((o) => o.login === (params.get('org') ?? 'acme')) ?? state.orgs[0];
+	const login = params.get('org') ?? params.get('state') ?? 'acme';
+	const target = state.orgs.find((o) => o.login === login) ?? state.orgs[0];
 	// Comma-separated, e.g. mock_done=storage_repo,storage_app
 	for (const done of (params.get('mock_done') ?? '').split(',').filter(Boolean)) {
 		if (!target) break;
@@ -432,7 +433,9 @@ function onboarding(o: OrgModel): Onboarding {
 	const ask = member ? { detail: `Ask an admin of ${o.login} to complete this step.` } : {};
 	const status = (done: boolean, needsApps = false): Step['status'] =>
 		done ? 'done' : member || (needsApps && !appsInstalled) ? 'blocked' : 'todo';
-	const back = (id: string) => `/account?org=${o.login}&mock_done=${id}`;
+	// As GitHub sends an admin back from an App install: the organisation as `state`, and `setup_action`.
+	const back = (id: string) =>
+		`/account?${new URLSearchParams({ state: o.login, setup_action: 'install', mock_done: id })}`;
 	const gh = (id: string, extra: Partial<Step> = {}): Step => ({
 		id,
 		status: status(o.done.includes(id)),
@@ -450,18 +453,6 @@ function onboarding(o: OrgModel): Onboarding {
 			gh('storage_repo', {
 				detail: `Create a private repository, e.g. ${o.login}/crates-store.`
 			}),
-			// As the server sends it: unchecked until the registry has crates, which the mock's has once configured unless
-			// `empty`. It asks nothing of a member, so it is never blocked.
-			{
-				id: 'immutable_releases',
-				status: published ? 'done' : 'unchecked',
-				...(published
-					? {}
-					: {
-							detail: `Turn on immutable releases in ${o.login}/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.`
-						}),
-				action_url: `https://github.com/${o.login}/crates-store/settings`
-			},
 			gh(
 				'storage_app',
 				o.storageRepos === undefined
@@ -482,7 +473,20 @@ function onboarding(o: OrgModel): Onboarding {
 						? 'Choose your registry name.'
 						: 'Install both Apps first: the storage App writes privatecrates.toml.'
 			},
-			member && plan.status !== 'done' ? { ...plan, ...ask } : plan
+			member && plan.status !== 'done' ? { ...plan, ...ask } : plan,
+			// As the server sends it, last, as it is asked before the first publish: unchecked until the registry has
+			// crates, which the mock's has once configured unless `empty`. It asks nothing of a member, so it is never
+			// blocked.
+			{
+				id: 'immutable_releases',
+				status: published ? 'done' : 'unchecked',
+				...(published
+					? {}
+					: {
+							detail: `Before your first publish, turn on immutable releases in ${o.login}/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.`
+						}),
+				action_url: `https://github.com/${o.login}/crates-store/settings`
+			}
 		],
 		suggested_slug: o.login,
 		verifier: o.slug

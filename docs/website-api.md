@@ -180,12 +180,12 @@ there is one.
 {
   "org": { "id": 100, "login": "acme" },
   "steps": [
-    { "id": "reader_app", "status": "done", "action_url": "https://github.com/apps/privatecrates-reader/installations/new" },
+    { "id": "reader_app", "status": "done", "action_url": "https://github.com/apps/privatecrates-reader/installations/new?state=acme" },
     { "id": "storage_repo", "status": "done", "action_url": "https://github.com/new?owner=acme&name=crates-store&visibility=private" },
-    { "id": "immutable_releases", "status": "unchecked", "detail": "Turn on immutable releases in acme/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.", "action_url": "https://github.com/acme/crates-store/settings" },
     { "id": "storage_app", "status": "todo", "warning": "The storage App can see 3 repositories. It has write access, so it must see the storage repository alone.", "detail": "Open the installation's settings, choose Repository access → Only select repositories, and select only acme/crates-store.", "action_url": "https://github.com/organizations/acme/settings/installations/12345" },
     { "id": "settings", "status": "todo", "detail": "Choose your registry name." },
-    { "id": "plan", "status": "todo", "detail": "12 members: start your 3-month free trial, no card needed." }
+    { "id": "plan", "status": "todo", "detail": "12 members: start your 3-month free trial, no card needed." },
+    { "id": "immutable_releases", "status": "unchecked", "detail": "Before your first publish, turn on immutable releases in acme/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.", "action_url": "https://github.com/acme/crates-store/settings" }
   ],
   "suggested_slug": "acme",
   "terms": { "version": "2026-11-01", "url": "https://privatecrates.dev/legal/terms", "accepted": false }
@@ -196,7 +196,15 @@ Only org admins can act; members see the same checklist with `todo` steps `block
 `unchecked` is a step PrivateCrates cannot check, which holds nothing back: the registry is shown, and members are
 not sent to an admin for it. Only `immutable_releases` is one: neither App can read the setting, so it turns `done`
 once the storage repository's index holds a version, which is written only after its release was confirmed immutable.
-Its `action_url` is the storage repository's settings, once the repository is known.
+Its `action_url` is the storage repository's settings, once the repository is known. It is the last step, as it is
+needed only before the first publish; the registry view repeats it until then.
+
+Every App install `action_url` (`reader_app`, and `storage_app` when it installs) carries `state={login}`. GitHub hands
+`state` back to the App's setup URL, `/account`, which selects that organisation as it does `?org=` (`org` wins; a
+`state` naming no organisation in the session is ignored). These links open in the same tab. GitHub sends no one back
+from `storage_repo`'s link (its new-repository form) or from `storage_app`'s when it has a `warning` (the
+installation's settings: the Apps don't ask to be sent back on an update), so those open a new tab, and the checklist
+reads the document again when the admin comes back to it.
 
 A step may carry a `warning`: something set up wrongly that the admin must change, shown prominently above its
 `detail`. Only `storage_app` sets one, when the storage App is installed but sees no repository or more than one (it

@@ -6,6 +6,7 @@
 	import ErrorNotice from '$lib/account/ErrorNotice.svelte';
 	import OrgList from '$lib/account/OrgList.svelte';
 	import RegistryPanel from '$lib/account/RegistryPanel.svelte';
+	import { selectedLogin as chooseLogin } from '$lib/account/selection';
 	import { allDone } from '$lib/account/steps';
 	import {
 		api,
@@ -34,7 +35,14 @@
 
 	const session = $derived(view.kind === 'ready' ? view.session : null);
 	const orgs = $derived(session?.orgs ?? []);
-	const selectedLogin = $derived(params.get('org') ?? (orgs.length === 1 ? orgs[0].login : null));
+	const selectedLogin = $derived(
+		chooseLogin(
+			params,
+			orgs.map((o) => o.login)
+		)
+	);
+	/** GitHub sent the admin back here from an App's install page. */
+	const backFromGitHub = $derived(params.has('setup_action'));
 	const selected = $derived(orgs.find((o) => o.login === selectedLogin) ?? null);
 	const installUrl = $derived(session?.install_url ?? null);
 	/** The preview: free for everyone, billing off (docs/preview.md §1). Billing controls return when it ends. */
@@ -74,19 +82,6 @@
 			view = { kind: 'failed', error: toApiError(e) };
 		}
 	}
-
-	// Installing the reader App happens in a new tab; when the user comes back, their new organisation may be listed.
-	let awaitingInstall = $state(false);
-	$effect(() => {
-		const onVisible = () => {
-			if (document.visibilityState === 'visible' && awaitingInstall) {
-				awaitingInstall = false;
-				void loadSession(false);
-			}
-		};
-		document.addEventListener('visibilitychange', onVisible);
-		return () => document.removeEventListener('visibilitychange', onVisible);
-	});
 
 	// Load on arrival, and again whenever the query changes (e.g. returning from GitHub or Stripe).
 	$effect(() => {
@@ -282,23 +277,11 @@
 				</p>
 				{#if installUrl}
 					<div>
-						<a
-							class="btn btn-primary"
-							href={installUrl}
-							target="_blank"
-							rel="noopener noreferrer"
-							onclick={() => (awaitingInstall = true)}
-						>
-							Set up a new organisation<span class="new-tab" aria-hidden="true">↗</span><span
-								class="visually-hidden"
-							>
-								(opens in a new tab)
-							</span>
-						</a>
+						<a class="btn btn-primary" href={installUrl}>Set up a new organisation</a>
 					</div>
 					<p class="fine">
-						GitHub opens in a new tab: choose the organisation and approve the install (it needs an
-						organisation owner), then come back to this tab.
+						On GitHub, choose the organisation and approve the install (it needs an organisation owner);
+						GitHub then brings you back here.
 					</p>
 				{:else}
 					<p>Ask an owner of your organisation to install the reader App, then reload this page.</p>
@@ -314,21 +297,9 @@
 					<OrgList {orgs} selected={selected?.login ?? null} {isLive} {preview} />
 					{#if installUrl}
 						<div class="add-org">
-							<a
-								class="btn btn-quiet"
-								href={installUrl}
-								target="_blank"
-								rel="noopener noreferrer"
-								onclick={() => (awaitingInstall = true)}
-							>
-								Set up a new organisation<span class="new-tab" aria-hidden="true">↗</span><span
-									class="visually-hidden"
-								>
-									(opens in a new tab)
-								</span>
-							</a>
+							<a class="btn btn-quiet" href={installUrl}>Set up a new organisation</a>
 							<p class="fine">
-								Installs the reader App on another organisation, or on your personal account, in a new tab.
+								Installs the reader App on another organisation, or on your personal account.
 							</p>
 						</div>
 					{/if}
@@ -413,6 +384,7 @@
 									admin={selected.role === 'admin'}
 									{refreshing}
 									{preview}
+									returned={backFromGitHub}
 									{terms}
 									onrefresh={() => loadOnboarding(selected.login)}
 									onchange={(doc) => {

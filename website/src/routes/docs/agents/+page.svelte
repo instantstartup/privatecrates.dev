@@ -90,14 +90,14 @@
 				action_url: 'https://github.com/apps/privatecrates-reader/installations/new'
 			},
 			{ id: 'storage_repo', status: 'todo' },
-			{ id: 'immutable_releases', status: 'unchecked' },
 			{
 				id: 'storage_app',
 				status: 'todo',
 				action_url: 'https://github.com/apps/privatecrates-storage/installations/new'
 			},
 			{ id: 'settings', status: 'blocked' },
-			{ id: 'plan', status: PREVIEW ? 'done' : 'todo' }
+			{ id: 'plan', status: PREVIEW ? 'done' : 'todo' },
+			{ id: 'immutable_releases', status: 'unchecked' }
 		],
 		plan: PREVIEW ? null : 'trial',
 		preview: PREVIEW

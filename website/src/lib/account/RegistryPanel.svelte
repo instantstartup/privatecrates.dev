@@ -26,7 +26,7 @@
 	import GettingStarted from './GettingStarted.svelte';
 	import TermsBanner from './TermsBanner.svelte';
 	import TrialForm from './TrialForm.svelte';
-	import VerifierCard from './VerifierCard.svelte';
+	import RegistryNextSteps from './RegistryNextSteps.svelte';
 
 	interface Props {
 		org: Org;
@@ -222,7 +222,7 @@
 
 	{#if live}
 		{#if org.role === 'admin'}
-			<VerifierCard org={org.login} />
+			<RegistryNextSteps org={org.login} />
 		{/if}
 		<div class="views">
 			<Tabs {tabs} bind:selected={view} prefix="registry-{org.login}" label="Registry" />

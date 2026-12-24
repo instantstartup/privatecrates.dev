@@ -1,9 +1,11 @@
 <script lang="ts">
-	// Recommends the verifier workflow once the registry holds a published crate, until the storage repository has one
-	// (SPEC §10.3): before the first publish there is nothing for it to check.
+	// What the admin does on GitHub once the registry is live, from the onboarding document. Before the first publish:
+	// turn on immutable releases, which PrivateCrates cannot read, so it asks until a version is published. After it:
+	// the verifier workflow, until the storage repository has one (SPEC §10.3); before then it has nothing to check.
 	// The admin adds it with their own GitHub account, on GitHub's new-file page filled in by the server: our storage
 	// App cannot write workflows, and should not maintain what checks it.
-	import { api, type Verifier } from '$lib/api';
+	import { api, type Step, type Verifier } from '$lib/api';
+	import { IMMUTABLE_RELEASES } from './steps';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import { cli } from '$lib/snippets';
 
@@ -14,13 +16,17 @@
 	let { org }: Props = $props();
 
 	let verifier = $state<Verifier | null>(null);
+	/** The immutable releases step while it is unchecked: until the first publish. */
+	let immutable = $state<Step | null>(null);
 	let checking = $state(false);
 	let checked = $state(false);
 
 	async function load() {
 		checking = true;
 		try {
-			verifier = (await api.onboarding(org)).verifier ?? null;
+			const doc = await api.onboarding(org);
+			verifier = doc.verifier ?? null;
+			immutable = doc.steps.find((s) => s.id === 'immutable_releases' && s.status === 'unchecked') ?? null;
 		} catch {
 			// Only a recommendation: without it the page is still complete.
 		} finally {
@@ -39,8 +45,24 @@
 	}
 </script>
 
+{#if immutable?.action_url}
+	<section class="card" aria-labelledby="immutable-{org}">
+		<h3 id="immutable-{org}">Before your first publish: turn on immutable releases</h3>
+		<p>{immutable.detail ?? IMMUTABLE_RELEASES.body}</p>
+		<div class="actions">
+			<a class="btn btn-primary" href={immutable.action_url} target="_blank" rel="noopener">
+				{IMMUTABLE_RELEASES.action}<span class="new-tab" aria-hidden="true">↗</span><span
+					class="visually-hidden"
+				>
+					(opens in a new tab)
+				</span>
+			</a>
+		</div>
+	</section>
+{/if}
+
 {#if verifier && verifier.published && !verifier.installed}
-	<section class="verifier" aria-labelledby="verifier-{org}">
+	<section class="card" aria-labelledby="verifier-{org}">
 		<h3 id="verifier-{org}">Recommended: add the verifier</h3>
 		<p>
 			<code>privatecrates-verify</code> checks your registry independently of us, in your own storage repository:
@@ -55,7 +77,9 @@
 		</p>
 		<div class="actions">
 			<a class="btn btn-primary" href={verifier.add_url} target="_blank" rel="noopener">
-				Add it on GitHub<span class="visually-hidden"> (opens in a new tab)</span>
+				Add it on GitHub<span class="new-tab" aria-hidden="true">↗</span><span class="visually-hidden">
+					(opens in a new tab)
+				</span>
 			</a>
 			<button class="btn" type="button" onclick={recheck} disabled={checking}>
 				{checking ? 'Checking…' : 'I have added it'}
@@ -75,7 +99,7 @@
 {/if}
 
 <style>
-	.verifier {
+	.card {
 		display: grid;
 		gap: var(--space-4);
 		padding: var(--space-5) var(--space-card-x);

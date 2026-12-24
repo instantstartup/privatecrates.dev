@@ -42,18 +42,20 @@ ORG=pc-launch-check
 - [ ] 2.1 Open `$A/account` → **Sign in with GitHub** and authorise. **Expect:** the account page lists `$ORG`.
 - [ ] 2.2 Choose `$ORG`. **Expect:** the checklist, with the first step *install the reader App*. Install it on
       **all repositories**. **Expect:** the step turns done after **Refresh** or by itself.
-- [ ] 2.3 Storage repository: use the step's link to create a private `crates-store` repository, then in its
-      *Settings → General → Releases* turn on **immutable releases**. **Expect:** the step turns done.
+- [ ] 2.3 Storage repository: use the step's link to create a private `crates-store` repository (it opens a new
+      tab), then come back to the PrivateCrates tab. **Expect:** the step turns done.
 - [ ] 2.4 Storage App, the wrong way first (PC-13): install it on **all repositories**. **Expect:** the step stays
       open under a callout saying "The storage App can see N repositories. It has write access, so it must see the
       storage repository alone.", then "Open the installation's settings, choose Repository access → Only select
       repositories, and select only `$ORG`/crates-store.", and its button, "Change the storage App’s repository
-      access on GitHub", opens the installation's settings. Then change the installation to **only** `crates-store`.
-      **Expect:** the step turns done. **Send back:** the text if it differs, or if the step turned done on all
-      repositories.
+      access on GitHub", opens the installation's settings in a new tab. Change the installation to **only**
+      `crates-store` and come back to the PrivateCrates tab. **Expect:** the step turns done. **Send back:** the
+      text if it differs, or if the step turned done on all repositories.
 - [ ] 2.5 Registry name and terms: choose a slug, tick the terms checkbox. **Expect:** the checkbox names the paid
       terms version and links to the paid terms; the registry is created; `crates-store` gets a commit of
-      `privatecrates.toml`, by the storage App, marked **Verified**.
+      `privatecrates.toml`, by the storage App, marked **Verified**. The checklist's last step, and then the registry
+      view, say "Before your first publish: turn on immutable releases"; use the link and turn it on in
+      *Settings → General → Releases*. **Expect:** the prompt stays until the first publish (section 3).
 - [ ] 2.6 At 390 px wide, reload `$A/account`. **Expect:** the checklist and the registry panel fit the screen
       (PC-10).
 - [ ] 2.7 `curl -fsS -H "Authorization: $(gh auth token)" https://<slug>.<apex>/index/config.json`, where `<apex>` is
