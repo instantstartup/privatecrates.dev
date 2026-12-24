@@ -72,10 +72,13 @@ The set of tenants is derived at start-up and kept current by webhooks (§7). Th
   general availability.
 - **Free for organisations with 5 or fewer members**, with every feature and no card. Growth-led: developers adopt it
   on small teams and bring it to the companies that pay.
-- **Larger organisations: $10 a month for each member past 5, never more than $100 a month per GitHub organisation,
-  no user limit**, after a **3-month free trial that needs no card**. The ramp avoids a cliff at the sixth member;
-  the cap keeps it a flat price for any real company. An organisation that grows past 5 members has its trial started automatically, so growth never
-  breaks anything. SSO and every other feature are included at every level: no SSO tax.
+- **Larger organisations: $10 a month for each member past 5 up to $100 (reached at 15 members), $100 up to 50
+  members, $250 up to 200 and $500 above, never more than $500 a month per GitHub organisation, no user limit**,
+  after a **3-month free trial that needs no card**. The ramp avoids a cliff at the sixth member; past 15 members the
+  price is a flat step, not per seat. The rule is `pricing::monthly_price_usd` in the server, and the website's
+  `site.ts` states the same constants (a server test holds them equal). An organisation that grows past 5 members has
+  its trial started automatically, so growth never breaks anything. SSO and every other feature are included at
+  every level: no SSO tax.
 - Billed through **Stripe**. Stripe is the source of truth: each subscription's metadata names the GitHub
   organisation, and the server loads subscriptions at start-up and keeps them current from Stripe webhooks, so
   billing needs no database of ours. Member counts come from GitHub.

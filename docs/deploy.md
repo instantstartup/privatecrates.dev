@@ -192,10 +192,11 @@ upload a logo under *Display information*.
 
 ## 5. Stripe
 
-`scripts/stripe-setup.sh` creates, or updates if they exist: the product `privatecrates` ("PrivateCrates"), a
-USD 10.00 monthly price per member with lookup key `privatecrates_member_monthly` (the server sets each
-subscription's quantity to the members past `FREE_MEMBER_LIMIT`, at most 10, so at most USD 100 a month), a webhook
-endpoint for
+`scripts/stripe-setup.sh` creates, or updates if they exist: the product `privatecrates` ("PrivateCrates, in $10
+units", its name and description listing the price steps), a USD 10.00 monthly price per unit with lookup key
+`privatecrates_member_monthly` (the server sets each subscription's quantity to its monthly price in those units: 1
+per member past `FREE_MEMBER_LIMIT` up to 10, then 25 above 50 members and 50 above 200, so at most USD 500 a month),
+a webhook endpoint for
 `https://{apex}/webhooks/stripe` with `checkout.session.completed` and `customer.subscription.created|updated|deleted`,
 and the default customer portal configuration (cancel at period end, update payment method, invoice history). It
 pins Stripe API version `2026-08-26.dahlia` for its calls and for the webhook payloads (override with

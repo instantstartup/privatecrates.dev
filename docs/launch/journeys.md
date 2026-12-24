@@ -73,7 +73,7 @@ What the walk found, one line each, with the code or page that shows it; each is
 | Question | First screen of `/` | Where the full answer is |
 |---|---|---|
 | What is it? | Yes: the h1 "Private Rust crates, signed for by GitHub" and the lede "A Cargo registry for your GitHub organisation …" | the three steps below the hero |
-| What does it cost? | Yes, in small muted text under the buttons: "In preview: free … From general availability, free up to 5 members, then $10 a member a month, never more than $100" (paid: "Free for organisations with up to 5 members …") | `/pricing`, whose h1 is the price in both modes |
+| What does it cost? | Yes, in small muted text under the buttons: "In preview: free … From general availability, free up to 5 members, then $10 a member a month up to $100, $250 above 50 members and $500 above 200, never more than $500" (paid: "Free for organisations with up to 5 members …") | `/pricing`, whose h1 is the price in both modes |
 | Why trust it? | Only the h1's "signed for by GitHub"; the argument ("Security that was already yours") is the third section | `/trust` (what is held, subprocessors, certifications: "None yet"), `/docs/security` |
 
 Whether the price line is on a phone's first screen depends on the hero's height at 390 px: `390_home.png` under

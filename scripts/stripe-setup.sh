@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Sets up Stripe for one PrivateCrates environment, idempotently:
-#   - product "PrivateCrates" (fixed ID `privatecrates`)
-#   - recurring price, USD 10.00 per member per month, lookup key `privatecrates_member_monthly`. The server sets each
-#     subscription's quantity to the members past the free limit, at most 10, so an organisation pays at most $100.
+#   - product "PrivateCrates, in $10 units" (fixed ID `privatecrates`), its name and description kept current
+#   - recurring price, USD 10.00 per unit per month, lookup key `privatecrates_member_monthly`. The server sets each
+#     subscription's quantity to its monthly price in those units (privatecrates-server's `pricing`): 1 to 10 for
+#     $10 a member past the free limit up to $100, 10 up to 50 members, 25 ($250) up to 200 and 50 ($500) above.
+#     A step is a quantity change like any other, from the next invoice; an invoice line reads
+#     "25 x PrivateCrates, in $10 units (at $10.00 / month)".
 #   - webhook endpoint https://{apex}/webhooks/stripe for the subscription events the server handles
 #   - the default customer portal configuration (cancel at period end, update payment method, invoices)
 # and prints the values to put in Railway.
@@ -26,9 +29,10 @@ STRIPE_API_VERSION="${STRIPE_API_VERSION:-2026-08-26.dahlia}"
 
 PRODUCT_ID="privatecrates"
 LOOKUP_KEY="privatecrates_member_monthly"
-UNIT_AMOUNT=1000 # cents, per member
+UNIT_AMOUNT=1000 # cents, per unit
 # Shown on Checkout, invoices and the portal.
-PRODUCT_DESCRIPTION="Hosted private Cargo registry for one GitHub organisation: per member past the free members, at most \$100 a month."
+PRODUCT_NAME="PrivateCrates, in \$10 units"
+PRODUCT_DESCRIPTION="Hosted private Cargo registry for one GitHub organisation, billed in \$10 units: \$10 a month for each member past 5 up to \$100 (up to 50 members), \$250 up to 200 members, \$500 above. Never more than \$500 a month."
 CURRENCY="usd"
 EVENTS=(
   checkout.session.completed
@@ -110,6 +114,10 @@ if product="$(stripe GET "/v1/products/${PRODUCT_ID}")"; then
     stripe POST "/v1/products/${PRODUCT_ID}" -d active=true >/dev/null
     note "product: reactivated"
   fi
+  if [[ "$(jq -r .name <<<"$product")" != "$PRODUCT_NAME" ]]; then
+    stripe POST "/v1/products/${PRODUCT_ID}" --data-urlencode name="$PRODUCT_NAME" >/dev/null
+    note "product: name updated"
+  fi
   if [[ "$(jq -r .description <<<"$product")" != "$PRODUCT_DESCRIPTION" ]]; then
     stripe POST "/v1/products/${PRODUCT_ID}" --data-urlencode description="$PRODUCT_DESCRIPTION" >/dev/null
     note "product: description updated"
@@ -118,7 +126,7 @@ else
   [[ $? -eq 44 ]] || exit 1
   stripe POST /v1/products \
     -d id="$PRODUCT_ID" \
-    -d name="PrivateCrates" \
+    --data-urlencode name="$PRODUCT_NAME" \
     --data-urlencode description="$PRODUCT_DESCRIPTION" \
     --data-urlencode url="$BASE_URL" \
     -d "metadata[app]=privatecrates" >/dev/null
@@ -143,7 +151,7 @@ else
       -d currency="$CURRENCY" \
       -d "recurring[interval]=month" \
       -d lookup_key="$LOOKUP_KEY" \
-      -d nickname="Per member past the free limit, monthly" \
+      -d nickname="One \$10 unit, monthly" \
       -d "metadata[app]=privatecrates" | jq -r .id
   )"
   note "price: created $PRICE_ID"

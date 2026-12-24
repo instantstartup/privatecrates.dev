@@ -210,19 +210,22 @@ An example month for one organisation, its load assumed and not measured: 100,00
 | Egress | 1,000 x 0.00025 | 0.25 |
 | Total | | about 0.25 |
 
-Against the price (SPEC §2.2: free up to 5 members, then USD 10 a month for each member past 5, at most USD 100):
+Against the price (SPEC §2.2: free up to 5 members, then USD 10 a month for each member past 5 up to USD 100, USD
+250 above 50 members and USD 500 above 200):
 
 | Organisation | Price a month | Cost a month, example load | Cost as a share of the price |
 |---|---|---|---|
 | Free, 5 members or fewer | 0 | about 0.25; 0.0003 if it only reads | not covered by its own price |
 | 10 members | (10 - 5) x 10 = 50 | about 0.25 | 0.5% |
-| At the cap, 15 members or more | 100 | about 0.25 | 0.25% |
+| 15 to 50 members | 100 | about 0.25 | 0.25% |
+| 51 to 200 members | 250 | about 0.25 | 0.1% |
+| More than 200 members | 500 | about 0.25 | 0.05% |
 
 Publishing 5 MB crates is nearly all of the cost. A free organisation with the example load costs about USD 3 a year,
 so one organisation paying USD 50 a month covers about 200 of them (50 / 0.25). An organisation of 1,000
 developers and 5,000 crates holds about 25 MiB, USD 0.24 a month (measured memory, computed cost): about as much as
-the example load's whole cost, so with that load it costs about 0.24 + 0.25 = USD 0.49 a month, 0.5% of the USD 100
-it pays at the cap.
+the example load's whole cost, so with that load it costs about 0.24 + 0.25 = USD 0.49 a month, 0.1% of the USD 500
+it pays.
 
 Not in these figures: Stripe's fees, the fixed USD 20 a month of the plan, the dev environment, the status page
 (inside Cloudflare's free allowance, [deploy.md §14.4](deploy.md#144-changes-and-rollback)), and anyone's time.
