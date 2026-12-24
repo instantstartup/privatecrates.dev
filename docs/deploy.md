@@ -614,7 +614,7 @@ Each release:
    ```sh
    git fetch origin
    git tag -s vX.Y.Z <sha> -m vX.Y.Z && git push origin vX.Y.Z
-   gh run watch $(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+   gh run watch $(gh run list --workflow release.yml --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId')
    gh release view vX.Y.Z                     # the archives and SHA256SUMS
    cargo search cargo-privatecrates --limit 1  # crates.io serves X.Y.Z (each of the five: crates.io/crates/<name>)
    ```
