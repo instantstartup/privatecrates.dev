@@ -317,12 +317,9 @@ async fn a_repository_moved_out_of_the_organisation_counts_as_deleted() {
             .await
             .unwrap();
         assert_eq!(yank.status(), 404, "{kind}");
-        let publish = h.publish(&next, token).await;
-        assert!(
-            publish.status().is_client_error(),
-            "{kind}: {}",
-            publish.status()
-        );
+        // With no repository of the organisation left to them, the person has no registry access at
+        // all, so the publish is refused before its crate is looked at.
+        assert_eq!(h.publish(&next, token).await.status(), 403, "{kind}");
     }
     let index = h
         .fake
