@@ -126,8 +126,9 @@ person reads now names what to do next.
 ### On the website
 
 The account page is `website/src/routes/account/+page.svelte`; its checklist is `Checklist.svelte`, fed by the
-server's `onboarding_doc` (`crates/privatecrates-server/src/account.rs`), six steps in order: `reader_app`,
-`storage_repo`, `storage_app` (`account/storage_step.rs`), `settings`, `plan`, `immutable_releases`. The App install
+server's `onboarding_doc` (`crates/privatecrates-server/src/account.rs`), seven steps in order: `reader_app`,
+`storage_repo`, `storage_app` (`account/storage_step.rs`), `storage_access` (`account/storage_access_step.rs`),
+`settings`, `plan`, `immutable_releases`. The App install
 buttons open GitHub in the same tab, and GitHub sends the person back to `/account` with the organisation as `state`,
 which selects it (`selection.ts`); the checklist then scrolls to its current step and focuses its button. The
 new-repository button, and the storage App's installation-settings button shown when it sees the wrong repositories,

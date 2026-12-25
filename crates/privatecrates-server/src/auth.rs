@@ -603,15 +603,17 @@ impl Resolver<'_> {
         Ok(can)
     }
 
-    /// Whether the caller may use this registry at all: they can read at least one repository in it (SPEC §4.1).
+    /// Whether the caller may use this registry at all (SPEC §4.1). Reading the storage repository never counts: only
+    /// its admins should be able to. An App user counts by any other repository the reader App sees; another GitHub
+    /// token, which cannot list them, by a repository that owns a crate.
     pub async fn can_use_registry(&self, caller: &Caller) -> Result<bool, ApiError> {
         match caller {
-            Caller::User { access, .. } => Ok(!access.repos.is_empty()),
+            Caller::User { access, .. } => Ok(access
+                .repos
+                .keys()
+                .any(|id| *id != self.tenant.storage_repo_id)),
             Caller::Ci { .. } => Ok(true),
             Caller::GitHubToken { .. } => {
-                if self.can_read(caller, self.tenant.storage_repo_id).await? {
-                    return Ok(true);
-                }
                 for (_, owner) in self.tenant.owners() {
                     if self.can_read(caller, owner.repository_id).await? {
                         return Ok(true);

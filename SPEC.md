@@ -181,7 +181,8 @@ other way is the same check as a plain-shell step (`privatecrates_common::instal
 
 Other GitHub tokens (`gh auth token`, classic and fine-grained personal access tokens) are still accepted through
 `cargo:token-from-stdout` for compatibility, but documentation steers towards the credential provider, because those
-tokens are usually far broader than we need.
+tokens are usually far broader than we need. Such a token can use the registry once a crate owned by one of its
+repositories exists (§4.1); until then, a first publish goes through the credential provider or CI.
 
 ### 3.2 CI on GitHub Actions
 
@@ -316,7 +317,7 @@ the unauthenticated `config.json` probe, `/login` and `/healthz` requires a toke
 
 | Method and path | Purpose | Permission |
 |---|---|---|
-| `GET /index/config.json` | Registry configuration | Unauthenticated: 401. Authenticated: caller can read at least one repository in the tenant. |
+| `GET /index/config.json` | Registry configuration | Unauthenticated: 401. Authenticated: caller can read at least one repository in the tenant other than the storage repository (below). |
 | `GET /index/{prefix}/{name}` | Sparse index file for one crate | read on the crate's owning repository |
 | `GET /api/v1/crates/{name}/{version}/download` | Download a `.crate` | read on the owning repository |
 | `PUT /api/v1/crates/new` | Publish | a bound OIDC token from the owning repository's allowed workflow; or, if the crate allows manual publishing, push on the owning repository |
@@ -346,7 +347,11 @@ WWW-Authenticate: Cargo login_url="https://acme.privatecrates.dev/login"
 `/login` is a static page explaining the credential provider, the `.cargo/config.toml` block and the CI action.
 
 Because the check is "can read at least one repository in the tenant", outside collaborators with access to a single
-repository can use that repository's crates and nothing else.
+repository can use that repository's crates and nothing else. Reading the storage repository never counts: only its
+admins should be able to (§6.3). Through the credential provider, any other repository the reader App sees counts.
+Other GitHub tokens (§3.1) cannot list those repositories, so for them only a repository that owns a crate counts: such
+a token works once a crate owned by one of its repositories exists, and the first publish from a repository that owns
+no crate yet goes through the credential provider or CI.
 
 ### 4.2 Sparse index files
 
@@ -441,6 +446,14 @@ respond `{"ok": true}`. Assets are never deleted.
 One private **storage repository** per tenant, created by the customer (conventionally `{org}/crates-store`), with
 **immutable releases enabled**. Only the storage App is installed on it. Neither App has repository administration
 permission, so the service cannot turn immutability off.
+
+Only the storage repository's admins should be able to read it. It holds every crate's files, so per-crate read
+limits (§6) hold only while the storage repository is readable by its admins alone: an outside collaborator, a team or
+the organisation's base permission that reads it reads every crate. GitHub grants that read, not the service, so the
+set-up checklist checks it: on each view by an admin, its `storage_access` step lists the repository's collaborators
+(`GET /repos/{owner}/{repo}/collaborators?affiliation=all`, with the storage App's token, which reads metadata) and
+warns while any account that is not an admin can read it, naming the fix (no access there, and a base permission of
+No permission). The warning holds nothing back: the registry keeps serving.
 
 ```
 crates-store/
@@ -539,7 +552,9 @@ Every read check (index, download, search, `config.json`) is answered from that 
 GitHub calls per cache period, however many crates they build or search.
 
 For other token types (personal access tokens, `gh` OAuth tokens), which cannot list installation repositories, the
-service falls back to `GET /repos/{owner}/{repo}` per owning repository, cached per (token hash, repository).
+service falls back to `GET /repos/{owner}/{repo}` per owning repository, cached per (token hash, repository). Such a
+token uses the registry when it reads at least one owning repository; reading the storage repository does not count
+(§5).
 
 ### 6.4 CI: Actions OIDC
 

@@ -1372,6 +1372,37 @@ async fn other_github_tokens_are_checked_per_repository() {
 }
 
 #[tokio::test]
+async fn who_counts_as_a_registry_user() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    h.publish_from_ci(
+        "acme/story-engine",
+        repo,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
+    let no_crate = h.repo("new-service");
+    let storage = h.org.storage_repo;
+    // (prefix, repositories it reads, config.json's status). An App user lists what the reader App sees, so any
+    // repository there but the storage repository counts; another GitHub token counts only by a crate's owning
+    // repository, so it cannot make the first publish from a repository that owns none.
+    let cases = [
+        ("ghp_", vec![], 403),
+        ("ghp_", vec![(storage, false)], 403),
+        ("ghp_", vec![(no_crate, true)], 403),
+        ("ghp_", vec![(repo, false)], 200),
+        ("ghu_", vec![(storage, false)], 403),
+        ("ghu_", vec![(no_crate, false)], 200),
+        ("ghu_", vec![(storage, true), (repo, false)], 200),
+    ];
+    for (i, (prefix, reads, want)) in cases.into_iter().enumerate() {
+        let token = h.fake.add_user(&format!("user{i}"), prefix, &reads);
+        let status = h.get("/index/config.json", Some(&token)).await.status();
+        assert_eq!(status, want, "case {i}: {prefix} reading {reads:?}");
+    }
+}
+
+#[tokio::test]
 async fn concurrent_publishes_of_different_crates() {
     let h = Harness::start().await;
     let a = h.repo("a-crate");

@@ -198,7 +198,14 @@ async fn a_developer_with_many_repositories_reads_crates_on_every_page() {
 #[tokio::test]
 async fn a_flood_of_made_up_tokens_does_not_reach_github() {
     let h = Harness::start().await;
-    h.repo("story-engine");
+    // A crate's owning repository is what a token is checked against; with none, no token reaches GitHub.
+    let owner = h.repo("story-engine");
+    h.publish_from_ci(
+        "acme/story-engine",
+        owner,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
     h.fake.clear_calls();
     let mut refused = 0;
     for i in 0..250 {
@@ -216,7 +223,7 @@ async fn a_flood_of_made_up_tokens_does_not_reach_github() {
     let burst = crate::common::NEW_TOKENS_PER_ORGANISATION.burst as usize;
     assert_eq!(refused, 250 - burst, "{refused}");
     // Only the share's worth went to GitHub: each admitted token is checked once, by asking whether it can read
-    // the storage repository, and GitHub's 401 ends the request there.
+    // the crate's owning repository, and GitHub's 401 ends the request there.
     let checks = h
         .fake
         .calls()
@@ -237,7 +244,14 @@ async fn a_flood_of_made_up_tokens_does_not_reach_github() {
 #[tokio::test]
 async fn a_known_token_is_served_while_new_tokens_wait() {
     let h = Harness::start().await;
+    // Made-up tokens are checked against a crate's owning repository: publish one so they reach the limit.
     let repo = h.repo("story-engine");
+    h.publish_from_ci(
+        "acme/story-engine",
+        repo,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
     let alice = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
     assert_eq!(
         h.get("/index/config.json", Some(&alice)).await.status(),
@@ -281,7 +295,14 @@ async fn a_known_token_is_served_while_new_tokens_wait() {
 #[tokio::test]
 async fn one_organisation_spending_its_new_tokens_leaves_another_served() {
     let h = Harness::start().await;
+    // Made-up tokens are checked against a crate's owning repository: publish one so they reach the limit.
     let repo = h.repo("story-engine");
+    h.publish_from_ci(
+        "acme/story-engine",
+        repo,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
     let alice = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
     let globex = h.fake.add_org("globex", "globex");
     h.state.discover().await.unwrap();

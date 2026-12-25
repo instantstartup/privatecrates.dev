@@ -38,8 +38,10 @@ use crate::{
 };
 use privatecrates_common::settings::{is_reserved, parse_settings};
 
+mod storage_access_step;
 mod storage_step;
 
+use storage_access_step::{StorageReaders, storage_access_step};
 use storage_step::{Links, StorageApp, StorageSeen, lookalike, settings_checks, storage_app_step};
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -498,6 +500,7 @@ struct Setup<'a> {
     published: bool,
     /// Why the `privatecrates.toml` already in the storage repository made no registry.
     settings_problem: Option<String>,
+    storage_readers: &'a StorageReaders,
 }
 
 /// The checklist's steps in the order an admin takes them; the first not done is the one to do next. Immutable
@@ -514,7 +517,9 @@ fn checklist(links: &Links<'_>, reader_install: &str, setup: Setup<'_>, plan: St
         registered,
         published,
         settings_problem,
+        storage_readers,
     } = setup;
+    let known_repo = known_storage_repo(registered, storage_app, suggested);
     let storage_ready = storage_app.ready();
     // The storage App seeing several repositories, one of them like the storage repository, means it was made: what
     // is left is the App's repository access.
@@ -543,13 +548,10 @@ fn checklist(links: &Links<'_>, reader_install: &str, setup: Setup<'_>, plan: St
         .action(with_state(reader_install, &org.login)),
         storage_repo_step(links.github, org, storage_repo_made),
         storage_app_step(links, org, personal, storage_app, suggested),
+        storage_access_step(links.github, personal, known_repo, storage_readers),
         settings,
         plan,
-        immutable_releases_step(
-            links.github,
-            known_storage_repo(registered, storage_app, suggested),
-            published,
-        ),
+        immutable_releases_step(links.github, known_repo, published),
     ];
     if admin {
         return steps;
@@ -569,9 +571,22 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let org = &membership.organization;
     let config = &state.config;
     let github = config.github_web.as_str().trim_end_matches('/');
+    let admin = membership.is_admin();
     let mut tenant = state.tenants.by_org(org.id)?;
-    let (reader, storage_app, existing_settings, suggested_repo) = match &tenant {
-        Some(_) => (true, StorageApp::Registered, None, None),
+    let (reader, storage_app, existing_settings, suggested_repo, storage_readers) = match &tenant {
+        Some(tenant) => {
+            let readers = if admin {
+                StorageReaders::read(
+                    &state.gh,
+                    tenant.storage_token(&state.gh).await,
+                    &tenant.storage_repo,
+                )
+                .await
+            } else {
+                StorageReaders::NotAdmin
+            };
+            (true, StorageApp::Registered, None, None, readers)
+        }
         None => {
             let reader = state
                 .gh
@@ -602,11 +617,29 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
                 }
                 _ => None,
             };
+            let readers = match &storage {
+                _ if !admin => StorageReaders::NotAdmin,
+                Some(storage) if storage.repos.len() == 1 => {
+                    StorageReaders::read(
+                        &state.gh,
+                        Ok(storage.token.clone()),
+                        &storage.repos[0].full_name,
+                    )
+                    .await
+                }
+                _ => StorageReaders::Unknown,
+            };
             let storage_app = match storage {
                 Some(storage) => StorageApp::Installed(storage_seen(state, storage).await?),
                 None => StorageApp::NotInstalled,
             };
-            (reader.is_some(), storage_app, settings, suggested_repo)
+            (
+                reader.is_some(),
+                storage_app,
+                settings,
+                suggested_repo,
+                readers,
+            )
         }
     };
     // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook).
@@ -634,13 +667,14 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         Setup {
             org,
             personal: membership.personal,
-            admin: membership.is_admin(),
+            admin,
             reader,
             storage_app: &storage_app,
             suggested: suggested_repo.as_ref(),
             registered: tenant.as_ref().map(|t| t.storage_repo.as_str()),
             published,
             settings_problem,
+            storage_readers: &storage_readers,
         },
         plan_step(
             state,
@@ -661,6 +695,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         "new_registries_paused": state.config.new_registries_paused && tenant.is_none(),
         "personal": membership.personal,
         "steps": steps,
+        "storage_readers": storage_readers.json(),
         "suggested_slug": suggested_slug(state, org, tenant.as_deref())?,
         "terms": terms,
         "verifier": verifier,
@@ -1343,6 +1378,7 @@ mod tests {
             registered: None,
             published: false,
             settings_problem: None,
+            storage_readers: &StorageReaders::Unknown,
         }
     }
 
@@ -1451,6 +1487,7 @@ mod tests {
                     "reader_app",
                     "storage_repo",
                     "storage_app",
+                    "storage_access",
                     "settings",
                     "plan",
                     "immutable_releases"

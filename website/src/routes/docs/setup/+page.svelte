@@ -55,7 +55,9 @@
 		and every crate file as a release. With GitHub’s <a href="https://cli.github.com">gh</a> signed in as an
 		admin, <code>cargo privatecrates setup your-org --create-storage</code>
 		creates it and turns on immutable releases (the last step) with your own login: it shows the
-		<code>gh</code> commands, asks, then runs them.
+		<code>gh</code> commands, asks, then runs them. Only its admins should be able to read it: it holds every crate’s
+		files, so per-crate read limits hold only while nobody else can. Give nobody else access to it, and set the
+		organisation’s base permission to No permission; the account page checks who can read it.
 	</li>
 	<li>
 		<strong>Install the storage App</strong> on that one repository only. It has contents write there, which it
@@ -215,7 +217,8 @@
 <p>
 	Tokens from <code>gh auth token</code>, and classic or fine-grained personal access tokens, also work
 	through Cargo’s <code>cargo:token-from-stdout</code> provider. We recommend the credential provider instead, because
-	those tokens are usually far broader than the registry needs.
+	those tokens are usually far broader than the registry needs. Such a token works once a crate owned by one of
+	its repositories exists; until then, a first publish goes through the credential provider or CI.
 </p>
 
 <h2 id="limits">GitHub’s limits</h2>
