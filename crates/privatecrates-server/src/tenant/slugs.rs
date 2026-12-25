@@ -13,7 +13,7 @@ use super::Tenant;
 use crate::records::{Holder, HolderChange, Lapse};
 
 /// How many calendar years a registry name stays held after its holder stops using PrivateCrates (SPEC §10.1): then
-/// the holder's record is deleted and the name is free.
+/// the holder's records are deleted and every name it held is free.
 const KEPT_AFTER_LEAVING_YEARS: i32 = 6;
 
 /// An organisation that loaded, naming the slug in its settings, with when it installed the storage App.
