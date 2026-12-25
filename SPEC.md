@@ -784,8 +784,8 @@ Threats this design has to survive, and how:
 - **Least privilege:** the split between the reader and storage Apps (§6.1).
 - **Transport:** HTTPS only, with HSTS.
 - **No oracle:** a crate the caller cannot read is a 404, never a 403 (SSO errors excepted, §6.5).
-- **Limits:** request bodies capped at `MAX_CRATE_BYTES` + metadata, a publish rate limit per token hash, and
-  timeouts on every GitHub call.
+- **Limits:** request bodies capped at `MAX_CRATE_BYTES` + metadata, a publish rate limit per publisher (user, or
+  repository for workflows), and timeouts on every GitHub call.
 
 ### 10.3 Integrity and provenance
 

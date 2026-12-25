@@ -116,8 +116,8 @@ pub struct PermissionCache {
     by_user: moka::future::Cache<u64, Arc<HashSet<UserKey>>>,
     /// (token hash, reader installation, repository) → push permission if readable, for other GitHub tokens.
     repos: moka::future::Cache<([u8; 32], u64, u64), Cached<Option<bool>>>,
-    /// token hash → user, for other GitHub tokens.
-    logins: moka::future::Cache<[u8; 32], Cached<String>>,
+    /// token hash → the user's ID and login, for other GitHub tokens.
+    logins: moka::future::Cache<[u8; 32], Cached<(u64, String)>>,
     /// (token hash, reader installation) → whether the user is an owner of the organisation (SPEC §6.2).
     org_admins: moka::future::Cache<UserKey, Cached<bool>>,
     /// Reader installation → the repositories in it, to tell when an owning repository was deleted (SPEC §6.2).
@@ -532,19 +532,32 @@ impl Resolver<'_> {
         match caller {
             Caller::User { access, .. } => Ok(access.login.clone()),
             Caller::Ci { repository_id } => Ok(format!("ci:repository:{repository_id}")),
-            Caller::GitHubToken { token, hash } => self
-                .cache
-                .logins
-                .try_get_with(*hash, async {
-                    Ok::<_, ApiError>(match self.gh.user(token).await {
-                        Ok(user) => Ok(user.login),
-                        Err(e) => Err(denial(e)?),
-                    })
-                })
-                .await
-                .map_err(Arc::unwrap_or_clone)?
-                .map_err(Into::into),
+            Caller::GitHubToken { token, hash } => Ok(self.token_user(token, *hash).await?.1),
         }
+    }
+
+    /// The caller's GitHub user ID; none for a CI job, which is no person.
+    pub async fn user_id(&self, caller: &Caller) -> Result<Option<u64>, ApiError> {
+        match caller {
+            Caller::User { access, .. } => Ok(Some(access.user_id)),
+            Caller::Ci { .. } => Ok(None),
+            Caller::GitHubToken { token, hash } => Ok(Some(self.token_user(token, *hash).await?.0)),
+        }
+    }
+
+    /// The ID and login of the user a non-App GitHub token belongs to.
+    async fn token_user(&self, token: &str, hash: [u8; 32]) -> Result<(u64, String), ApiError> {
+        self.cache
+            .logins
+            .try_get_with(hash, async {
+                Ok::<_, ApiError>(match self.gh.user(token).await {
+                    Ok(user) => Ok((user.id, user.login)),
+                    Err(e) => Err(denial(e)?),
+                })
+            })
+            .await
+            .map_err(Arc::unwrap_or_clone)?
+            .map_err(Into::into)
     }
 }
 

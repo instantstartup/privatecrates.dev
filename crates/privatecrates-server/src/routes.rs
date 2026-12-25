@@ -386,7 +386,7 @@ pub async fn publish(
     // Who sends it is known before any of the body is read.
     let credential = credential(&state, &tenant, &headers)?;
     let publisher = publish_gate::identify(&state, &tenant, credential).await?;
-    if !state.publish_limiter.allow(&headers).await {
+    if !state.publish_limiter.allow(publisher.key()).await {
         return Err(ApiError::PublishRateLimited);
     }
     let body = publish_gate::read_body(body, publish_gate::body_limit(&state.config)).await?;

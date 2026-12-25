@@ -392,7 +392,7 @@ async fn authorize(
             ))
         }
         // `identify` has checked that they may use this registry.
-        Identified::User { caller } => {
+        Identified::User { caller, .. } => {
             let settings = &tenant.settings;
             let (repository_id, repository, new_owner) = match owner {
                 Some(owner) => {

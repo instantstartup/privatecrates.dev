@@ -9,13 +9,9 @@ use std::{
     time::Duration,
 };
 
-use axum::{
-    body::Body,
-    http::{HeaderMap, header},
-};
+use axum::body::Body;
 use bytes::Bytes;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
-use sha2::{Digest, Sha256};
 
 use crate::{
     AppState,
@@ -35,6 +31,16 @@ pub(crate) fn body_limit(config: &Config) -> u64 {
     u64::try_from(config.max_crate_bytes).unwrap_or(u64::MAX) + PUBLISH_OVERHEAD
 }
 
+/// Who is publishing, by the account that answers for it: a person, or a workflow's repository. However its token
+/// is spelled or reissued, one publisher has one key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PublisherKey {
+    /// A GitHub user, by ID.
+    User(u64),
+    /// A GitHub Actions workflow, by its repository's ID.
+    Workflow { repository_id: u64 },
+}
+
 /// A publish's credential, checked as far as the headers allow.
 pub enum Identified {
     /// An Actions OIDC token from a repository in this organisation. Its audience, which binds it to the crate's
@@ -45,7 +51,18 @@ pub enum Identified {
         repository_id: u64,
     },
     /// A person who may use this registry.
-    User { caller: Caller },
+    User { caller: Caller, user_id: u64 },
+}
+
+impl Identified {
+    pub fn key(&self) -> PublisherKey {
+        match self {
+            Self::Workflow { repository_id, .. } => PublisherKey::Workflow {
+                repository_id: *repository_id,
+            },
+            Self::User { user_id, .. } => PublisherKey::User(*user_id),
+        }
+    }
 }
 
 /// Who sends a publish, from its credential alone, or why they may not publish here at all.
@@ -78,7 +95,12 @@ pub async fn identify(
             if !resolver.can_use_registry(&caller).await? {
                 return Err(ApiError::NoAccess);
             }
-            Ok(Identified::User { caller })
+            // Only a registry token resolves to no person, and it is read-only.
+            let user_id = resolver
+                .user_id(&caller)
+                .await?
+                .ok_or(ApiError::RegistryTokenReadOnly)?;
+            Ok(Identified::User { caller, user_id })
         }
     }
 }
@@ -94,10 +116,10 @@ pub async fn read_body(body: Body, limit: u64) -> Result<Bytes, ApiError> {
     }
 }
 
-/// A fixed-window limit on publishes per token (SPEC §10.2).
+/// A fixed-window limit on publishes per publisher (SPEC §10.2).
 pub struct PublishLimiter {
     per_minute: u32,
-    counts: moka::future::Cache<[u8; 32], Arc<AtomicU32>>,
+    counts: moka::future::Cache<PublisherKey, Arc<AtomicU32>>,
 }
 
 impl PublishLimiter {
@@ -111,17 +133,11 @@ impl PublishLimiter {
         }
     }
 
-    pub async fn allow(&self, headers: &HeaderMap) -> bool {
-        let key: [u8; 32] = Sha256::digest(
-            headers
-                .get(header::AUTHORIZATION)
-                .map(|v| v.as_bytes())
-                .unwrap_or_default(),
-        )
-        .into();
+    /// Whether `publisher` may publish once more in this minute's window, counting this publish.
+    pub async fn allow(&self, publisher: PublisherKey) -> bool {
         let count = self
             .counts
-            .get_with(key, async { Arc::new(AtomicU32::new(0)) })
+            .get_with(publisher, async { Arc::new(AtomicU32::new(0)) })
             .await;
         count.fetch_add(1, Ordering::Relaxed) < self.per_minute
     }
@@ -140,5 +156,22 @@ mod tests {
             matches!(refused, Err(ApiError::BodyTooLarge { limit: 10 })),
             "{refused:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn each_publisher_has_one_window() {
+        let limiter = PublishLimiter::new(2);
+        let alice = PublisherKey::User(1);
+        let workflow = PublisherKey::Workflow { repository_id: 1 };
+        // The same user, whatever token they send: one window.
+        assert!(limiter.allow(alice).await);
+        assert!(limiter.allow(alice).await);
+        assert!(!limiter.allow(alice).await);
+        // A workflow in a repository with the user's ID, and another user: windows of their own.
+        assert!(limiter.allow(workflow).await);
+        assert!(limiter.allow(PublisherKey::User(2)).await);
+        // Every OIDC token from one repository: one window.
+        assert!(limiter.allow(workflow).await);
+        assert!(!limiter.allow(workflow).await);
     }
 }

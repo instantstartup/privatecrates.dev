@@ -153,6 +153,56 @@ async fn a_known_publishers_body_is_read() {
     assert!(answer.polled);
 }
 
+/// The publish limit counts each publisher once, however their token is spelled, and every token a workflow's
+/// repository is issued together.
+#[tokio::test]
+async fn the_publish_limit_counts_per_publisher() {
+    let (h, discovered) = Harness::start_prepared(|_, config| {
+        config.publish_rate_per_minute = 2;
+    })
+    .await;
+    discovered.unwrap();
+    let repo = h.repo("story-engine");
+    let writer = h.fake.add_user("alice", "ghu_", &[(repo, true)]);
+    let other = h.fake.add_user("bob", "ghu_", &[(repo, true)]);
+    let workflow = |audience: &str| {
+        let claims = h
+            .fake
+            .actions_claims(&h.org, "acme/story-engine", repo, "release.yml");
+        h.fake.oidc_token(audience, &claims)
+    };
+    let limited = "publish::rate_limited";
+    // Each publish below is let through and refused only for its body: zeros are no publish.
+    for (case, authorization, code) in [
+        (
+            "a user's token",
+            writer.clone(),
+            "publish::metadata_invalid",
+        ),
+        (
+            "the same with a Bearer scheme",
+            format!("Bearer {writer}"),
+            "publish::metadata_invalid",
+        ),
+        (
+            "the same with a token scheme",
+            format!("token {writer}"),
+            limited,
+        ),
+        ("another user", other, "publish::metadata_invalid"),
+        ("a workflow", workflow("one"), "publish::metadata_invalid"),
+        (
+            "another token from its repository",
+            workflow("two"),
+            "publish::metadata_invalid",
+        ),
+        ("a third", workflow("three"), limited),
+    ] {
+        let answer = publish_watched(&h, Some(&authorization), 16, None).await;
+        assert_eq!(answer.code, code, "{case}");
+    }
+}
+
 /// Who publishes is looked up once, before the body: what the publish checks after it comes from the caches.
 #[tokio::test]
 async fn a_publish_asks_github_about_its_publisher_once() {
