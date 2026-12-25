@@ -100,12 +100,17 @@ pub struct Started {
     pub interval: u64,
 }
 
+/// Printed beside every device sign-in code: the code signs in whoever started the flow, with the access of whoever
+/// approves it.
+pub const ONLY_YOUR_OWN_CODE: &str = "Only enter a code that your own terminal printed just now: a code from \
+                                      anyone else would sign them in with your access.";
+
 /// Runs the device flow and stores the result.
 pub fn sign_in(http: &Client, base: &str, store: &Store) -> Result<Stored, Error> {
     let started = start(http, base)?;
     eprintln!(
-        "To use {base}, sign in with GitHub: open {} and enter the code {}\nWaiting for you to approve it (the code \
-         expires in {} minutes)…",
+        "To use {base}, sign in with GitHub: open {} and enter the code {}\n{ONLY_YOUR_OWN_CODE}\nWaiting for you to \
+         approve it (the code expires in {} minutes)…",
         started.verification_uri,
         started.user_code,
         (started.expires_at - now()).max(0) / 60
