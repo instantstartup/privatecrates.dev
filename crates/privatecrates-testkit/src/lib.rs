@@ -1080,6 +1080,8 @@ fn now() -> u64 {
 struct Web {
     /// Installations of organisations that have not installed that App (yet).
     uninstalled: HashSet<u64>,
+    /// Installations their organisation has suspended: listed, but refused tokens.
+    suspended: HashSet<u64>,
     /// User ID → (organisation ID, role).
     memberships: HashMap<u64, Vec<(u64, String)>>,
     /// Web flow code → the user token it exchanges for.
@@ -1177,6 +1179,15 @@ impl FakeGitHub {
         self.world()
             .web
             .uninstalled
+            .insert(installation_of(org, app_id));
+    }
+
+    /// Suspends one of our Apps in `org`, as its admin can: GitHub still lists the installation, marked
+    /// `suspended_at`, and refuses its tokens.
+    pub fn suspend_app(&self, org: &Org, app_id: u64) {
+        self.world()
+            .web
+            .suspended
             .insert(installation_of(org, app_id));
     }
 
@@ -1374,8 +1385,14 @@ fn account_json(o: &Org) -> Value {
 /// with the lower ID, as on GitHub.
 const INSTALLED_AT: &str = "2026-01-01T00:00:00Z";
 
-fn installation_json(id: u64, o: &Org) -> Value {
-    json!({ "id": id, "account": account_json(o), "created_at": INSTALLED_AT })
+fn installation_json(w: &World, id: u64, o: &Org) -> Value {
+    let suspended_at = w.web.suspended.contains(&id).then_some(INSTALLED_AT);
+    json!({
+        "id": id,
+        "account": account_json(o),
+        "created_at": INSTALLED_AT,
+        "suspended_at": suspended_at,
+    })
 }
 
 /// `/orgs/{org}/installation` finds organisations only, and `/users/{login}/installation` personal accounts.
@@ -1405,7 +1422,7 @@ fn account_installation(
         });
     match installation {
         Some((id, o)) if !w.web.uninstalled.contains(&id) => {
-            Json(installation_json(id, o)).into_response()
+            Json(installation_json(&w, id, o)).into_response()
         }
         _ => error(StatusCode::NOT_FOUND, "Not Found"),
     }
@@ -1958,7 +1975,7 @@ async fn app_installations(
             (id, o)
         })
         .filter(|(id, _)| !w.web.uninstalled.contains(id))
-        .map(|(id, o)| installation_json(id, o))
+        .map(|(id, o)| installation_json(&w, id, o))
         .collect();
     Json(paginate(&all, &page)).into_response()
 }
@@ -1976,6 +1993,12 @@ async fn access_token(
     };
     if installation_app(&w, id).map(|(a, _)| a) != Some(app) {
         return error(StatusCode::NOT_FOUND, "Not Found");
+    }
+    if w.web.suspended.contains(&id) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "This installation has been suspended",
+        );
     }
     let token = format!("ghs_installation_{id}_{}", w.id());
     w.installation_tokens.insert(token.clone(), id);

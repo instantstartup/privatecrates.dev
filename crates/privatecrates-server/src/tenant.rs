@@ -738,12 +738,14 @@ impl Tenants {
             .installations(AppKind::Reader)
             .await?
             .into_iter()
+            .filter(|i| i.suspended_at.is_none())
             .map(|i| (i.account.id, i.id))
             .collect();
         let candidates: Vec<_> = gh
             .installations(AppKind::Storage)
             .await?
             .into_iter()
+            .filter(|i| i.suspended_at.is_none())
             .filter_map(|storage| Some((*readers.get(&storage.account.id)?, storage)))
             .collect();
         // Before the first discovery there is no earlier tenant to reuse.

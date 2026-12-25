@@ -304,6 +304,10 @@ pub struct Installation {
     /// installed the storage App first is given it.
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: time::OffsetDateTime,
+    /// Set while the organisation has suspended the App: GitHub still lists the installation, but refuses its
+    /// tokens, so it counts as not installed.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub suspended_at: Option<time::OffsetDateTime>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
