@@ -157,13 +157,15 @@ export function verifyWorkflow(registryUrl: string): string {
 name: verify registry
 on:
   push:
+  pull_request: { paths: [privatecrates.toml] }   # checks only the settings file
   schedule: [{ cron: "17 4 * * *" }]   # daily, for changes to releases
   workflow_dispatch:
 permissions:
   contents: read
-concurrency: { group: verify, cancel-in-progress: true }
+concurrency: { group: "verify-\${{ github.ref }}", cancel-in-progress: true }
 jobs:
   verify:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -172,6 +174,12 @@ jobs:
         with: { path: .privatecrates-verify.json, key: "verify-\${{ github.run_id }}", restore-keys: verify- }
 ${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --registry ${registryUrl}
         env: { GITHUB_TOKEN: "\${{ github.token }}" }
+  settings:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --settings-only
 `;
 }
 

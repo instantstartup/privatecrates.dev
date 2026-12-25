@@ -35,9 +35,15 @@
 <p>
 	It runs on every push to the storage repository, so after every publish, yank and settings change, and daily
 	for changes to releases, which are not pushes. It needs the full git history (<code>fetch-depth: 0</code>)
-	and uses the job’s own <code>GITHUB_TOKEN</code> with <code>contents: read</code>. One cache keeps a small
-	state file of the versions already verified, so each run checks only what is new; another keeps the
-	verifier, pinned to a version, so it is built once. A run takes about a minute of Actions time.
+	and uses the job’s own <code>GITHUB_TOKEN</code> with <code>contents: read</code>. A cache keeps a small
+	state file of the versions already verified, so each run checks only what is new. The verifier is installed
+	from its pinned release, with its checksum and build attestation checked. A run takes about a minute of
+	Actions time.
+</p>
+<p>
+	It also runs on a pull request that changes <code>privatecrates.toml</code>, checking only that file
+	(<code>--settings-only</code>), so a settings file the registry can’t be served from is caught before it is
+	merged. That is one good reason to add the verifier, though the registry does not require it.
 </p>
 
 <h2 id="checks">What it reports</h2>

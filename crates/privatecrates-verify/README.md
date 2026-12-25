@@ -12,11 +12,12 @@ trust the service: "don't trust us, verify us". It reports:
 - a `privatecrates.toml` the registry can't be served from, checked with the service's own parser.
   `--settings-only` checks just that file in the checkout, with no history, state or network, for a pull request.
 
-Run it in the storage repository itself, on every push and daily. The simplest way to add the workflow is from
-the PrivateCrates account page, or with `cargo privatecrates add-verifier <org>`: an admin commits it with their own
-GitHub account, so the service never writes what checks it. The workflow is at
-<https://privatecrates.dev/docs/verify>. Its install step downloads this release's binary for the runner and checks
-it against the release's `SHA256SUMS` and GitHub's build attestation before it runs. Anywhere else:
+Run it in the storage repository itself, on every push and daily, and on pull requests that change
+`privatecrates.toml` (`--settings-only`). The simplest way to add the workflow is from the PrivateCrates account
+page, or with `cargo privatecrates add-verifier <org>`: an admin commits it with their own GitHub account, so the
+service never writes what checks it. The workflow is at <https://privatecrates.dev/docs/verify>. Its install step
+downloads this release's binary for the runner and checks it against the release's `SHA256SUMS` and GitHub's build
+attestation before it runs. Anywhere else:
 
 ```sh
 cargo binstall privatecrates-verify   # or: cargo install privatecrates-verify --locked

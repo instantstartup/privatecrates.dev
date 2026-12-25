@@ -9,7 +9,9 @@ pub const VERIFIER: &str = "privatecrates-verify";
 
 /// The workflow for a registry (`https://acme.privatecrates.dev`). It runs on every push (each publish, yank and
 /// settings change is one) and daily (release changes are not pushes), with the verifier pinned to this version and
-/// installed from its release, checked: well under a minute a run.
+/// installed from its release, checked: well under a minute a run. On a pull request that changes
+/// `privatecrates.toml` it checks only that file (`--settings-only`), so a broken one is caught before it is merged;
+/// its concurrency group is per ref, so such a run never cancels a push's.
 pub fn workflow(registry_url: &str) -> String {
     let install = crate::install::ci_step(VERIFIER);
     format!(
@@ -18,13 +20,15 @@ pub fn workflow(registry_url: &str) -> String {
 name: verify registry
 on:
   push:
+  pull_request: {{ paths: [privatecrates.toml] }}   # checks only the settings file
   schedule: [{{ cron: "17 4 * * *" }}]   # daily, for changes to releases
   workflow_dispatch:
 permissions:
   contents: read
-concurrency: {{ group: verify, cancel-in-progress: true }}
+concurrency: {{ group: "verify-${{{{ github.ref }}}}", cancel-in-progress: true }}
 jobs:
   verify:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -33,6 +37,12 @@ jobs:
         with: {{ path: .privatecrates-verify.json, key: "verify-${{{{ github.run_id }}}}", restore-keys: verify- }}
 {install}      - run: privatecrates-verify --registry {registry_url}
         env: {{ GITHUB_TOKEN: "${{{{ github.token }}}}" }}
+  settings:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+{install}      - run: privatecrates-verify --settings-only
 "#
     )
 }
@@ -49,5 +59,20 @@ mod tests {
             "      - run: privatecrates-verify --registry https://acme.privatecrates.dev\n"
         ));
         assert!(workflow.contains(VERIFIER));
+    }
+
+    #[test]
+    fn a_pull_request_checks_only_the_settings() {
+        let workflow = workflow("https://acme.privatecrates.dev");
+        assert!(workflow.contains("  pull_request: { paths: [privatecrates.toml] }"));
+        assert!(workflow.contains(
+            "concurrency: { group: \"verify-${{ github.ref }}\", cancel-in-progress: true }\n"
+        ));
+        let settings = workflow.split_once("\n  settings:\n").unwrap().1;
+        assert!(settings.contains("    if: github.event_name == 'pull_request'\n"));
+        assert!(settings.ends_with("      - run: privatecrates-verify --settings-only\n"));
+        assert!(!settings.contains("GITHUB_TOKEN"));
+        assert_eq!(workflow.matches("actions/cache").count(), 1);
+        assert!(!settings.contains("actions/cache"));
     }
 }
