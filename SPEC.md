@@ -880,6 +880,9 @@ Threats this design has to survive, and how:
   repository and daily, and on pull requests that change `privatecrates.toml` (`--settings-only`), with a read-only
   token. An admin adds the workflow with their own account (the account page's pre-filled GitHub link, offered once
   the registry holds a published crate, or `cargo privatecrates add-verifier` at any time); our Apps never write it.
+  A failed run opens an issue in the storage repository, or comments on the one still open, from a job that runs
+  only when the check fails; its `issues: write` is the workflow's only write permission, so everyone watching the
+  repository is told, not only the run's actor.
   It reports:
   - any index history change other than App-authored appends and `yanked` flips;
   - any change to an existing `owners/` file or to an existing `privatecrates.toml` made by the storage App (the App
