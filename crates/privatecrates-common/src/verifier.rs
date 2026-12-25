@@ -7,6 +7,10 @@ pub const WORKFLOW_PATH: &str = ".github/workflows/privatecrates-verify.yml";
 /// What identifies a workflow that runs the verifier.
 pub const VERIFIER: &str = "privatecrates-verify";
 
+/// The verifier's state file, in the runner's temporary directory (`$RUNNER_TEMP`), outside the checkout it
+/// verifies; the workflow caches it there.
+pub const STATE_FILE: &str = "privatecrates-verify.json";
+
 /// The workflow for a registry (`https://acme.privatecrates.dev`). It runs on every push (each publish, yank and
 /// settings change is one) and daily (release changes are not pushes), with the verifier pinned to this version and
 /// installed from its release, checked: well under a minute a run. On a pull request that changes
@@ -34,7 +38,7 @@ jobs:
       - uses: actions/checkout@v5
         with: {{ fetch-depth: 0 }}
       - uses: actions/cache@v4
-        with: {{ path: .privatecrates-verify.json, key: "verify-${{{{ github.run_id }}}}", restore-keys: verify- }}
+        with: {{ path: "${{{{ runner.temp }}}}/{STATE_FILE}", key: "verify-${{{{ github.run_id }}}}", restore-keys: verify- }}
 {install}      - run: privatecrates-verify --registry {registry_url}
         env: {{ GITHUB_TOKEN: "${{{{ github.token }}}}" }}
   settings:
@@ -74,5 +78,14 @@ mod tests {
         assert!(!settings.contains("GITHUB_TOKEN"));
         assert_eq!(workflow.matches("actions/cache").count(), 1);
         assert!(!settings.contains("actions/cache"));
+    }
+
+    #[test]
+    fn the_workflow_caches_state_outside_the_checkout() {
+        let workflow = workflow("https://acme.privatecrates.dev");
+        assert!(workflow.contains(
+            "        with: { path: \"${{ runner.temp }}/privatecrates-verify.json\", key:"
+        ));
+        assert!(!workflow.contains("--state"));
     }
 }
