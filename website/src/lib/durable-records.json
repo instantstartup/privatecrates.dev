@@ -2,16 +2,19 @@
 	{
 		"table": "terms_acceptances",
 		"what": "each organisation’s acceptance of the terms: who accepted which version, for which organisation, and when",
+		"short": "a record of who accepted our terms",
 		"personal": true
 	},
 	{
 		"table": "provenance_verdicts",
 		"what": "a SHA-256 fingerprint, naming no crate, of each version whose provenance we verified, so it is checked once",
+		"short": "fingerprints of the provenance we have verified",
 		"personal": false
 	},
 	{
 		"table": "slug_holders",
 		"what": "which organisation holds each registry name, and since when",
+		"short": "which organisation holds each registry name",
 		"personal": true
 	}
 ]
