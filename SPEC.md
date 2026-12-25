@@ -181,7 +181,8 @@ other way is the same check as a plain-shell step (`privatecrates_common::instal
 
 Other GitHub tokens (`gh auth token`, classic and fine-grained personal access tokens) are still accepted through
 `cargo:token-from-stdout` for compatibility, but documentation steers towards the credential provider, because those
-tokens are usually far broader than we need.
+tokens are usually far broader than we need. Such a token can use the registry once a crate owned by one of its
+repositories exists (§4.1); until then, a first publish goes through the credential provider or CI.
 
 ### 3.2 CI on GitHub Actions
 
@@ -316,7 +317,7 @@ the unauthenticated `config.json` probe, `/login` and `/healthz` requires a toke
 
 | Method and path | Purpose | Permission |
 |---|---|---|
-| `GET /index/config.json` | Registry configuration | Unauthenticated: 401. Authenticated: caller can read at least one repository in the tenant. |
+| `GET /index/config.json` | Registry configuration | Unauthenticated: 401. Authenticated: caller can read at least one repository in the tenant other than the storage repository (below). |
 | `GET /index/{prefix}/{name}` | Sparse index file for one crate | read on the crate's owning repository |
 | `GET /api/v1/crates/{name}/{version}/download` | Download a `.crate` | read on the owning repository |
 | `PUT /api/v1/crates/new` | Publish | a bound OIDC token from the owning repository's allowed workflow; or, if the crate allows manual publishing, push on the owning repository |
@@ -346,7 +347,11 @@ WWW-Authenticate: Cargo login_url="https://acme.privatecrates.dev/login"
 `/login` is a static page explaining the credential provider, the `.cargo/config.toml` block and the CI action.
 
 Because the check is "can read at least one repository in the tenant", outside collaborators with access to a single
-repository can use that repository's crates and nothing else.
+repository can use that repository's crates and nothing else. Reading the storage repository never counts: only its
+admins should be able to (§6.3). Through the credential provider, any other repository the reader App sees counts.
+Other GitHub tokens (§3.1) cannot list those repositories, so for them only a repository that owns a crate counts: such
+a token works once a crate owned by one of its repositories exists, and the first publish from a repository that owns
+no crate yet goes through the credential provider or CI.
 
 ### 4.2 Sparse index files
 
@@ -447,6 +452,14 @@ One private **storage repository** per tenant, created by the customer (conventi
 **immutable releases enabled**. Only the storage App is installed on it. Neither App has repository administration
 permission, so the service cannot turn immutability off.
 
+Only the storage repository's admins should be able to read it. It holds every crate's files, so per-crate read
+limits (§6) hold only while the storage repository is readable by its admins alone: an outside collaborator, a team or
+the organisation's base permission that reads it reads every crate. GitHub grants that read, not the service, so the
+set-up checklist checks it: on each view by an admin, its `storage_access` step lists the repository's collaborators
+(`GET /repos/{owner}/{repo}/collaborators?affiliation=all`, with the storage App's token, which reads metadata) and
+warns while any account that is not an admin can read it, naming the fix (no access there, and a base permission of
+No permission). The warning holds nothing back: the registry keeps serving.
+
 ```
 crates-store/
   privatecrates.toml              # tenant settings
@@ -462,7 +475,7 @@ crates-store/
 ```toml
 slug = "acme"                 # hostname and suggested registry name
 name_clash = "refuse"         # "refuse" (default) or "warn" when a crate name also exists on crates.io
-ci_read = "organisation"      # what an Actions OIDC token may read (§6.4): "organisation" or "same-access"
+ci_read = "same-access"       # what an Actions OIDC token may read (§6.4): "same-access" (default) or "organisation"
 allow_manual_publish = false  # the default: may crates also be published from developers' machines (§3.4)
 
 [repositories.tools]          # one repository's own settings, by name (current, or as at its first publish)
@@ -544,7 +557,9 @@ Every read check (index, download, search, `config.json`) is answered from that 
 GitHub calls per cache period, however many crates they build or search.
 
 For other token types (personal access tokens, `gh` OAuth tokens), which cannot list installation repositories, the
-service falls back to `GET /repos/{owner}/{repo}` per owning repository, cached per (token hash, repository).
+service falls back to `GET /repos/{owner}/{repo}` per owning repository, cached per (token hash, repository). Such a
+token uses the registry when it reads at least one owning repository; reading the storage repository does not count
+(§5).
 
 ### 6.4 CI: Actions OIDC
 
@@ -556,10 +571,18 @@ Every Actions OIDC token is checked for:
 
 **Reading.** `POST /api/v1/oidc/exchange` accepts a token whose audience is the tenant's base URL. It returns a
 read-only registry token (`pcr_…`): a JWT signed by the service (key in a KMS, §10.2), valid for one hour, carrying
-the tenant and `repository_id`. The service verifies it without storing it.
-- With `ci_read = "organisation"` (the default), it may read every crate in the tenant.
-- Planned, not yet built: `"same-access"`, reading only crates whose owning repository the calling repository could
-  read, checked with the reader App's installation token.
+the tenant, `repository_id` and the run's `actor` and `actor_id`. The service verifies it without storing it.
+- With `ci_read = "same-access"` (the default), it reads a crate when the crate's owning repository is the workflow's
+  own repository, or when the run's actor can read the owning repository: any permission but `none`. The service asks
+  `GET /repositories/{id}/collaborators/{actor}/permission` with the reader App's installation token, by the owners
+  file's `repository_id`, checks the answer is about `actor_id`, and caches it for a minute. A token that names no
+  actor reads only its own repository's crates. A bot (Dependabot, Renovate, `release-please[bot]`) holds no
+  repository role, so a run a bot starts reads only its own repository's crates; set `ci_read = "organisation"` for
+  such runs to read the others. A workflow's publish checks its dependencies by the same rule, and refuses a
+  dependency that is missing or that it cannot read with one answer, `publish::workflow_dependency_not_found`.
+- With `ci_read = "organisation"`, an opt-in, any workflow in the organisation reads every crate in the tenant.
+- A run started by `pull_request_target` gets no token (`auth::oidc_event_refused`), under either setting: it runs
+  with the repository's OIDC token, yet may run code from outside the repository.
 
 A leaked `pcr_` token expires within the hour. To revoke sooner, rotate the signing key; that invalidates every
 outstanding token, which costs CI jobs a fresh exchange at most. The distinctive prefix lets us apply to GitHub's
@@ -579,9 +602,10 @@ audience, `{base_url}/publish/{name}/{version}/{sha256}`, must match the request
   `GET /repos/{owner}/{repo}/collaborators/{actor}/permission` with the reader App's installation token (metadata
   read is enough) and accepts `permission` `write` or `admin` only: GitHub reports Maintain as `write` and Triage as
   `read`. The response's `user.id` must equal the token's `actor_id`, so a login renamed since the run started
-  cannot stand for someone else. Not a collaborator (404) is a refusal. The answer is cached per (repository ID,
-  actor ID) for at most 60 seconds, and a refusal is `publish::actor_cannot_release`, naming the actor and the
-  repository;
+  cannot stand for someone else. Not a collaborator (404) is a refusal. The answer is cached per (reader installation,
+  repository ID, actor ID) for at most 60 seconds, as is the reading answer above; both are dropped when a webhook
+  changes that installation's permissions or the actor's (§7). A refusal is `publish::actor_cannot_release`, naming
+  the actor and the repository;
 - a bot (a login ending in `[bot]`, such as `release-please[bot]`) cannot hold a repository role, so it may publish
   only when listed in the owners file's `publish_bots`; the trigger rule still applies. A crate's first publish
   has no owners file yet, so it must be started by a person.

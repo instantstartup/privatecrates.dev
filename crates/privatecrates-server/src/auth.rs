@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     error::ApiError,
-    github::{AppKind, GitHub, GitHubError},
+    github::{AppKind, CollaboratorPermission, GitHub, GitHubError, RepoRef},
     oidc::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
     tenant::Tenant,
     token_bucket::{TokenBucket, TokenBucketConfig},
@@ -108,6 +108,9 @@ impl From<CachedDenial> for ApiError {
 /// (token hash, reader installation): the key of one token's repository set in one tenant.
 type UserKey = ([u8; 32], u64);
 
+/// (reader installation, repository ID, actor ID): the key of a workflow actor's permission on one repository.
+type ActorKey = (u64, u64, u64);
+
 pub struct PermissionCache {
     /// (token hash, reader installation) → repository set, for App user tokens.
     users: moka::future::Cache<UserKey, Cached<Arc<UserAccess>>>,
@@ -122,8 +125,10 @@ pub struct PermissionCache {
     org_admins: moka::future::Cache<UserKey, Cached<bool>>,
     /// Reader installation → the repositories in it, to tell when an owning repository was deleted (SPEC §6.2).
     live_repos: moka::future::Cache<u64, Arc<HashSet<u64>>>,
-    /// (repository ID, actor ID) → whether the actor of a workflow run can create releases there (SPEC §6.4).
-    actors: moka::future::Cache<(u64, u64), bool>,
+    /// Whether the actor of a workflow run can create releases in a repository (SPEC §6.4).
+    actors: moka::future::Cache<ActorKey, bool>,
+    /// Whether the actor of a workflow run can read a repository, for `ci_read = "same-access"` (SPEC §6.4).
+    actor_reads: moka::future::Cache<ActorKey, bool>,
     /// How fast tokens not seen before are checked with GitHub, across the server. Each costs GitHub calls, so a
     /// flood of made-up tokens would otherwise become a flood of bad-credential requests to GitHub, which can block
     /// us for everyone. Per client IP once the client IP can be trusted.
@@ -184,6 +189,10 @@ impl PermissionCache {
                 .max_capacity(100_000)
                 .time_to_live(ttl.min(ACTOR_TTL))
                 .build(),
+            actor_reads: moka::future::Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(ttl.min(ACTOR_TTL))
+                .build(),
         }
     }
 
@@ -231,7 +240,8 @@ impl PermissionCache {
                 self.users.invalidate(key).await;
             }
         }
-        invalidate_where(&self.actors, |k| k.1 == user_id).await;
+        invalidate_where(&self.actors, |k| k.2 == user_id).await;
+        invalidate_where(&self.actor_reads, |k| k.2 == user_id).await;
         if let Some(installation) = reader_installation {
             invalidate_where(&self.repos, |k| k.1 == installation).await;
             invalidate_where(&self.org_admins, |k| k.1 == installation).await;
@@ -243,6 +253,8 @@ impl PermissionCache {
         invalidate_where(&self.users, |k| k.1 == reader_installation).await;
         invalidate_where(&self.repos, |k| k.1 == reader_installation).await;
         invalidate_where(&self.org_admins, |k| k.1 == reader_installation).await;
+        invalidate_where(&self.actors, |k| k.0 == reader_installation).await;
+        invalidate_where(&self.actor_reads, |k| k.0 == reader_installation).await;
         self.live_repos.invalidate(&reader_installation).await;
     }
 }
@@ -302,6 +314,8 @@ pub enum Caller {
     /// A CI job, by repository ID, holding a read-only registry token.
     Ci {
         repository_id: u64,
+        /// The run's actor, login and user ID: `None` for a token issued before tokens carried it.
+        actor: Option<(String, u64)>,
     },
 }
 
@@ -329,7 +343,10 @@ impl Resolver<'_> {
                 let repository_id = claims
                     .repository_id()
                     .ok_or(ApiError::RegistryTokenInvalid)?;
-                Ok(Caller::Ci { repository_id })
+                Ok(Caller::Ci {
+                    repository_id,
+                    actor: claims.actor().map(|(login, id)| (login.to_owned(), id)),
+                })
             }
             Credential::Oidc(_) => Err(ApiError::OidcTokenForPublishing),
             Credential::GitHub(token) => {
@@ -427,6 +444,12 @@ impl Resolver<'_> {
             .map_err(Into::into)
     }
 
+    /// Whether `caller`'s reads are limited by the run's actor: a workflow under `ci_read = "same-access"`. A
+    /// refusal to such a caller names that rule and its remedy.
+    pub fn reads_by_actor(&self, caller: &Caller) -> bool {
+        matches!(caller, Caller::Ci { .. }) && self.tenant.settings.ci_read == CiRead::SameAccess
+    }
+
     pub async fn can_read(&self, caller: &Caller, repository_id: u64) -> Result<bool, ApiError> {
         let readable = match caller {
             Caller::User { access, .. } => access.repos.contains_key(&repository_id),
@@ -434,10 +457,20 @@ impl Resolver<'_> {
                 .repo_access(token, *hash, repository_id)
                 .await?
                 .is_some(),
-            Caller::Ci { .. } => {
-                return match self.tenant.settings.ci_read {
-                    CiRead::Organisation => Ok(true),
+            Caller::Ci {
+                repository_id: calling,
+                actor,
+            } => {
+                let policy = self.tenant.settings.ci_read;
+                let actor_reads = match actor {
+                    Some((login, actor_id))
+                        if self.reads_by_actor(caller) && *calling != repository_id =>
+                    {
+                        Some(self.actor_can_read(repository_id, login, *actor_id).await?)
+                    }
+                    _ => None,
                 };
+                return Ok(ci_may_read(policy, *calling, repository_id, actor_reads));
             }
         };
         if readable {
@@ -527,8 +560,47 @@ impl Resolver<'_> {
         actor: &str,
         actor_id: u64,
     ) -> Result<bool, ApiError> {
-        let key = (repository_id, actor_id);
-        if let Some(cached) = self.cache.actors.get(&key).await {
+        self.actor_permission(
+            &self.cache.actors,
+            RepoRef::Name(repository),
+            repository_id,
+            (actor, actor_id),
+            CollaboratorPermission::can_release,
+        )
+        .await
+    }
+
+    /// Whether the actor of a workflow run can currently read a repository: any role (SPEC §6.4). Asked by the
+    /// repository's ID, as an owners file records it, so that it is about the owning repository whatever it is
+    /// called now; otherwise as [`Self::actor_can_release`].
+    async fn actor_can_read(
+        &self,
+        repository_id: u64,
+        actor: &str,
+        actor_id: u64,
+    ) -> Result<bool, ApiError> {
+        self.actor_permission(
+            &self.cache.actor_reads,
+            RepoRef::Id(repository_id),
+            repository_id,
+            (actor, actor_id),
+            CollaboratorPermission::can_read,
+        )
+        .await
+    }
+
+    /// Whether an actor's permission on a repository `allows` it, cached in `cache`. An answer about another
+    /// account than `actor_id` is refused and not cached; a failure from GitHub is returned and not cached.
+    async fn actor_permission(
+        &self,
+        cache: &moka::future::Cache<ActorKey, bool>,
+        repository: RepoRef<'_>,
+        repository_id: u64,
+        (actor, actor_id): (&str, u64),
+        allows: fn(&CollaboratorPermission) -> bool,
+    ) -> Result<bool, ApiError> {
+        let key = (self.tenant.reader_installation, repository_id, actor_id);
+        if let Some(cached) = cache.get(&key).await {
             return Ok(cached);
         }
         let token = self
@@ -547,22 +619,24 @@ impl Resolver<'_> {
                     log::warn!(repository_id = repository_id, actor_id = actor_id, user_id:? = user_id; "a workflow actor's login names another account");
                     return Ok(false);
                 }
-                permission.can_release()
+                allows(&permission)
             }
         };
-        self.cache.actors.insert(key, can).await;
+        cache.insert(key, can).await;
         Ok(can)
     }
 
-    /// Whether the caller may use this registry at all: they can read at least one repository in it (SPEC §4.1).
+    /// Whether the caller may use this registry at all (SPEC §4.1). Reading the storage repository never counts: only
+    /// its admins should be able to. An App user counts by any other repository the reader App sees; another GitHub
+    /// token, which cannot list them, by a repository that owns a crate.
     pub async fn can_use_registry(&self, caller: &Caller) -> Result<bool, ApiError> {
         match caller {
-            Caller::User { access, .. } => Ok(!access.repos.is_empty()),
+            Caller::User { access, .. } => Ok(access
+                .repos
+                .keys()
+                .any(|id| *id != self.tenant.storage_repo_id)),
             Caller::Ci { .. } => Ok(true),
             Caller::GitHubToken { .. } => {
-                if self.can_read(caller, self.tenant.storage_repo_id).await? {
-                    return Ok(true);
-                }
                 for (_, owner) in self.tenant.owners() {
                     if self.can_read(caller, owner.repository_id).await? {
                         return Ok(true);
@@ -577,7 +651,7 @@ impl Resolver<'_> {
     pub async fn login(&self, caller: &Caller) -> Result<String, ApiError> {
         match caller {
             Caller::User { access, .. } => Ok(access.login.clone()),
-            Caller::Ci { repository_id } => Ok(format!("ci:repository:{repository_id}")),
+            Caller::Ci { repository_id, .. } => Ok(format!("ci:repository:{repository_id}")),
             Caller::GitHubToken { token, hash } => Ok(self.token_user(token, *hash).await?.1),
         }
     }
@@ -598,9 +672,36 @@ impl Resolver<'_> {
     }
 }
 
+/// Whether a workflow in the repository `calling` reads a crate owned by `owning`, under `policy` (SPEC §6.4).
+/// `actor_reads` is whether the run's actor can read `owning`: `None` when the token names no actor, or it was not
+/// asked.
+fn ci_may_read(policy: CiRead, calling: u64, owning: u64, actor_reads: Option<bool>) -> bool {
+    match policy {
+        CiRead::Organisation => true,
+        CiRead::SameAccess => calling == owning || actor_reads == Some(true),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workflow_reads_by_ci_read() {
+        for (policy, calling, owning, actor_reads, reads) in [
+            (CiRead::Organisation, 1, 2, None, true),
+            (CiRead::SameAccess, 2, 2, None, true),
+            (CiRead::SameAccess, 1, 2, None, false),
+            (CiRead::SameAccess, 1, 2, Some(true), true),
+            (CiRead::SameAccess, 1, 2, Some(false), false),
+        ] {
+            assert_eq!(
+                ci_may_read(policy, calling, owning, actor_reads),
+                reads,
+                "{policy:?} {calling} {owning} {actor_reads:?}"
+            );
+        }
+    }
 
     fn classify(value: &str) -> Option<&'static str> {
         let mut headers = HeaderMap::new();

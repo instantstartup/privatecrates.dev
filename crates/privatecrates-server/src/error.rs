@@ -122,6 +122,22 @@ pub enum ApiError {
     OidcRepositoryMissing,
 
     #[error(
+        "the OIDC token has no valid actor_id; use a token GitHub Actions issued to a job in a repository of the \
+         organisation that uses this registry"
+    )]
+    #[diagnostic(code(auth::oidc_actor_missing))]
+    #[http_status(403)]
+    OidcActorMissing,
+
+    #[error(
+        "a workflow run by {event} may run code from outside its repository, so it gets no registry token; run it \
+         on pull_request or push"
+    )]
+    #[diagnostic(code(auth::oidc_event_refused))]
+    #[http_status(403)]
+    OidcEventRefused { event: String },
+
+    #[error(
         "{action} needs push access to {repository}; ask an administrator of {repository} for Write access"
     )]
     #[diagnostic(code(auth::push_required))]
@@ -357,6 +373,16 @@ pub enum ApiError {
     #[diagnostic(code(publish::dependency_not_found))]
     #[http_status(400)]
     DependencyNotFound { name: String },
+
+    #[error(
+        "the dependency {name} is not in this registry, or this workflow run cannot read it: a run reads its own \
+         repository's crates and those of repositories the person who started it can read, and a run a bot starts, \
+         such as Dependabot's or Renovate's, reads only its own repository's crates. Publish {name} here first, have \
+         someone who can read its repository start the run, or set ci_read = \"organisation\" in privatecrates.toml"
+    )]
+    #[diagnostic(code(publish::workflow_dependency_not_found))]
+    #[http_status(400)]
+    WorkflowDependencyNotFound { name: String },
 
     #[error(
         "the dependency {name} is from another registry ({registry}); only this registry and crates.io are \

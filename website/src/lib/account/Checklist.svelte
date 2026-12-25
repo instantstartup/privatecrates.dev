@@ -81,6 +81,11 @@
 			body: 'Choose “Only select repositories” and pick the storage repository alone. The App writes releases and index files there, and nowhere else.',
 			action: 'Install the storage App on GitHub'
 		},
+		storage_access: {
+			title: 'Who can read the storage repository',
+			body: 'It holds every crate’s files, so per-crate read limits hold only while its admins alone can read it. Give nobody else access to it, and set the organisation’s base permission to No permission.',
+			action: 'Open the repository’s access settings on GitHub'
+		},
 		// The storage App is installed but sees the wrong repositories: its step's warning says so, and its link opens
 		// the installation's settings rather than a new installation.
 		storageAppAccess: {

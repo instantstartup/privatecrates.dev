@@ -55,7 +55,9 @@
 		and every crate file as a release. With GitHub’s <a href="https://cli.github.com">gh</a> signed in as an
 		admin, <code>cargo privatecrates setup your-org --create-storage</code>
 		creates it and turns on immutable releases (the last step) with your own login: it shows the
-		<code>gh</code> commands, asks, then runs them.
+		<code>gh</code> commands, asks, then runs them. Only its admins should be able to read it: it holds every crate’s
+		files, so per-crate read limits hold only while nobody else can. Give nobody else access to it, and set the
+		organisation’s base permission to No permission; the account page checks who can read it.
 	</li>
 	<li>
 		<strong>Install the storage App</strong> on that one repository only. It has contents write there, which it
@@ -97,9 +99,11 @@
 		because a developer who forgets <code>registry = "acme"</code> would get the public crate.
 	</li>
 	<li>
-		<code>ci_read</code>: with <code>"organisation"</code>, any workflow in the organisation can read every
-		crate. A stricter <code>"same-access"</code>, reading only the crates whose owning repository the
-		workflow’s own repository could read, is planned.
+		<code>ci_read</code>: with <code>"same-access"</code>, the default, a workflow reads the crates of its own
+		repository, and the crates of repositories the person who started the run can read. With
+		<code>"organisation"</code>, any workflow in the organisation reads every crate. A run a bot starts, such
+		as a Dependabot or Renovate build, reads only its own repository’s crates under
+		<code>"same-access"</code>: set <code>"organisation"</code> if those builds depend on crates from other repositories.
 	</li>
 	<li>
 		<code>allow_manual_publish</code>: whether crates may also be published from developers’ machines, first
@@ -213,7 +217,8 @@
 <p>
 	Tokens from <code>gh auth token</code>, and classic or fine-grained personal access tokens, also work
 	through Cargo’s <code>cargo:token-from-stdout</code> provider. We recommend the credential provider instead, because
-	those tokens are usually far broader than the registry needs.
+	those tokens are usually far broader than the registry needs. Such a token works once a crate owned by one of
+	its repositories exists; until then, a first publish goes through the credential provider or CI.
 </p>
 
 <h2 id="limits">GitHub’s limits</h2>

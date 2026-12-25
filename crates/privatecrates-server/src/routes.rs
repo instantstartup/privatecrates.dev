@@ -454,16 +454,25 @@ pub async fn oidc_exchange(
     if claims.owner_id() != Some(tenant.org_id) {
         return Err(ApiError::WorkflowOutsideOrganisation);
     }
+    // Such a run executes in the repository's context, with its OIDC token, yet may check out a pull request's code.
+    if claims.event_name == "pull_request_target" {
+        return Err(ApiError::OidcEventRefused {
+            event: claims.event_name,
+        });
+    }
     if state.standing(&tenant).await == Standing::Lapsed {
         return Err(lapsed(&state, &tenant).await);
     }
     let repository_id = claims
         .repository_id()
         .ok_or(ApiError::OidcRepositoryMissing)?;
-    let (token, expires_at) =
-        state
-            .registry_tokens
-            .issue(&tenant.slug, tenant.org_id, repository_id);
+    let actor_id = claims.actor_id().ok_or(ApiError::OidcActorMissing)?;
+    let (token, expires_at) = state.registry_tokens.issue(
+        &tenant.slug,
+        tenant.org_id,
+        repository_id,
+        (&claims.actor, actor_id),
+    );
     // A credential: never cached, and so never compressed (request_limits).
     Ok((
         [(header::CACHE_CONTROL, "no-store")],

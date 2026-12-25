@@ -126,8 +126,9 @@ person reads now names what to do next.
 ### On the website
 
 The account page is `website/src/routes/account/+page.svelte`; its checklist is `Checklist.svelte`, fed by the
-server's `onboarding_doc` (`crates/privatecrates-server/src/account.rs`), six steps in order: `reader_app`,
-`storage_repo`, `storage_app` (`account/storage_step.rs`), `settings`, `plan`, `immutable_releases`. The App install
+server's `onboarding_doc` (`crates/privatecrates-server/src/account.rs`), seven steps in order: `reader_app`,
+`storage_repo`, `storage_app` (`account/storage_step.rs`), `storage_access` (`account/storage_access_step.rs`),
+`settings`, `plan`, `immutable_releases`. The App install
 buttons open GitHub in the same tab, and GitHub sends the person back to `/account` with the organisation as `state`,
 which selects it (`selection.ts`); the checklist then scrolls to its current step and focuses its button. The
 new-repository button, and the storage App's installation-settings button shown when it sees the wrong repositories,
@@ -438,6 +439,7 @@ applies, by design:
 | `publish::first_publish_repository` | … must come from the repository in its `package.repository` … | what to do |
 | `publish::published_concurrently` | {name} {version} was published concurrently | what to do |
 | `publish::dependency_not_found` | the dependency {name} is not in this registry | what to do (publish it first) |
+| `publish::workflow_dependency_not_found` | the dependency {name} is not in this registry, or this workflow run cannot read it | what decided it (the run's actor; a bot reads only its own repository's crates), what to do (`ci_read = "organisation"`) |
 | `publish::dependency_registry` | the dependency … is from another registry | what to do |
 | `billing::subscription_inactive` | the subscription … is not active. An organisation admin can renew it at … | when and why it ended; an organisation whose trial never started now gets `billing::trial_not_started` |
 | `billing::not_configured` | billing is not set up on this server | what to do (an operator's problem) |
