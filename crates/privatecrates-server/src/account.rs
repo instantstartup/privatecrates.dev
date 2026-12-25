@@ -34,8 +34,9 @@ use crate::{
     },
     records::{self, Acceptance, Via},
     session::{self, Session, clear_session_cookie},
-    tenant::{SETTINGS_PATH, Tenant, is_reserved, parse_settings, slug_is_valid},
+    tenant::{SETTINGS_PATH, Tenant, slug_is_valid},
 };
+use privatecrates_common::settings::{is_reserved, parse_settings};
 
 mod storage_step;
 

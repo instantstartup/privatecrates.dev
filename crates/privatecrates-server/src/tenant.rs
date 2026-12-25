@@ -15,7 +15,10 @@ use apollo_errors::Error;
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
 use miette::Diagnostic;
-use serde::Deserialize;
+use privatecrates_common::{
+    settings::{CiRead, NameClash, Settings, parse_settings},
+    storage_file::{Line, StorageFile, StorageFileError, parse_storage_toml},
+};
 use tokio::sync::{Mutex, watch};
 
 use crate::github::{AppKind, Conditional, GitHub, GitHubError, Repo};
@@ -23,72 +26,11 @@ use crate::records::{Records, RecordsError};
 
 mod slugs;
 pub use privatecrates_common::storage::{
-    OWNERS_DIR, Owner, RepositorySettings, SETTINGS_PATH, index_path, manual_publish_allowed,
-    owner_name, owner_path,
+    OWNERS_DIR, Owner, SETTINGS_PATH, index_path, owner_name, owner_path,
 };
 use slugs::{Assigned, Claimant};
 
-/// Subdomains of the base domain that are never tenants (docs/website-api.md).
-pub const RESERVED_SLUGS: &[&str] = &[
-    "www", "dev", "api", "app", "docs", "status", "mail", "admin", "billing", "login", "static",
-    "assets",
-];
-
-pub fn is_reserved(slug: &str) -> bool {
-    RESERVED_SLUGS.contains(&slug)
-}
-
 pub use privatecrates_common::slug_is_valid;
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Settings {
-    pub slug: String,
-    #[serde(default)]
-    pub name_clash: NameClash,
-    #[serde(default)]
-    pub ci_read: CiRead,
-    /// The default for every repository: may its crates also be published from a developer's machine, first
-    /// versions included (SPEC §6.4)?
-    #[serde(default)]
-    pub allow_manual_publish: bool,
-    /// Per-repository settings, by repository name (`tools`, or `acme/tools`), overriding the defaults above.
-    #[serde(default)]
-    pub repositories: BTreeMap<String, RepositorySettings>,
-}
-
-impl Settings {
-    /// Whether crates in a repository may be published from a developer's machine, by its names (`owner/name`):
-    /// its current name first, then the one recorded at its crates' first publish.
-    pub fn allows_manual_publish(&self, names: &[&str]) -> bool {
-        manual_publish_allowed(self.allow_manual_publish, &self.repositories, names)
-    }
-
-    /// Whether any repository may publish from a developer's machine: otherwise there is nothing to look up.
-    pub fn any_manual_publish(&self) -> bool {
-        self.allow_manual_publish
-            || self
-                .repositories
-                .values()
-                .any(|r| r.allow_manual_publish == Some(true))
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum NameClash {
-    #[default]
-    Refuse,
-    Warn,
-}
-
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum CiRead {
-    /// An Actions OIDC token from any repository in the organisation may read every crate.
-    #[default]
-    Organisation,
-}
 
 /// What we know of a storage repository's current commit.
 #[derive(Default)]
@@ -174,6 +116,16 @@ pub enum TenantError {
     },
 }
 
+impl From<StorageFileError> for TenantError {
+    fn from(error: StorageFileError) -> Self {
+        match error {
+            StorageFileError::Invalid { file, line } => Self::Invalid { file, line },
+            StorageFileError::NotUtf8 { file, line } => Self::NotUtf8 { file, line },
+            StorageFileError::InvalidSettings { reason } => Self::InvalidSettings { reason },
+        }
+    }
+}
+
 impl TenantError {
     /// Whether GitHub could not be read, which passes, rather than the organisation's own configuration being wrong,
     /// which stays until the organisation changes it.
@@ -226,51 +178,6 @@ fn owners_fetch(missing: usize) -> OwnersFetch {
     } else {
         OwnersFetch::PerBlob
     }
-}
-
-/// A file in the storage repository, as errors name it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StorageFile {
-    Settings,
-    Owners,
-}
-
-impl std::fmt::Display for StorageFile {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Settings => SETTINGS_PATH,
-            Self::Owners => "an owners file",
-        })
-    }
-}
-
-/// The 1-based line a parser's error points at, when it points at one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Line(Option<usize>);
-
-impl std::fmt::Display for Line {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.0 {
-            Some(line) => write!(f, "at line {line}"),
-            None => f.write_str("at an unknown line"),
-        }
-    }
-}
-
-/// Reads a storage file as TOML, its errors naming only `file` and a line.
-fn parse_toml<T: serde::de::DeserializeOwned>(
-    file: StorageFile,
-    content: &[u8],
-) -> Result<T, TenantError> {
-    let line_at = |bytes: &[u8]| bytes.iter().filter(|b| **b == b'\n').count() + 1;
-    let text = std::str::from_utf8(content).map_err(|e| TenantError::NotUtf8 {
-        file,
-        line: line_at(&content[..e.valid_up_to()]),
-    })?;
-    toml::from_str(text).map_err(|e: toml::de::Error| TenantError::Invalid {
-        file,
-        line: Line(e.span().map(|span| line_at(&content[..span.start]))),
-    })
 }
 
 impl Tenant {
@@ -518,7 +425,7 @@ async fn blob(
 }
 
 fn parse_owner(content: &[u8]) -> Result<Owner, TenantError> {
-    parse_toml(StorageFile::Owners, content)
+    Ok(parse_storage_toml(StorageFile::Owners, content)?)
 }
 
 /// No discovery has succeeded since the server started, so nothing is known about any organisation or slug: not
@@ -902,21 +809,6 @@ async fn load(
     }))
 }
 
-pub fn parse_settings(content: &[u8]) -> Result<Settings, TenantError> {
-    let settings: Settings = parse_toml(StorageFile::Settings, content)?;
-    if !slug_is_valid(&settings.slug) {
-        return Err(TenantError::InvalidSettings {
-            reason: "slug must be 1 to 63 lowercase letters, digits or hyphens",
-        });
-    }
-    if is_reserved(&settings.slug) {
-        return Err(TenantError::InvalidSettings {
-            reason: "the slug is reserved",
-        });
-    }
-    Ok(settings)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -943,44 +835,6 @@ pub(crate) mod tests {
             is_phantom: false,
             personal: false,
         }
-    }
-
-    #[test]
-    fn settings() {
-        let s = parse_settings(b"slug = \"acme\"\n").unwrap();
-        assert_eq!(s.name_clash, NameClash::Refuse);
-        assert_eq!(s.ci_read, CiRead::Organisation);
-        assert!(!s.allow_manual_publish);
-        assert!(
-            parse_settings(b"slug = \"acme\"\nallow_manual_publish = true\n")
-                .unwrap()
-                .allow_manual_publish
-        );
-        let s = parse_settings(
-            b"slug = \"acme\"\n\n[repositories.tools]\nallow_manual_publish = true\n\n\
-              [repositories.\"acme/Core\"]\nallow_manual_publish = false\n",
-        )
-        .unwrap();
-        assert!(s.allows_manual_publish(&["acme/tools"]));
-        assert!(!s.allows_manual_publish(&["acme/core"]));
-        assert!(!s.allows_manual_publish(&["acme/other"]));
-        // The current name decides; an earlier one counts only when the current has no setting.
-        assert!(!s.allows_manual_publish(&["acme/core", "acme/tools"]));
-        assert!(s.allows_manual_publish(&["acme/renamed", "acme/tools"]));
-        assert!(s.any_manual_publish());
-        let s = parse_settings(
-            b"slug = \"acme\"\nallow_manual_publish = true\n[repositories.core]\nallow_manual_publish = false\n",
-        )
-        .unwrap();
-        assert!(s.allows_manual_publish(&["acme/tools"]));
-        assert!(!s.allows_manual_publish(&["acme/core"]));
-        assert!(parse_settings(b"slug = \"acme\"\n[repositories.core]\nunknown = 1\n").is_err());
-        let s = parse_settings(b"slug = \"acme-2\"\nname_clash = \"warn\"\n").unwrap();
-        assert_eq!(s.name_clash, NameClash::Warn);
-        assert!(parse_settings(b"slug = \"Acme\"").is_err());
-        assert!(parse_settings(b"slug = \"a.b\"").is_err());
-        assert!(parse_settings(b"slug = \"acme\"\nunknown = 1").is_err());
-        assert!(parse_settings(b"slug = \"www\"").is_err());
     }
 
     #[test]
@@ -1017,36 +871,6 @@ pub(crate) mod tests {
         assert!(!owner.allow_manual_publish);
         let rendered = toml::to_string(&owner).unwrap();
         assert_eq!(parse_owner(rendered.as_bytes()).unwrap(), owner);
-    }
-
-    #[test]
-    fn an_invalid_storage_file_is_named_by_its_kind_and_line() {
-        for (error, shown) in [
-            (
-                parse_owner(b"repository = \"sentinel-org/x\"\nbad =").unwrap_err(),
-                "an owners file is invalid at line 2",
-            ),
-            (
-                parse_owner(b"repository = \"sentinel-org/x\"\nrepository_id = \"sentinel\"\n")
-                    .unwrap_err(),
-                "an owners file is invalid at line 2",
-            ),
-            (
-                parse_owner(b"repository = \"sentinel-org/x\"\n\n\xff").unwrap_err(),
-                "an owners file is not UTF-8 at line 3",
-            ),
-            (
-                parse_settings(b"slug = \"sentinel\"\nunknown = \"sentinel\"\n").unwrap_err(),
-                "privatecrates.toml is invalid at line 2",
-            ),
-            (
-                parse_settings(b"slug = \"www\"").unwrap_err(),
-                "privatecrates.toml is invalid: the slug is reserved",
-            ),
-        ] {
-            assert_eq!(error.to_string(), shown);
-            assert!(!format!("{error:?}").contains("sentinel"), "{error:?}");
-        }
     }
 
     /// How many outcomes [`outcome`] tells apart.
