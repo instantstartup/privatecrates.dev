@@ -876,6 +876,8 @@ Threats this design has to survive, and how:
     version and checksum, or names a repository, workflow or environment that the owners file did not allow at
     the time, or a trigger other than `push`, `release` or `workflow_dispatch` (the actor's permission at the
     time cannot be re-checked, §6.4);
+  - any version whose provenance or `.crate` release asset is larger than the verifier reads; that version is left
+    unchecked and the others are checked;
   - crate names that clash with crates.io (§9.3);
   - a `privatecrates.toml` the service cannot serve the registry from (missing, unparseable or naming an invalid or
     reserved slug), checked with the service's own parser; `--settings-only` checks just that file, for a pull

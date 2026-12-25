@@ -13,7 +13,9 @@ use privatecrates_testkit::{forge_oidc, oidc_jwks, sign_oidc};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::remote::{Asset, CommitInfo, Release, RemoteError};
+use crate::remote::{
+    Asset, CommitInfo, MAX_CRATE_BYTES, MAX_PROVENANCE_BYTES, Release, RemoteError, over_bound,
+};
 
 const APP: &str = "privatecrates-storage[bot]";
 const BASE: &str = "https://acme.privatecrates.dev";
@@ -49,8 +51,15 @@ impl Remote for Mem {
     fn release(&self, tag: &str) -> Result<Option<Release>, RemoteError> {
         Ok(self.releases.get(tag).cloned())
     }
-    fn asset(&self, id: u64) -> Result<Vec<u8>, RemoteError> {
-        Ok(self.assets[&id].clone())
+    fn asset(&self, asset: &Asset, limit: u64) -> Result<Vec<u8>, RemoteError> {
+        let bytes = &self.assets[&asset.id];
+        if over_bound(bytes.len() as u64, limit) {
+            return Err(RemoteError::TooLarge {
+                asset: asset.name.clone(),
+                limit,
+            });
+        }
+        Ok(bytes.clone())
     }
     fn jwks(&self) -> Result<JwkSet, RemoteError> {
         *self.jwks_lookups.borrow_mut() += 1;
@@ -758,6 +767,44 @@ fn without_a_digest_the_crate_is_checked_from_its_bytes() {
         e,
         ["story_engine 0.1.0: the .crate file does not match the index checksum"]
     );
+}
+
+#[test]
+fn an_oversized_asset_is_a_finding_and_the_run_goes_on() {
+    // (index in the release's assets, its name, the most the verifier reads of it)
+    let rows = [
+        (1, "story_engine-0.1.0.provenance.jwt", MAX_PROVENANCE_BYTES),
+        (0, "story_engine-0.1.0.crate", MAX_CRATE_BYTES),
+    ];
+    for (index, name, limit) in rows {
+        let (repo, mut mem) = published();
+        let assets = &mut mem.releases.get_mut("story_engine-0.1.0").unwrap().assets;
+        // The `.crate` (asset 0) is read only when the release gives no digest for it.
+        assets[0].digest = None;
+        let id = assets[index].id;
+        mem.assets.insert(id, vec![0; limit as usize + 1]);
+        let report = verify(&repo.git(), &mem, &options(), &State::default())
+            .expect("an oversized asset does not end the run");
+        let e = errors(&report);
+        assert_eq!(e.len(), 1, "{name}: {e:?}");
+        assert!(
+            e[0].starts_with(&format!("story_engine 0.1.0: release asset {name} "))
+                && e[0].contains(&limit.to_string()),
+            "{name}: {e:?}"
+        );
+        assert_eq!(
+            report.state.versions.iter().collect::<Vec<_>>(),
+            ["story_engine@0.2.0"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_asset_is_read_up_to_its_limit() {
+    for (received, limit, over) in [(0, 10, false), (10, 10, false), (11, 10, true)] {
+        assert_eq!(over_bound(received, limit), over, "{received} of {limit}");
+    }
 }
 
 #[test]
