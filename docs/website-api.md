@@ -112,8 +112,8 @@ website nor the CLI fills it in on the admin's behalf.
     another App's `ghu_`, registry or OIDC tokens) is refused with `account::token_not_accepted` (401), to keep broad
     tokens out.
   - An expired or revoked bearer token is refused with `account::token_not_accepted` (401) too: GitHub no longer
-    says it was issued to the reader App. One that expires after it was checked gets `account::sign_in_required`
-    (401) from `GET /api/session`, rather than the signed-out document.
+    accepts it. One that expires after it was checked gets `account::sign_in_required` (401) from `GET /api/session`,
+    rather than the signed-out document.
   - Tokens are never logged.
 - `GET /api/v1/auth` on the apex host returns `{"github_client_id": …, "github_url": …}`, the reader App's client ID
   for the device flow, as each registry host does (SPEC §3.1).

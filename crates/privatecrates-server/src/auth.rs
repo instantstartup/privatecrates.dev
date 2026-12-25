@@ -11,6 +11,7 @@ use privatecrates_common::settings::CiRead;
 use sha2::{Digest, Sha256};
 
 use crate::{
+    config::Config,
     error::ApiError,
     github::{AppKind, CollaboratorPermission, GitHub, GitHubError, RepoRef},
     new_tokens::{Answer, NewTokens},
@@ -207,20 +208,35 @@ impl PermissionCache {
         }
     }
 
-    /// Whether GitHub issued `token` to the App with OAuth client ID `client_id` ([`GitHub::token_is_for_app`]),
-    /// asked once per token for the cache's lifetime; requests waiting on the same token share one call. Both answers
-    /// are kept; a failure is not.
-    pub async fn token_is_for_app(
+    /// Whether GitHub issued `token` to the reader App ([`GitHub::token_is_for_app`]), asked once per token for the
+    /// cache's lifetime; requests waiting on the same token share one call. Both answers are kept; a failure is not.
+    ///
+    /// The check spends the reader App's client credentials, so GitHub first has to accept the token on its own
+    /// credentials: a made-up or expired token is `false` without the check, and is not kept, so that such tokens
+    /// cannot crowd real answers out of the cache.
+    pub async fn reader_app_token(
         &self,
         gh: &GitHub,
-        client_id: &str,
-        client_secret: &str,
+        config: &Config,
         token: &str,
     ) -> Result<bool, GitHubError> {
+        let hash = token_hash(token);
+        if let Some(known) = self.app_tokens.get(&hash).await {
+            return Ok(known);
+        }
+        match gh.user(token).await {
+            Ok(_) => {}
+            Err(GitHubError::Unauthorized) => return Ok(false),
+            Err(e) => return Err(e),
+        }
         self.app_tokens
             .try_get_with(
-                token_hash(token),
-                gh.token_is_for_app(client_id, client_secret, token),
+                hash,
+                gh.token_is_for_app(
+                    &config.reader_client_id,
+                    &config.reader_client_secret,
+                    token,
+                ),
             )
             .await
             .map_err(Arc::unwrap_or_clone)

@@ -1310,6 +1310,29 @@ async fn an_expired_bearer_token_is_not_accepted() {
         assert_eq!(response.status(), 401, "{path}");
         assert_eq!(error_code(response).await, "account::token_not_accepted");
     }
+    // GitHub refused the token on its own credentials, so the reader App's were never spent on it.
+    assert_eq!(h.fake.check_token_calls(), 0);
+
+    // A token that ends after it was checked: the tool is told to sign in again.
+    let laptop = h.fake.add_user("erin", "ghu_", &[]);
+    let browser = h.fake.another_token(&laptop);
+    let session = h.sign_in(&browser).await;
+    let get_session = || {
+        h.client
+            .get(h.apex("/api/session"))
+            .header("Authorization", format!("Bearer {laptop}"))
+            .send()
+    };
+    assert_eq!(get_session().await.unwrap().status(), 200);
+    let response = h
+        .api_post("/auth/logout-everywhere", &session)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 204);
+    let response = get_session().await.unwrap();
+    assert_eq!(response.status(), 401);
+    assert_eq!(error_code(response).await, "account::sign_in_required");
 }
 
 #[tokio::test]

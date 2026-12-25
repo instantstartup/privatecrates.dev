@@ -121,15 +121,9 @@ impl Session {
             let Some(Credential::AppUser(token)) = Credential::from_headers(headers) else {
                 return Err(ApiError::AccountTokenNotAccepted);
             };
-            let config = &state.config;
             let for_reader_app = state
                 .permissions
-                .token_is_for_app(
-                    &state.gh,
-                    &config.reader_client_id,
-                    &config.reader_client_secret,
-                    &token,
-                )
+                .reader_app_token(&state.gh, &state.config, &token)
                 .await?;
             if !for_reader_app {
                 return Err(ApiError::AccountTokenNotAccepted);
