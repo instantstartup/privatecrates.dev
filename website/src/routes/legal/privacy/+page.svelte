@@ -3,7 +3,7 @@
 	import Seo from '$lib/components/Seo.svelte';
 	import { PRIVACY_DOC } from '$lib/legal/docs';
 	import { COMPANY, OPERATOR, PREVIEW } from '$lib/site';
-	import { CONTACT_EMAIL } from '$lib/trust';
+	import { CONTACT_EMAIL, personalRecords } from '$lib/trust';
 </script>
 
 <Seo
@@ -44,12 +44,13 @@
 				<strong>Session:</strong> after signing in on this website, your GitHub token is kept only in an encrypted
 				cookie in your browser, valid for 8 hours. Nothing is stored on our side.
 			</li>
-			<li>
-				<strong>Terms acceptance:</strong> when an admin accepts the terms for an organisation, we record the organisation’s
-				GitHub ID and login, the admin’s GitHub ID and login, the terms version, the time, whether they accepted
-				on the website or with the CLI, and the exact statement accepted. It is stored in a Postgres database at
-				Railway (europe-west4, the Netherlands), with Railway’s backups, and is never shared.
-			</li>
+			{#each personalRecords as record (record.table)}
+				<li>
+					<strong>{record.title}:</strong>
+					{record.detail} It is stored in a Postgres database at Railway (europe-west4, the Netherlands), with Railway’s
+					backups, and is never shared.
+				</li>
+			{/each}
 			<li>
 				<strong>Billing:</strong> we count your organisation’s active members through GitHub, to tell whether
 				it is on the free plan; we keep the count for up to 24 hours and not the members’ names.
@@ -102,8 +103,10 @@
 
 		<h2>5. Retention</h2>
 		<p>
-			Service logs, kept at Railway alone, are deleted after 30 days at the latest. Terms acceptances are kept
-			for as long as the organisation uses PrivateCrates, then for 6 years, as evidence of the agreement.
+			Service logs, kept at Railway alone, are deleted after 30 days at the latest.
+			{#each personalRecords as record (record.table)}
+				{record.title} are kept {record.kept}.
+			{/each}
 			Nothing else about you is stored by us: caches live in memory and expire within minutes.
 			{#if PREVIEW}
 				No billing records exist during the preview.
