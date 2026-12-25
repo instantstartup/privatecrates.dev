@@ -29,6 +29,11 @@ export interface DurableRecord {
 	personal: string | null;
 	/** How long a row is kept, completing "Kept"; SPEC §10.1's "Kept" cell is the same. */
 	kept: string;
+	/**
+	 * Whole sentences saying why a row is kept when a person asks for their data to be deleted, and on what basis; the
+	 * privacy notice's rights section renders them. Null exactly when `personal` is null.
+	 */
+	onDeletionRequest: string | null;
 }
 
 export const durableRecords: DurableRecord[] = records;
@@ -36,9 +41,12 @@ export const durableRecords: DurableRecord[] = records;
 /** Everything the service stores durably, as a phrase that completes "We store". */
 export const storedSummary = listed(durableRecords.map((record) => record.short));
 
-/** The records that hold personal data, each with what it holds. */
-export const personalRecords = durableRecords.flatMap((record) =>
-	record.personal === null ? [] : [{ ...record, personal: record.personal }]
+/**
+ * The records that hold personal data, each with what it holds and why it is kept when asked to delete it. `pnpm
+ * lint` (scripts/check-durable-records.js) refuses a record holding personal data without the latter.
+ */
+export const personalRecords = durableRecords.flatMap(({ personal, onDeletionRequest, ...record }) =>
+	personal === null || onDeletionRequest === null ? [] : [{ ...record, personal, onDeletionRequest }]
 );
 
 /** All the personal data the service stores durably, as a phrase that completes "The personal data stored is". */

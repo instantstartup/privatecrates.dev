@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
 	cellProblems,
+	handWrittenExceptions,
 	handWrittenSummaries,
 	MIGRATIONS,
 	outsideTrustBoundary,
@@ -112,7 +113,14 @@ test('a SPEC table without a Kept column fails loudly', () => {
 	assert.throws(() => specRows(spec), /§10.1's table has no column headed "Kept"; add it/);
 });
 
-const record = (table, personal, kept) => ({ table, title: 'T', detail: 'D.', personal, kept });
+const record = (table, personal, kept) => ({
+	table,
+	title: 'T',
+	detail: 'D.',
+	personal,
+	kept,
+	onDeletionRequest: personal === null ? null : 'Kept.'
+});
 const rows = (...entries) => new Map(entries.map(([t, personal, kept]) => [t, { personal, kept }]));
 
 /** Each case: SPEC's rows, the JSON's records, and the problems found. */
@@ -158,11 +166,31 @@ const cellCases = [
 	[
 		'an entry missing the fields the pages render',
 		rows(),
-		[{ table: 'a', personal: null }],
+		[{ table: 'a', personal: null, onDeletionRequest: null }],
 		[
 			"durable-records: src/lib/durable-records.json's `a` has no `detail`; add it",
 			"durable-records: src/lib/durable-records.json's `a` has no `kept`; add it",
 			"durable-records: src/lib/durable-records.json's `a` has no `title`; add it"
+		]
+	],
+	[
+		'personal data without a reason it is kept after a deletion request',
+		rows(),
+		[
+			{ ...record('a', 'an ID', 'ever'), onDeletionRequest: null },
+			{ ...record('b', 'a login', 'ever'), onDeletionRequest: undefined }
+		],
+		[
+			'durable-records: `a` holds personal data but has no onDeletionRequest in src/lib/durable-records.json; say why it is kept after a deletion request',
+			'durable-records: `b` holds personal data but has no onDeletionRequest in src/lib/durable-records.json; say why it is kept after a deletion request'
+		]
+	],
+	[
+		'a reason it is kept where it holds no personal data',
+		rows(),
+		[{ ...record('a', null, 'ever'), onDeletionRequest: 'Kept.' }],
+		[
+			'durable-records: `a` holds no personal data, so its onDeletionRequest in src/lib/durable-records.json must be null; set it to null'
 		]
 	]
 ];
@@ -206,6 +234,17 @@ for (const [name, text, lines] of summaries)
 		assert.deepEqual(handWrittenSummaries(text), lines);
 	});
 
+/** Each case: a text, and the lines where it says by hand why a record is kept after a deletion request. */
+const exceptions = [
+	['a deletion exception by hand', '<p>\nIt is kept even after a deletion request.', [2]],
+	['a deletion request alone', 'We delete your data on a deletion request.', []]
+];
+
+for (const [name, text, lines] of exceptions)
+	test(`hand-written deletion exceptions, ${lines.length > 0 ? 'found' : 'passes'}: ${name}`, () => {
+		assert.deepEqual(handWrittenExceptions(text), lines);
+	});
+
 test('a SPEC summary inside §10.1 passes, and the same summary outside it is found', () => {
 	const summary = 'We store terms acceptances and provenance fingerprints.';
 	const inside = ['### 10.1 Trust boundary', summary, '### 10.2 Next', 'Other text.'].join('\n');
@@ -217,6 +256,14 @@ test('a SPEC summary inside §10.1 passes, and the same summary outside it is fo
 test('a hand-written summary is named by file and line', () => {
 	const found = summaryProblems([{ name: 'docs/a.md', text: 'x\nterms acceptances and provenance' }]);
 	assert.deepEqual(found, [
+		'durable-records: docs/a.md:2 names durable records by hand; render them from src/lib/durable-records.json (or point at SPEC §10.1)'
+	]);
+});
+
+test('a hand-written deletion exception is named by file and line, with its own fix, in line order', () => {
+	const text = 'kept after a deletion request\nterms acceptances and provenance';
+	assert.deepEqual(summaryProblems([{ name: 'docs/a.md', text }]), [
+		'durable-records: docs/a.md:1 says by hand why a durable record is kept after a deletion request; render the record’s onDeletionRequest from src/lib/durable-records.json',
 		'durable-records: docs/a.md:2 names durable records by hand; render them from src/lib/durable-records.json (or point at SPEC §10.1)'
 	]);
 });
