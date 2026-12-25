@@ -7,7 +7,6 @@ docs
 deploy
 scripts
 LICENSE-*
-.privatecrates-verify.json
 .env
 .env.*
 
