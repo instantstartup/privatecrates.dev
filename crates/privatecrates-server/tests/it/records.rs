@@ -1,11 +1,12 @@
-//! The Postgres records (terms acceptances, provenance verdicts, slug holders, index blobs) against a real database.
+//! The Postgres records (terms acceptances, provenance verdicts, slug holders, index files) against a real database.
 //! Ignored by default: they run with `DATABASE_URL` set, as CI's `postgres` job does
 //! (`cargo test -p privatecrates-server --test records -- --ignored`).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use privatecrates_server::records::{
-    Acceptance, HolderChange, IndexBlobSource, Lapse, Postgres, Records, RecordsError, Via,
+    Acceptance, HolderChange, IndexBlobSource, IndexHead, Lapse, Postgres, Records, RecordsError,
+    Via,
 };
 use time::macros::datetime;
 
@@ -237,69 +238,97 @@ async fn lapse_marks_clears_and_frees() {
     assert_eq!(db.slug_holders().await.unwrap()[&slug("acme")].org_id, c);
 }
 
-#[tokio::test]
-#[ignore = "needs DATABASE_URL"]
-async fn an_index_blobs_verdict_is_kept_unless_the_server_writes_it() {
-    use IndexBlobSource::{History, Refused, Written};
-    let db = database();
-    db.migrate().await.unwrap();
-    let org = fresh_org_id();
-    // (earlier verdict, new verdict, verdict kept), each case on a storage repository of its own.
-    let cases = [
-        (None, Refused, Refused),
-        (None, History, History),
-        (None, Written, Written),
-        (Some(Refused), Written, Written),
-        (Some(History), Written, Written),
-        (Some(Refused), History, Refused),
-        (Some(History), Refused, History),
-        (Some(Written), Refused, Written),
-        (Some(Written), History, Written),
-    ];
-    for (repo, (earlier, new, kept)) in (org..).zip(cases) {
-        if let Some(earlier) = earlier {
-            db.record_index_blob(org, repo, "index/a", "s1", earlier)
-                .await
-                .unwrap();
-        }
-        db.record_index_blob(org, repo, "index/a", "s1", new)
-            .await
-            .unwrap();
-        assert_eq!(
-            db.index_blob(repo, "index/a", "s1").await.unwrap(),
-            Some(kept),
-            "{earlier:?} then {new:?}"
-        );
+fn head(blob: Option<&str>, source: IndexBlobSource, pending: Option<&str>) -> IndexHead {
+    IndexHead {
+        blob_sha: blob.map(str::to_owned),
+        source,
+        pending_sha: pending.map(str::to_owned),
     }
 }
 
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
-async fn an_index_blobs_verdict_is_keyed_by_repository_path_and_blob() {
+async fn an_index_files_last_commit_is_kept_with_the_one_started_since() {
+    use IndexBlobSource::{Refused, Written};
     let db = database();
     db.migrate().await.unwrap();
     let org = fresh_org_id();
     let repo = org;
-    db.record_index_blob(org, repo, "index/a", "s1", IndexBlobSource::Written)
-        .await
-        .unwrap();
-    for (repo, path, sha, found) in [
-        (repo, "index/a", "s1", Some(IndexBlobSource::Written)),
-        (repo + 1, "index/a", "s1", None),
-        (repo, "index/b", "s1", None),
-        (repo, "index/a", "s2", None),
-    ] {
+    assert_eq!(
+        db.record_pending(org, repo, "index/a", "s1").await.unwrap(),
+        head(None, Refused, Some("s1"))
+    );
+    db.record_pending(org, repo, "index/a", "s2").await.unwrap();
+    // Replaced by the second commit started: promoting the first changes nothing.
+    assert_eq!(
+        db.promote_pending(repo, "index/a", "s1").await.unwrap(),
+        Some(head(None, Refused, Some("s2")))
+    );
+    for _ in 0..2 {
         assert_eq!(
-            db.index_blob(repo, path, sha).await.unwrap(),
-            found,
-            "{repo} {path} {sha}"
+            db.promote_pending(repo, "index/a", "s2").await.unwrap(),
+            Some(head(Some("s2"), Written, None))
         );
+    }
+    db.record_pending(org, repo, "index/a", "s3").await.unwrap();
+    assert_eq!(
+        db.record_committed(org, repo, "index/a", "s3")
+            .await
+            .unwrap(),
+        head(Some("s3"), Written, None)
+    );
+    assert_eq!(
+        db.index_head(repo, "index/a").await.unwrap(),
+        Some(head(Some("s3"), Written, None))
+    );
+    assert_eq!(
+        db.promote_pending(repo + 1, "index/a", "s3").await.unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn history_judges_only_where_nothing_was_committed_or_vouched_for() {
+    use IndexBlobSource::{History, Refused, Written};
+    let db = database();
+    db.migrate().await.unwrap();
+    let org = fresh_org_id();
+    // (the write before, the verdict recorded, the row after), each case on a storage repository of its own.
+    let cases = [
+        (None, Refused, head(Some("s2"), Refused, None)),
+        (Some(Refused), History, head(Some("s2"), History, None)),
+        (Some(History), Refused, head(Some("s1"), History, None)),
+        (Some(Written), History, head(Some("s1"), Written, None)),
+    ];
+    for (repo, (before, judged, after)) in (org..).zip(cases) {
+        match before {
+            None => {}
+            Some(Written) => {
+                db.record_committed(org, repo, "index/a", "s1")
+                    .await
+                    .unwrap();
+            }
+            Some(source) => {
+                db.record_judged(org, repo, "index/a", "s1", source)
+                    .await
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            db.record_judged(org, repo, "index/a", "s2", judged)
+                .await
+                .unwrap(),
+            Some(after.clone()),
+            "{before:?} then {judged:?}"
+        );
+        assert_eq!(db.index_head(repo, "index/a").await.unwrap(), Some(after));
     }
 }
 
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
-async fn a_freed_organisations_index_blobs_go_with_it() {
+async fn a_freed_organisations_index_rows_go_with_it() {
     let db = database();
     db.migrate().await.unwrap();
     let org = fresh_org_id();
@@ -308,15 +337,15 @@ async fn a_freed_organisations_index_blobs_go_with_it() {
     let (repo_a, repo_b, repo_moved) = (org + 100, org + 101, org + 102);
     // (organisation, storage repository)
     for (org_id, repo_id) in [(a, repo_a), (b, repo_b)] {
-        db.record_index_blob(org_id, repo_id, "index/a", "s1", IndexBlobSource::Written)
+        db.record_committed(org_id, repo_id, "index/a", "s1")
             .await
             .unwrap();
     }
-    // The server writing a blob a's records judged makes the row b's.
-    db.record_index_blob(a, repo_moved, "index/a", "s1", IndexBlobSource::Refused)
+    // The server writing where a's records judged makes the row b's.
+    db.record_judged(a, repo_moved, "index/a", "s1", IndexBlobSource::Refused)
         .await
         .unwrap();
-    db.record_index_blob(b, repo_moved, "index/a", "s1", IndexBlobSource::Written)
+    db.record_committed(b, repo_moved, "index/a", "s1")
         .await
         .unwrap();
     let lapse = Lapse {
@@ -326,14 +355,10 @@ async fn a_freed_organisations_index_blobs_go_with_it() {
     let now = datetime!(2026-01-01 0:00 UTC);
     for _ in 0..2 {
         db.record_lapse(&lapse, now).await.unwrap();
-        // (storage repository, verdict found)
-        for (repo_id, found) in [
-            (repo_a, None),
-            (repo_b, Some(IndexBlobSource::Written)),
-            (repo_moved, Some(IndexBlobSource::Written)),
-        ] {
+        // (storage repository, row found)
+        for (repo_id, found) in [(repo_a, false), (repo_b, true), (repo_moved, true)] {
             assert_eq!(
-                db.index_blob(repo_id, "index/a", "s1").await.unwrap(),
+                db.index_head(repo_id, "index/a").await.unwrap().is_some(),
                 found,
                 "{repo_id}"
             );

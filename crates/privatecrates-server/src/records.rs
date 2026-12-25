@@ -66,7 +66,7 @@ impl Via {
     }
 }
 
-/// Why the server judged an index file's blob as it did (`index_blobs`).
+/// Why the server judged an index file's blob as it did (`index_heads`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexBlobSource {
     /// The server committed it.
@@ -93,10 +93,30 @@ impl IndexBlobSource {
     }
 }
 
-/// The key of an index blob's row: names no crate, as the path alone would.
-fn index_blob_fingerprint(repo_id: u64, path: &str, sha: &str) -> [u8; 32] {
+/// The key of an index file's row: names no crate, as the path alone would.
+fn index_head_fingerprint(repo_id: u64, path: &str) -> [u8; 32] {
     use sha2::{Digest, Sha256};
-    Sha256::digest(format!("{repo_id}\0{path}\0{sha}")).into()
+    Sha256::digest(format!("{repo_id}\0{path}")).into()
+}
+
+/// What the server knows of one index file (`index_heads`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexHead {
+    /// The blob last committed or judged there; `None` when the server only ever started a commit there.
+    pub blob_sha: Option<String>,
+    /// How `blob_sha` was judged: [`IndexBlobSource::Refused`] while the server has committed nothing there.
+    pub source: IndexBlobSource,
+    /// The blob of a commit the server started there and has not yet recorded as committed.
+    pub pending_sha: Option<String>,
+}
+
+impl IndexHead {
+    /// A new row's state, as the database's defaults give it.
+    const UNJUDGED: Self = Self {
+        blob_sha: None,
+        source: IndexBlobSource::Refused,
+        pending_sha: None,
+    };
 }
 
 /// An acceptance to record.
@@ -193,28 +213,69 @@ pub trait Records: Send + Sync {
 
     /// Applies `lapse`, all or none: each holder that left is recorded as leaving at `now` unless it had left
     /// already, each that came back as using PrivateCrates, and each freed holder's row is deleted, with its index
-    /// blobs' rows. Applying it again changes nothing.
+    /// files' rows. Applying it again changes nothing.
     async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError>;
 
-    /// How the blob `sha` at the index path `path` of storage repository `repo_id` was judged, if it was.
-    async fn index_blob(
+    /// What the server knows of the index path `path` of storage repository `repo_id`, if anything.
+    async fn index_head(&self, repo_id: u64, path: &str)
+    -> Result<Option<IndexHead>, RecordsError>;
+
+    /// Notes that the server is about to commit the blob `sha` at `path`, in place of any commit it started there
+    /// before. Answers the row as it now stands. Each write of an index row is for organisation `org_id`'s storage
+    /// repository, and the row goes when [`Records::record_lapse`] frees the organisation.
+    async fn record_pending(
+        &self,
+        org_id: u64,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<IndexHead, RecordsError>;
+
+    /// Notes that the server committed the blob `sha` at `path`: it is the one blob served there from now on.
+    async fn record_committed(
+        &self,
+        org_id: u64,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<IndexHead, RecordsError>;
+
+    /// As [`Records::record_committed`], but only while `sha` is the commit the server started there last, so it
+    /// never overwrites a later one. Answers the row as it now stands, changed or not.
+    async fn promote_pending(
         &self,
         repo_id: u64,
         path: &str,
         sha: &str,
-    ) -> Result<Option<IndexBlobSource>, RecordsError>;
+    ) -> Result<Option<IndexHead>, RecordsError>;
 
-    /// Records how an index blob of organisation `org_id`'s storage repository was judged. [`IndexBlobSource::Written`]
-    /// replaces any earlier verdict, since the server wrote those exact bytes; the others never replace one. The row
-    /// goes when [`Records::record_lapse`] frees the organisation.
-    async fn record_index_blob(
+    /// Records how history judged the blob `sha` at `path` (never [`IndexBlobSource::Written`]): kept only where the
+    /// server has neither committed there nor seen history vouch for a blob there. Answers the row as it now stands.
+    async fn record_judged(
         &self,
         org_id: u64,
         repo_id: u64,
         path: &str,
         sha: &str,
         source: IndexBlobSource,
-    ) -> Result<(), RecordsError>;
+    ) -> Result<Option<IndexHead>, RecordsError>;
+}
+
+/// The columns an index row is read from, in [`head_from_row`]'s order.
+const INDEX_HEAD_COLUMNS: &str = "blob_sha, source, pending_sha";
+
+fn head_from_row(row: &sqlx::postgres::PgRow) -> Result<IndexHead, RecordsError> {
+    let source: String = row.try_get("source")?;
+    let source = IndexBlobSource::parse(&source).ok_or_else(|| {
+        RecordsError::from(sqlx::Error::Decode(
+            format!("an index file's source is {source:?}").into(),
+        ))
+    })?;
+    Ok(IndexHead {
+        blob_sha: row.try_get("blob_sha")?,
+        source,
+        pending_sha: row.try_get("pending_sha")?,
+    })
 }
 
 /// Postgres (`DATABASE_URL`).
@@ -365,7 +426,7 @@ impl Records for Postgres {
             .bind(ids(&lapse.freed))
             .execute(&mut *transaction)
             .await?;
-        sqlx::query("delete from index_blobs where org_id = any($1)")
+        sqlx::query("delete from index_heads where org_id = any($1)")
             .bind(ids(&lapse.freed))
             .execute(&mut *transaction)
             .await?;
@@ -373,53 +434,113 @@ impl Records for Postgres {
         Ok(())
     }
 
-    async fn index_blob(
+    async fn index_head(
+        &self,
+        repo_id: u64,
+        path: &str,
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        let row = sqlx::query(&format!(
+            "select {INDEX_HEAD_COLUMNS} from index_heads where fingerprint = $1"
+        ))
+        .bind(index_head_fingerprint(repo_id, path).as_slice())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(head_from_row).transpose()
+    }
+
+    async fn record_pending(
+        &self,
+        org_id: u64,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<IndexHead, RecordsError> {
+        let row = sqlx::query(&format!(
+            "insert into index_heads (fingerprint, org_id, source, pending_sha) \
+             values ($1, $2, 'refused', $3) \
+             on conflict (fingerprint) do update \
+             set org_id = excluded.org_id, pending_sha = excluded.pending_sha, recorded_at = now() \
+             returning {INDEX_HEAD_COLUMNS}"
+        ))
+        .bind(index_head_fingerprint(repo_id, path).as_slice())
+        .bind(org_id.cast_signed())
+        .bind(sha)
+        .fetch_one(&self.pool)
+        .await?;
+        head_from_row(&row)
+    }
+
+    async fn record_committed(
+        &self,
+        org_id: u64,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<IndexHead, RecordsError> {
+        let row = sqlx::query(&format!(
+            "insert into index_heads (fingerprint, org_id, blob_sha, source) \
+             values ($1, $2, $3, 'written') \
+             on conflict (fingerprint) do update \
+             set org_id = excluded.org_id, blob_sha = excluded.blob_sha, source = 'written', \
+             pending_sha = null, recorded_at = now() \
+             returning {INDEX_HEAD_COLUMNS}"
+        ))
+        .bind(index_head_fingerprint(repo_id, path).as_slice())
+        .bind(org_id.cast_signed())
+        .bind(sha)
+        .fetch_one(&self.pool)
+        .await?;
+        head_from_row(&row)
+    }
+
+    async fn promote_pending(
         &self,
         repo_id: u64,
         path: &str,
         sha: &str,
-    ) -> Result<Option<IndexBlobSource>, RecordsError> {
-        let row = sqlx::query("select source from index_blobs where fingerprint = $1")
-            .bind(index_blob_fingerprint(repo_id, path, sha).as_slice())
-            .fetch_optional(&self.pool)
-            .await?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let source: String = row.try_get("source")?;
-        IndexBlobSource::parse(&source).map(Some).ok_or_else(|| {
-            sqlx::Error::Decode(format!("an index blob's source is {source:?}").into()).into()
-        })
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        let row = sqlx::query(&format!(
+            "update index_heads \
+             set blob_sha = pending_sha, source = 'written', pending_sha = null, recorded_at = now() \
+             where fingerprint = $1 and pending_sha = $2 \
+             returning {INDEX_HEAD_COLUMNS}"
+        ))
+        .bind(index_head_fingerprint(repo_id, path).as_slice())
+        .bind(sha)
+        .fetch_optional(&self.pool)
+        .await?;
+        match row {
+            Some(row) => head_from_row(&row).map(Some),
+            None => self.index_head(repo_id, path).await,
+        }
     }
 
-    async fn record_index_blob(
+    async fn record_judged(
         &self,
         org_id: u64,
         repo_id: u64,
         path: &str,
         sha: &str,
         source: IndexBlobSource,
-    ) -> Result<(), RecordsError> {
-        // A blob the registry wrote itself outranks any earlier verdict on the same bytes; a
-        // verdict from history never overwrites one already made.
-        let sql = match source {
-            IndexBlobSource::Written => {
-                "insert into index_blobs (fingerprint, org_id, source) values ($1, $2, $3) \
-                 on conflict (fingerprint) do update \
-                 set org_id = excluded.org_id, source = excluded.source, recorded_at = now()"
-            }
-            IndexBlobSource::History | IndexBlobSource::Refused => {
-                "insert into index_blobs (fingerprint, org_id, source) values ($1, $2, $3) \
-                 on conflict (fingerprint) do nothing"
-            }
-        };
-        sqlx::query(sql)
-            .bind(index_blob_fingerprint(repo_id, path, sha).as_slice())
-            .bind(org_id.cast_signed())
-            .bind(source.as_str())
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        let row = sqlx::query(&format!(
+            "insert into index_heads (fingerprint, org_id, blob_sha, source) \
+             values ($1, $2, $3, $4) \
+             on conflict (fingerprint) do update \
+             set blob_sha = excluded.blob_sha, source = excluded.source, recorded_at = now() \
+             where index_heads.source = 'refused' \
+             returning {INDEX_HEAD_COLUMNS}"
+        ))
+        .bind(index_head_fingerprint(repo_id, path).as_slice())
+        .bind(org_id.cast_signed())
+        .bind(sha)
+        .bind(source.as_str())
+        .fetch_optional(&self.pool)
+        .await?;
+        match row {
+            Some(row) => head_from_row(&row).map(Some),
+            None => self.index_head(repo_id, path).await,
+        }
     }
 }
 
@@ -429,8 +550,8 @@ pub struct Memory {
     rows: Mutex<Vec<Accepted>>,
     verified: Mutex<std::collections::HashSet<[u8; 32]>>,
     holders: Mutex<HashMap<String, Holder>>,
-    /// Fingerprint → the organisation owning the storage repository, and the verdict.
-    index_blobs: Mutex<HashMap<[u8; 32], (u64, IndexBlobSource)>>,
+    /// Fingerprint → the organisation owning the storage repository, and the row.
+    index_heads: Mutex<HashMap<[u8; 32], (u64, IndexHead)>>,
 }
 
 #[async_trait]
@@ -511,7 +632,7 @@ impl Records for Memory {
     async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError> {
         let mut holders = self.holders.lock().await;
         holders.retain(|_, holder| !lapse.freed.contains(&holder.org_id));
-        self.index_blobs
+        self.index_heads
             .lock()
             .await
             .retain(|_, (org_id, _)| !lapse.freed.contains(org_id));
@@ -526,40 +647,96 @@ impl Records for Memory {
         Ok(())
     }
 
-    async fn index_blob(
+    async fn index_head(
+        &self,
+        repo_id: u64,
+        path: &str,
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        let key = index_head_fingerprint(repo_id, path);
+        Ok(self
+            .index_heads
+            .lock()
+            .await
+            .get(&key)
+            .map(|(_, head)| head.clone()))
+    }
+
+    async fn record_pending(
+        &self,
+        org_id: u64,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<IndexHead, RecordsError> {
+        let key = index_head_fingerprint(repo_id, path);
+        let mut heads = self.index_heads.lock().await;
+        let (owner, head) = heads
+            .entry(key)
+            .or_insert_with(|| (org_id, IndexHead::UNJUDGED));
+        *owner = org_id;
+        head.pending_sha = Some(sha.to_owned());
+        Ok(head.clone())
+    }
+
+    async fn record_committed(
+        &self,
+        org_id: u64,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<IndexHead, RecordsError> {
+        let head = IndexHead {
+            blob_sha: Some(sha.to_owned()),
+            source: IndexBlobSource::Written,
+            pending_sha: None,
+        };
+        let key = index_head_fingerprint(repo_id, path);
+        self.index_heads
+            .lock()
+            .await
+            .insert(key, (org_id, head.clone()));
+        Ok(head)
+    }
+
+    async fn promote_pending(
         &self,
         repo_id: u64,
         path: &str,
         sha: &str,
-    ) -> Result<Option<IndexBlobSource>, RecordsError> {
-        let key = index_blob_fingerprint(repo_id, path, sha);
-        Ok(self
-            .index_blobs
-            .lock()
-            .await
-            .get(&key)
-            .map(|&(_, source)| source))
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        let key = index_head_fingerprint(repo_id, path);
+        let mut heads = self.index_heads.lock().await;
+        let Some((_, head)) = heads.get_mut(&key) else {
+            return Ok(None);
+        };
+        if head.pending_sha.as_deref() == Some(sha) {
+            *head = IndexHead {
+                blob_sha: head.pending_sha.take(),
+                source: IndexBlobSource::Written,
+                pending_sha: None,
+            };
+        }
+        Ok(Some(head.clone()))
     }
 
-    async fn record_index_blob(
+    async fn record_judged(
         &self,
         org_id: u64,
         repo_id: u64,
         path: &str,
         sha: &str,
         source: IndexBlobSource,
-    ) -> Result<(), RecordsError> {
-        let key = index_blob_fingerprint(repo_id, path, sha);
-        let mut blobs = self.index_blobs.lock().await;
-        match source {
-            IndexBlobSource::Written => {
-                blobs.insert(key, (org_id, source));
-            }
-            IndexBlobSource::History | IndexBlobSource::Refused => {
-                blobs.entry(key).or_insert((org_id, source));
-            }
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        let key = index_head_fingerprint(repo_id, path);
+        let mut heads = self.index_heads.lock().await;
+        let (_, head) = heads
+            .entry(key)
+            .or_insert_with(|| (org_id, IndexHead::UNJUDGED));
+        if head.source == IndexBlobSource::Refused {
+            head.blob_sha = Some(sha.to_owned());
+            head.source = source;
         }
-        Ok(())
+        Ok(Some(head.clone()))
     }
 }
 
@@ -647,68 +824,157 @@ mod tests {
             .collect()
     }
 
-    #[tokio::test]
-    async fn an_index_blobs_verdict_is_kept_unless_the_server_writes_it() {
-        use IndexBlobSource::{History, Refused, Written};
-        // (earlier verdict, new verdict, verdict kept)
-        for (earlier, new, kept) in [
-            (None, Refused, Refused),
-            (None, History, History),
-            (None, Written, Written),
-            (Some(Refused), Written, Written),
-            (Some(History), Written, Written),
-            (Some(Refused), History, Refused),
-            (Some(History), Refused, History),
-            (Some(Written), Refused, Written),
-            (Some(Written), History, Written),
-        ] {
-            let records = Memory::default();
-            if let Some(earlier) = earlier {
-                records
-                    .record_index_blob(7, 1, "index/a", "s1", earlier)
-                    .await
-                    .unwrap();
-            }
-            records
-                .record_index_blob(7, 1, "index/a", "s1", new)
-                .await
-                .unwrap();
-            assert_eq!(
-                records.index_blob(1, "index/a", "s1").await.unwrap(),
-                Some(kept),
-                "{earlier:?} then {new:?}"
-            );
+    fn head(blob: Option<&str>, source: IndexBlobSource, pending: Option<&str>) -> IndexHead {
+        IndexHead {
+            blob_sha: blob.map(str::to_owned),
+            source,
+            pending_sha: pending.map(str::to_owned),
         }
     }
 
     #[tokio::test]
-    async fn an_index_blobs_verdict_is_keyed_by_repository_path_and_blob() {
+    async fn a_commit_replaces_the_head_and_clears_the_pending_one() {
+        use IndexBlobSource::{History, Refused, Written};
         let records = Memory::default();
+        assert_eq!(
+            records.record_pending(7, 1, "index/a", "s1").await.unwrap(),
+            head(None, Refused, Some("s1"))
+        );
         records
-            .record_index_blob(7, 1, "index/a", "s1", IndexBlobSource::Written)
+            .record_committed(7, 1, "index/a", "s1")
             .await
             .unwrap();
-        for (repo, path, sha, found) in [
-            (1, "index/a", "s1", Some(IndexBlobSource::Written)),
-            (2, "index/a", "s1", None),
-            (1, "index/b", "s1", None),
-            (1, "index/a", "s2", None),
-        ] {
+        records.record_pending(7, 1, "index/a", "s2").await.unwrap();
+        assert_eq!(
+            records.index_head(1, "index/a").await.unwrap(),
+            Some(head(Some("s1"), Written, Some("s2")))
+        );
+        // A later commit there, whatever it holds, is the head from then on.
+        records
+            .record_judged(7, 1, "index/b", "s1", History)
+            .await
+            .unwrap();
+        for path in ["index/a", "index/b"] {
+            records.record_committed(7, 1, path, "s3").await.unwrap();
             assert_eq!(
-                records.index_blob(repo, path, sha).await.unwrap(),
-                found,
-                "{repo} {path} {sha}"
+                records.index_head(1, path).await.unwrap(),
+                Some(head(Some("s3"), Written, None)),
+                "{path}"
             );
         }
     }
 
     #[tokio::test]
-    async fn a_freed_organisations_index_blobs_go_with_it() {
+    async fn a_pending_commit_is_promoted_only_while_it_is_the_last_one_started() {
+        use IndexBlobSource::{Refused, Written};
+        let records = Memory::default();
+        assert_eq!(
+            records.promote_pending(1, "index/a", "s1").await.unwrap(),
+            None
+        );
+        records.record_pending(7, 1, "index/a", "s1").await.unwrap();
+        records.record_pending(7, 1, "index/a", "s2").await.unwrap();
+        // The first commit was replaced by the second: promoting it changes nothing.
+        assert_eq!(
+            records.promote_pending(1, "index/a", "s1").await.unwrap(),
+            Some(head(None, Refused, Some("s2")))
+        );
+        let promoted = Some(head(Some("s2"), Written, None));
+        assert_eq!(
+            records.promote_pending(1, "index/a", "s2").await.unwrap(),
+            promoted
+        );
+        assert_eq!(
+            records.promote_pending(1, "index/a", "s2").await.unwrap(),
+            promoted
+        );
+    }
+
+    #[tokio::test]
+    async fn history_judges_only_where_nothing_was_committed_or_vouched_for() {
+        use IndexBlobSource::{History, Refused, Written};
+        // (the row before, the verdict recorded, the row after)
+        for (before, judged, after) in [
+            (None, Refused, head(Some("s2"), Refused, None)),
+            (None, History, head(Some("s2"), History, None)),
+            (
+                Some(head(Some("s1"), Refused, Some("p"))),
+                History,
+                head(Some("s2"), History, Some("p")),
+            ),
+            (
+                Some(head(None, Refused, Some("p"))),
+                Refused,
+                head(Some("s2"), Refused, Some("p")),
+            ),
+            (
+                Some(head(Some("s1"), History, None)),
+                Refused,
+                head(Some("s1"), History, None),
+            ),
+            (
+                Some(head(Some("s1"), Written, Some("p"))),
+                History,
+                head(Some("s1"), Written, Some("p")),
+            ),
+        ] {
+            let records = Memory::default();
+            if let Some(before) = &before {
+                let key = index_head_fingerprint(1, "index/a");
+                records
+                    .index_heads
+                    .lock()
+                    .await
+                    .insert(key, (7, before.clone()));
+            }
+            assert_eq!(
+                records
+                    .record_judged(7, 1, "index/a", "s2", judged)
+                    .await
+                    .unwrap(),
+                Some(after.clone()),
+                "{before:?} then {judged:?}"
+            );
+            assert_eq!(records.index_head(1, "index/a").await.unwrap(), Some(after));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_index_row_is_keyed_by_repository_and_path() {
+        let records = Memory::default();
+        records
+            .record_committed(7, 1, "index/a", "s1")
+            .await
+            .unwrap();
+        for (repo, path, found) in [
+            (1, "index/a", true),
+            (2, "index/a", false),
+            (1, "index/b", false),
+        ] {
+            assert_eq!(
+                records.index_head(repo, path).await.unwrap().is_some(),
+                found,
+                "{repo} {path}"
+            );
+            assert_eq!(
+                records
+                    .promote_pending(repo, path, "s1")
+                    .await
+                    .unwrap()
+                    .is_some(),
+                found,
+                "{repo} {path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_freed_organisations_index_rows_go_with_it() {
         let records = Memory::default();
         // (organisation, storage repository)
         for (org_id, repo_id) in [(1, 10), (2, 20)] {
             records
-                .record_index_blob(org_id, repo_id, "index/a", "s1", IndexBlobSource::Written)
+                .record_committed(org_id, repo_id, "index/a", "s1")
                 .await
                 .unwrap();
         }
@@ -720,10 +986,10 @@ mod tests {
             .record_lapse(&lapse, OffsetDateTime::UNIX_EPOCH)
             .await
             .unwrap();
-        assert_eq!(records.index_blob(10, "index/a", "s1").await.unwrap(), None);
+        assert_eq!(records.index_head(10, "index/a").await.unwrap(), None);
         assert_eq!(
-            records.index_blob(20, "index/a", "s1").await.unwrap(),
-            Some(IndexBlobSource::Written)
+            records.index_head(20, "index/a").await.unwrap(),
+            Some(head(Some("s1"), IndexBlobSource::Written, None))
         );
     }
 

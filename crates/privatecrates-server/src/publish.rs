@@ -822,7 +822,7 @@ async fn append_index(
         }
         file.append(line);
         let content = Bytes::from(file.render());
-        index_trust::record_written(state, tenant, &path, &content).await?;
+        index_trust::record_pending(state, tenant, &path, &content).await?;
         match state
             .gh
             .put_file(
@@ -838,12 +838,7 @@ async fn append_index(
             )
             .await
         {
-            Ok(new_sha) => {
-                tenant
-                    .record_write(&state.blobs, &path, new_sha, content)
-                    .await;
-                return Ok(());
-            }
+            Ok(new_sha) => return committed(state, tenant, &path, new_sha, content).await,
             Err(GitHubError::Conflict) => {
                 tenant.refresh(&state.gh, &state.blobs).await?;
             }
@@ -851,6 +846,21 @@ async fn append_index(
         }
     }
     Err(ApiError::IndexContention)
+}
+
+/// Records the server's commit of `content` at the index path `path`, its blob `sha`. A failure to record it leaves
+/// the commit pending, which the next read of the file records.
+async fn committed(
+    state: &AppState,
+    tenant: &Tenant,
+    path: &str,
+    sha: String,
+    content: Bytes,
+) -> Result<(), ApiError> {
+    tenant
+        .record_write(&state.blobs, path, sha.clone(), content)
+        .await;
+    index_trust::record_committed(state, tenant, path, &sha).await
 }
 
 /// Sets or clears `yanked` on a version (SPEC §4.5).
@@ -880,7 +890,7 @@ pub async fn set_yanked(
         if content == before.as_bytes() {
             return Ok(());
         }
-        index_trust::record_written(state, tenant, &path, &content).await?;
+        index_trust::record_pending(state, tenant, &path, &content).await?;
         match state
             .gh
             .put_file(
@@ -896,12 +906,7 @@ pub async fn set_yanked(
             )
             .await
         {
-            Ok(new_sha) => {
-                tenant
-                    .record_write(&state.blobs, &path, new_sha, content)
-                    .await;
-                return Ok(());
-            }
+            Ok(new_sha) => return committed(state, tenant, &path, new_sha, content).await,
             Err(GitHubError::Conflict) => {
                 tenant.refresh(&state.gh, &state.blobs).await?;
             }

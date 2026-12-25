@@ -1,6 +1,7 @@
-//! Which index files the registry serves (SPEC §10.3): one whose current blob the server wrote, or, for a blob from
-//! before the server recorded its writes, one its storage App's verified commit wrote. Any other blob is refused until
-//! an administrator restores the file, and is reported once.
+//! Which index files the registry serves (SPEC §10.3): one whose current blob is the last the server committed there,
+//! or, at a path the server has not committed to since it began recording its writes, one its storage App's verified
+//! commit wrote. Any other blob, an earlier one the server wrote included, is refused until an administrator restores
+//! the file, and is reported once.
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -13,21 +14,27 @@ use crate::{
     AppState,
     error::ApiError,
     git_blob::git_blob_sha,
-    records::IndexBlobSource,
+    records::{IndexBlobSource, IndexHead},
     tenant::{Tenant, index_path},
 };
 
-/// How many verdicts are kept in memory: one per index blob served lately, a few hundred bytes each. A verdict that
-/// falls out is read again from the records, never judged again.
+/// How many index files' rows are kept in memory: one per index file served lately, a few hundred bytes each. A row
+/// that falls out is read again from the records, never judged again.
 const TRUST_CAPACITY: u64 = 200_000;
+
+/// How many refused blobs are remembered as reported, so each is logged once; a few dozen bytes each.
+const REPORTED_CAPACITY: u64 = 10_000;
 
 /// How many versions the version sets kept in memory hold together, a few dozen bytes each.
 const VERSIONS_CAPACITY: u64 = 500_000;
 
 pub(crate) struct IndexTrust {
-    /// Verdicts by storage repository ID, index path and blob sha. A blob sha names its content, so a verdict never
-    /// goes stale.
-    verdicts: moka::future::Cache<(u64, String, String), Trust>,
+    /// The records' row for each index file, by storage repository ID and index path, `None` where there is none.
+    /// The server's own writes of a row replace its entry in the same step; with one server running, nothing else
+    /// changes a row.
+    heads: moka::future::Cache<(u64, String), Option<IndexHead>>,
+    /// The refused blobs already reported, by storage repository ID, index path and blob sha.
+    reported: moka::future::Cache<(u64, String, String), ()>,
     /// The versions an index blob lists, by storage repository ID and blob sha, each as [`version_key`] gives it: a
     /// download looks its version up here rather than parsing the file again.
     versions: moka::future::Cache<(u64, String), Arc<HashSet<String>>>,
@@ -36,8 +43,11 @@ pub(crate) struct IndexTrust {
 impl Default for IndexTrust {
     fn default() -> Self {
         Self {
-            verdicts: moka::future::Cache::builder()
+            heads: moka::future::Cache::builder()
                 .max_capacity(TRUST_CAPACITY)
+                .build(),
+            reported: moka::future::Cache::builder()
+                .max_capacity(REPORTED_CAPACITY)
                 .build(),
             versions: moka::future::Cache::builder()
                 .weigher(|_, versions: &Arc<HashSet<String>>| {
@@ -66,33 +76,107 @@ impl From<IndexBlobSource> for Trust {
     }
 }
 
-/// Whether the blob `sha` at the index path `path` may be served. A blob judged before answers from memory or the
-/// records; one never judged is judged by its history, once, and concurrent first asks share that. A failure to
-/// judge is the error, with nothing recorded, so the next ask judges again.
+/// What to do with the blob `current` found at an index path, given the path's row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Serve,
+    /// The blob of a commit the server started and did not record as committed: serve it, and record it.
+    Promote,
+    Refuse,
+    /// Ask the path's history, as the server has neither committed there nor seen history vouch for a blob there.
+    Judge,
+}
+
+fn verdict(head: Option<&IndexHead>, current: &str) -> Verdict {
+    let Some(head) = head else {
+        return Verdict::Judge;
+    };
+    let at_head = head.blob_sha.as_deref() == Some(current);
+    let vouched = head.source != IndexBlobSource::Refused;
+    if at_head && vouched {
+        return Verdict::Serve;
+    }
+    // The server started this commit on a blob it trusted, and has started none since.
+    if head.pending_sha.as_deref() == Some(current) {
+        return Verdict::Promote;
+    }
+    if at_head || vouched {
+        // Refused already, or any blob but the last one served there, an earlier one the server committed included.
+        Verdict::Refuse
+    } else {
+        Verdict::Judge
+    }
+}
+
+/// Whether the blob `sha` at the index path `path` may be served. A row in memory that would refuse it is read again
+/// from the records first. A blob at a path never vouched for is judged by its history, once. A failure to judge is
+/// the error, with nothing recorded, so the next ask judges again.
 pub(crate) async fn trusted(
     state: &AppState,
     tenant: &Tenant,
     path: &str,
     sha: &str,
 ) -> Result<Trust, ApiError> {
-    let key = (tenant.storage_repo_id, path.to_owned(), sha.to_owned());
-    state
-        .index_trust
-        .verdicts
-        .try_get_with(key, async {
-            let records = state.terms.records();
-            let repo_id = tenant.storage_repo_id;
-            if let Some(source) = records.index_blob(repo_id, path, sha).await? {
-                return Ok(source.into());
+    let trust = &state.index_trust;
+    let repo_id = tenant.storage_repo_id;
+    let key = (repo_id, path.to_owned());
+    let records = state.terms.records();
+    let read = || async {
+        let head = records.index_head(repo_id, path).await?;
+        trust.heads.insert(key.clone(), head.clone()).await;
+        Ok::<_, ApiError>(head)
+    };
+    let (mut head, cached) = match trust.heads.get(&key).await {
+        Some(head) => (head, true),
+        None => (read().await?, false),
+    };
+    let mut decided = verdict(head.as_ref(), sha);
+    if cached && matches!(decided, Verdict::Refuse | Verdict::Judge) {
+        head = read().await?;
+        decided = verdict(head.as_ref(), sha);
+    }
+    match decided {
+        Verdict::Serve => Ok(Trust::Trusted),
+        Verdict::Promote => {
+            let head = records.promote_pending(repo_id, path, sha).await?;
+            trust.heads.insert(key, head).await;
+            Ok(Trust::Trusted)
+        }
+        Verdict::Refuse => {
+            let reported = trust
+                .reported
+                .entry((repo_id, path.to_owned(), sha.to_owned()))
+                .or_insert(())
+                .await;
+            if reported.is_fresh() {
+                // The path is left out: it names a crate.
+                log::warn!(
+                    org_id = tenant.org_id;
+                    "an index file is not as the registry last wrote it, so it is not served"
+                );
             }
+            Ok(Trust::Refused)
+        }
+        Verdict::Judge => {
             let source = judge_by_history(state, tenant, path, sha).await?;
-            records
-                .record_index_blob(tenant.org_id, repo_id, path, sha, source)
+            let head = records
+                .record_judged(tenant.org_id, repo_id, path, sha, source)
                 .await?;
-            Ok::<_, ApiError>(source.into())
-        })
-        .await
-        .map_err(Arc::unwrap_or_clone)
+            let trust_now = match verdict(head.as_ref(), sha) {
+                Verdict::Serve | Verdict::Promote => Trust::Trusted,
+                Verdict::Refuse | Verdict::Judge => Trust::Refused,
+            };
+            trust.heads.insert(key, head).await;
+            if trust_now == Trust::Refused {
+                // `judge_by_history` reported it.
+                trust
+                    .reported
+                    .insert((repo_id, path.to_owned(), sha.to_owned()), ())
+                    .await;
+            }
+            Ok(trust_now)
+        }
+    }
 }
 
 /// `name`'s index file, for a publish or yank to build on: refused with [`ApiError::IndexNotTrusted`] when it may not
@@ -142,10 +226,10 @@ pub(crate) async fn current_trust(
     Ok(Some((sha, trust)))
 }
 
-/// Records `content` as written at the index path `path`, before the server commits it, so that it is served once
-/// committed. A crash between the two leaves a verdict for a blob that does not exist, which only that exact content
-/// could ever match.
-pub(crate) async fn record_written(
+/// Records `content` as the commit the server is about to make at the index path `path`, so that a crash before
+/// [`record_committed`] leaves it served once found there. It replaces any commit started there before, which is then
+/// served by nothing.
+pub(crate) async fn record_pending(
     state: &AppState,
     tenant: &Tenant,
     path: &str,
@@ -153,15 +237,37 @@ pub(crate) async fn record_written(
 ) -> Result<(), ApiError> {
     let sha = git_blob_sha(content);
     let repo_id = tenant.storage_repo_id;
-    state
+    let head = state
         .terms
         .records()
-        .record_index_blob(tenant.org_id, repo_id, path, &sha, IndexBlobSource::Written)
+        .record_pending(tenant.org_id, repo_id, path, &sha)
         .await?;
     state
         .index_trust
-        .verdicts
-        .insert((repo_id, path.to_owned(), sha), Trust::Trusted)
+        .heads
+        .insert((repo_id, path.to_owned()), Some(head))
+        .await;
+    Ok(())
+}
+
+/// Records the blob `sha` as the server's commit at the index path `path`, once that commit succeeded: the one blob
+/// served there from now on.
+pub(crate) async fn record_committed(
+    state: &AppState,
+    tenant: &Tenant,
+    path: &str,
+    sha: &str,
+) -> Result<(), ApiError> {
+    let repo_id = tenant.storage_repo_id;
+    let head = state
+        .terms
+        .records()
+        .record_committed(tenant.org_id, repo_id, path, sha)
+        .await?;
+    state
+        .index_trust
+        .heads
+        .insert((repo_id, path.to_owned()), Some(head))
         .await;
     Ok(())
 }
@@ -199,9 +305,9 @@ async fn read_index(state: &AppState, tenant: &Tenant, sha: &str) -> Result<Inde
     IndexFile::parse(text).map_err(|_| ApiError::internal("an index file is corrupt"))
 }
 
-/// A blob the server has no verdict on: vouched for only when the newest commit that changed its path is our storage
-/// App's, and left exactly this blob there. The second check matters because a file's history can leave out a merge
-/// that changed it.
+/// A blob at a path the server has not committed to: vouched for only when the newest commit that changed its path is
+/// our storage App's, and left exactly this blob there. The second check matters because a file's history can leave out
+/// a merge that changed it.
 async fn judge_by_history(
     state: &AppState,
     tenant: &Tenant,
@@ -232,4 +338,81 @@ async fn judge_by_history(
         "an index file was changed outside the registry, so it is not served"
     );
     Ok(IndexBlobSource::Refused)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use IndexBlobSource::{History, Refused, Written};
+
+    fn head(blob: Option<&str>, source: IndexBlobSource, pending: Option<&str>) -> IndexHead {
+        IndexHead {
+            blob_sha: blob.map(str::to_owned),
+            source,
+            pending_sha: pending.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_blob_is_served_only_as_the_registry_last_wrote_it() {
+        // (the path's row, the blob found there, the verdict)
+        for (row, current, expected) in [
+            (None, "a", Verdict::Judge),
+            (Some(head(Some("a"), Written, None)), "a", Verdict::Serve),
+            (Some(head(Some("a"), History, None)), "a", Verdict::Serve),
+            (Some(head(Some("a"), Refused, None)), "a", Verdict::Refuse),
+            (
+                Some(head(Some("a"), Written, Some("b"))),
+                "b",
+                Verdict::Promote,
+            ),
+            (Some(head(None, Refused, Some("b"))), "b", Verdict::Promote),
+            (
+                Some(head(Some("a"), Refused, Some("b"))),
+                "b",
+                Verdict::Promote,
+            ),
+            (Some(head(Some("a"), Refused, None)), "b", Verdict::Judge),
+            (Some(head(None, Refused, Some("b"))), "c", Verdict::Judge),
+            // An earlier blob the server wrote, or a commit it started and then replaced, is any other blob.
+            (Some(head(Some("a"), Written, None)), "b", Verdict::Refuse),
+            (
+                Some(head(Some("a"), Written, Some("b"))),
+                "c",
+                Verdict::Refuse,
+            ),
+            (Some(head(Some("a"), History, None)), "b", Verdict::Refuse),
+        ] {
+            assert_eq!(
+                verdict(row.as_ref(), current),
+                expected,
+                "{row:?} {current}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_last_write_or_the_pending_one_is_ever_served() {
+        let shas = [None, Some("a"), Some("b")];
+        for blob in shas {
+            for pending in shas {
+                for source in [Written, History, Refused] {
+                    let row = head(blob, source, pending);
+                    for current in ["a", "b", "c"] {
+                        let at_head = blob == Some(current) && source != Refused;
+                        let pending = pending == Some(current);
+                        let served = matches!(
+                            verdict(Some(&row), current),
+                            Verdict::Serve | Verdict::Promote
+                        );
+                        assert_eq!(served, at_head || pending, "{row:?} {current}");
+                        // History is asked only where nothing was committed or vouched for.
+                        if verdict(Some(&row), current) == Verdict::Judge {
+                            assert_eq!(source, Refused, "{row:?} {current}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
