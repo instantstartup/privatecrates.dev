@@ -408,9 +408,6 @@ impl Resolver<'_> {
             .users
             .entry(key)
             .or_try_insert_with(async {
-                self.cache
-                    .admit_new_token(&key.0, self.tenant.org_id)
-                    .await?;
                 let lookup = async {
                     let user = self.gh.user(token).await?;
                     let repos = self
@@ -426,12 +423,7 @@ impl Resolver<'_> {
                             .collect(),
                     }))
                 };
-                let cached = match lookup.await {
-                    Ok(access) => Ok(access),
-                    Err(e) => Err(denial(e)?),
-                };
-                self.cache.new_tokens.checked(key.0, answer(&cached)).await;
-                Ok::<_, ApiError>(cached)
+                self.check_new_token(key.0, lookup).await
             })
             .await
             .map_err(Arc::unwrap_or_clone)?;
@@ -439,6 +431,25 @@ impl Resolver<'_> {
             self.cache.index_user(key, entry.value()).await;
         }
         entry.into_value().map_err(Into::into)
+    }
+
+    /// Asks GitHub about a token not cached, through `lookup`, once the new-token limits admit it
+    /// ([`PermissionCache::admit_new_token`]), and records GitHub's answer so that a token it accepted is known
+    /// next time. Every lookup of a token not cached goes through here, so none reaches GitHub past the limits.
+    async fn check_new_token<T>(
+        &self,
+        hash: [u8; 32],
+        lookup: impl Future<Output = Result<T, GitHubError>>,
+    ) -> Result<Cached<T>, ApiError> {
+        self.cache
+            .admit_new_token(&hash, self.tenant.org_id)
+            .await?;
+        let cached = match lookup.await {
+            Ok(value) => Ok(value),
+            Err(e) => Err(denial(e)?),
+        };
+        self.cache.new_tokens.checked(hash, answer(&cached)).await;
+        Ok(cached)
     }
 
     /// For a non-App GitHub token: whether it can read a repository, and if so whether it can push.
@@ -452,15 +463,13 @@ impl Resolver<'_> {
         self.cache
             .repos
             .try_get_with(key, async {
-                self.cache
-                    .admit_new_token(&hash, self.tenant.org_id)
-                    .await?;
-                let cached = match self.gh.repository_by_id(token, repository_id).await {
-                    Ok(repo) => Ok(repo.map(|r| r.permissions.is_some_and(|p| p.push || p.admin))),
-                    Err(e) => Err(denial(e)?),
+                let lookup = async {
+                    let repo = self.gh.repository_by_id(token, repository_id).await?;
+                    Ok::<_, GitHubError>(
+                        repo.map(|r| r.permissions.is_some_and(|p| p.push || p.admin)),
+                    )
                 };
-                self.cache.new_tokens.checked(hash, answer(&cached)).await;
-                Ok::<_, ApiError>(cached)
+                self.check_new_token(hash, lookup).await
             })
             .await
             .map_err(Arc::unwrap_or_clone)?
@@ -684,10 +693,11 @@ impl Resolver<'_> {
         self.cache
             .logins
             .try_get_with(hash, async {
-                Ok::<_, ApiError>(match self.gh.user(token).await {
-                    Ok(user) => Ok((user.id, user.login)),
-                    Err(e) => Err(denial(e)?),
-                })
+                let lookup = async {
+                    let user = self.gh.user(token).await?;
+                    Ok::<_, GitHubError>((user.id, user.login))
+                };
+                self.check_new_token(hash, lookup).await
             })
             .await
             .map_err(Arc::unwrap_or_clone)?

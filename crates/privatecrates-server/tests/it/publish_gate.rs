@@ -90,6 +90,35 @@ async fn publish_with_an_unknown_token_is_refused_before_its_body_is_read() {
     assert!(!answer.polled, "the body was read");
 }
 
+/// Looking up who a new GitHub token belongs to is a check of a new token like any other: past the limit it is
+/// refused without asking GitHub.
+#[tokio::test]
+async fn identifying_a_publisher_counts_against_the_new_token_limit() {
+    let (h, discovered) = Harness::start_prepared(|_, config| {
+        config.new_tokens.burst = 1;
+    })
+    .await;
+    discovered.unwrap();
+    let first = publish_watched(&h, Some("ghp_unknown0001"), 16, None).await;
+    assert_eq!(first.status, StatusCode::UNAUTHORIZED, "{}", first.code);
+
+    h.fake.clear_calls();
+    let second = publish_watched(&h, Some("ghp_unknown0002"), 16, None).await;
+    assert_eq!(
+        second.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        second.code
+    );
+    assert_eq!(second.code, "auth::too_many_new_tokens");
+    let calls = h.fake.calls();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("GET /user")),
+        "{calls:?}"
+    );
+    assert!(!second.polled, "the body was read");
+}
+
 #[tokio::test]
 async fn publish_past_the_cap_by_content_length_is_refused_unread() {
     let h = Harness::start().await;
