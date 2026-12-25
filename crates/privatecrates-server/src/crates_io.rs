@@ -6,7 +6,7 @@ use serde::Deserialize;
 use tokio::{sync::Mutex, time::Instant};
 use url::Url;
 
-use crate::http_error::HttpError;
+use crate::{error::CONTACT_EMAIL, http_error::HttpError};
 
 /// crates.io's data access policy asks for at most one request per second.
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
@@ -46,7 +46,9 @@ impl CratesIo {
         Self {
             // crates.io's crawler policy asks for an identifying User-Agent.
             http: reqwest::Client::builder()
-                .user_agent("privatecrates (https://privatecrates.dev; support@privatecrates.dev)")
+                .user_agent(format!(
+                    "privatecrates (https://privatecrates.dev; {CONTACT_EMAIL})"
+                ))
                 .timeout(Duration::from_secs(10))
                 .build()
                 .expect("a basic HTTP client builds"),

@@ -21,6 +21,9 @@ use crate::{
     tenant::{DiscoveryError, NotDiscovered, RefreshError},
 };
 
+/// The inbox the launch checklist watches: the one address every message of the server names.
+pub const CONTACT_EMAIL: &str = "contact@privatecrates.dev";
+
 /// Clone, so that every request waiting on one cache fill gets its error: the sources that are not Clone are shared.
 #[derive(Debug, Clone, Error, Diagnostic)]
 pub enum ApiError {
@@ -644,8 +647,9 @@ pub enum ApiError {
     },
 
     #[error(
-        "new registries are paused for now; existing registries are unaffected. Write to \
-         support@privatecrates.dev to be told when they open"
+        "new registries are paused for now; existing registries are unaffected. Write to {} to be told when \
+         they open",
+        CONTACT_EMAIL
     )]
     #[diagnostic(code(account::new_registries_paused))]
     #[http_status(403)]
@@ -964,6 +968,15 @@ mod tests {
             "this registry needs a token; see https://acme.privatecrates.dev/login"
         );
         assert_eq!(body["errors"][0]["code"], "auth::token_required");
+    }
+
+    #[test]
+    fn the_paused_message_names_the_contact_address() {
+        assert!(
+            ApiError::NewRegistriesPaused
+                .to_string()
+                .contains(CONTACT_EMAIL)
+        );
     }
 
     #[test]
