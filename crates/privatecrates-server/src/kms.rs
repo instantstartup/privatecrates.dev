@@ -23,8 +23,31 @@ const TOKEN_MARGIN_SECS: u64 = 5 * 60;
 /// The longest an access token from Google lasts.
 const TOKEN_MAX_SECS: u64 = 3600;
 
+/// The words of a key version's name, a key's being the first four.
+const NAME_WORDS: [&str; 5] = [
+    "projects",
+    "locations",
+    "keyRings",
+    "cryptoKeys",
+    "cryptoKeyVersions",
+];
+
+/// Whether `name` is `words` each followed by a value, all joined by `/`, each value letters, digits, `-` or `_`:
+/// so the name is a URL path as it stands.
+fn has_shape(name: &str, words: &[&str]) -> bool {
+    let segments: Vec<&str> = name.split('/').collect();
+    segments.len() == 2 * words.len()
+        && segments.chunks(2).zip(words).all(|(pair, word)| {
+            pair[0] == *word
+                && !pair[1].is_empty()
+                && pair[1]
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+
 /// A Cloud KMS key version's full name, `projects/P/locations/L/keyRings/R/cryptoKeys/K/cryptoKeyVersions/N`, its
-/// shape checked: each value is letters, digits, `-` or `_`, so the name is a URL path as it stands.
+/// shape checked: what signs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KmsKeyVersion(String);
 
@@ -33,23 +56,25 @@ impl KmsKeyVersion {
 
     /// The name, if it has [`Self::SHAPE`].
     pub fn parse(name: &str) -> Option<Self> {
-        const WORDS: [&str; 5] = [
-            "projects",
-            "locations",
-            "keyRings",
-            "cryptoKeys",
-            "cryptoKeyVersions",
-        ];
-        let segments: Vec<&str> = name.split('/').collect();
-        let shaped = segments.len() == 2 * WORDS.len()
-            && segments.chunks(2).zip(WORDS).all(|(pair, word)| {
-                pair[0] == word
-                    && !pair[1].is_empty()
-                    && pair[1]
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            });
-        shaped.then(|| Self(name.to_owned()))
+        has_shape(name, &NAME_WORDS).then(|| Self(name.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A Cloud KMS key's full name, `projects/P/locations/L/keyRings/R/cryptoKeys/K`, its shape checked: what decrypts,
+/// with whichever of its versions encrypted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KmsKey(String);
+
+impl KmsKey {
+    pub const SHAPE: &str = "projects/…/locations/…/keyRings/…/cryptoKeys/…";
+
+    /// The name, if it has [`Self::SHAPE`].
+    pub fn parse(name: &str) -> Option<Self> {
+        has_shape(name, &NAME_WORDS[..4]).then(|| Self(name.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -319,9 +344,25 @@ mod tests {
     }
 
     #[test]
-    fn kms_key_version_checks_its_shape() {
-        let good = "projects/p-1/locations/europe-west1/keyRings/apps/cryptoKeys/reader_app/cryptoKeyVersions/3";
-        assert_eq!(KmsKeyVersion::parse(good).unwrap().as_str(), good);
+    fn key_names_have_their_shape() {
+        let version = "projects/p-1/locations/europe-west1/keyRings/apps/cryptoKeys/reader_app/cryptoKeyVersions/3";
+        let key = "projects/p-1/locations/europe-west1/keyRings/session/cryptoKeys/session_key";
+        assert_eq!(KmsKeyVersion::parse(version).unwrap().as_str(), version);
+        assert_eq!(KmsKey::parse(key).unwrap().as_str(), key);
+        assert_eq!(KmsKeyVersion::parse(key), None, "a key is not a version");
+        assert_eq!(KmsKey::parse(version), None, "a version is not a key");
+        for broken in [
+            "",
+            "projects/p/locations/l/keyRings/r",
+            "projects/p/locations/l/keyRings/r/cryptoKeys",
+            "projects/p/locations/l/keyRings/r/cryptoKey/k",
+            "projects/p/locations/l/keyRings//cryptoKeys/k",
+            "projects/p/locations/l/keyRings/r/cryptoKeys/k/",
+            "projects/p/locations/l/keyRings/r/cryptoKeys/k:decrypt",
+            "projects/p/locations/l/keyRings/r/cryptoKeys/..",
+        ] {
+            assert_eq!(KmsKey::parse(broken), None, "{broken}");
+        }
         for broken in [
             "",
             // a segment missing
