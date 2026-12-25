@@ -57,4 +57,9 @@ When an update makes `pnpm run lint` fail on formatting, the same kind of step i
 run (on one named file, which it wrote back): it is also the way to fix any `prettier --check` failure in `website`.
 The update and overrides steps have not been run yet: the first lane to run one notes here that it works.
 
+pnpm itself is pinned by `packageManager` in each `package.json`, as `pnpm@<version>+sha512.<hex>`; corepack refuses
+a download whose hash differs. Bump the version and the hash together, in `website` and `status` alike: the hex is
+the npm registry's `dist.integrity` for that version (`npm view pnpm@<version> dist.integrity`), base64 decoded to
+hex.
+
 The repository is public: the step, the commits and the pull request name the package and versions, not why.

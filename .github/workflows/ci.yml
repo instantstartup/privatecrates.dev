@@ -94,6 +94,8 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Both installs below: --version and --locked fix the tool and its dependencies; cargo checks each download
+      # against the crates.io index's checksum.
       - run: cargo install cargo-deny --version 0.20.2 --locked
       - run: cargo deny --locked check
       - name: The server's workspace too

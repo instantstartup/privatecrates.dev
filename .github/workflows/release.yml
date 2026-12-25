@@ -76,6 +76,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-09
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+      # --version and --locked fix the tool and its dependencies; cargo checks each download against the crates.io
+      # index's checksum.
       - run: cargo install cargo-about --version 0.9.2 --locked --features cli
       # One file per binary, covering every target in about.toml: each crate compiled in, its licence and any NOTICE.
       - run: |
