@@ -6,7 +6,7 @@
 //! names its content.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, RwLock},
     time::Duration,
 };
@@ -19,6 +19,7 @@ use privatecrates_common::{
     settings::{CiRead, NameClash, Settings, parse_settings},
     storage_file::{Line, StorageFile, StorageFileError, parse_storage_toml},
 };
+use time::OffsetDateTime;
 use tokio::sync::{Mutex, watch};
 
 use crate::github::{AppKind, Conditional, GitHub, GitHubError, Repo};
@@ -597,9 +598,10 @@ impl Tenants {
         gh: &GitHub,
         blobs: &BlobCache,
         records: &dyn Records,
+        now: OffsetDateTime,
     ) -> Result<Discovered, DiscoveryError> {
         let _one_at_a_time = self.discovering.lock().await;
-        match self.assign(gh, blobs, records).await {
+        match self.assign(gh, blobs, records, now).await {
             Ok(Assigned {
                 served, holders, ..
             }) => {
@@ -618,15 +620,26 @@ impl Tenants {
         }
     }
 
-    /// Finds the tenants and which one serves each slug, recording the holders that change before any is served.
+    /// Finds the tenants and which one serves each slug, recording the holders that change before any is served: those
+    /// that stopped or started using PrivateCrates, the names freed 6 years after their holders stopped, then the
+    /// names that change hands. A crash between the two writes leaves the first, and the next discovery does the rest.
     async fn assign(
         &self,
         gh: &GitHub,
         blobs: &BlobCache,
         records: &dyn Records,
+        now: OffsetDateTime,
     ) -> Result<Assigned, DiscoveryError> {
         let holders = records.slug_holders().await?;
-        let claimants = self.find(gh, blobs).await?;
+        let (claimants, present) = self.find(gh, blobs).await?;
+        let lapse = slugs::lapse(&holders, &present, now);
+        if !lapse.is_empty() {
+            records.record_lapse(&lapse, now).await?;
+            if !lapse.freed.is_empty() {
+                log::info!(freed = lapse.freed.len(); "registry names freed 6 years after their holders stopped using PrivateCrates");
+            }
+        }
+        let holders = slugs::kept(holders, &lapse.freed);
         let assigned = slugs::assign_slugs(&holders, claimants);
         if !assigned.changes.is_empty() {
             records.set_slug_holders(&assigned.changes).await?;
@@ -660,18 +673,26 @@ impl Tenants {
 
     /// The tenants our Apps' installations make, each claiming the slug its settings name. An organisation is a tenant
     /// when it has installed both Apps, the storage App on exactly one repository with a valid settings file; one
-    /// whose load fails stays the tenant it was at the last discovery, if it was one.
-    async fn find(&self, gh: &GitHub, blobs: &BlobCache) -> Result<Vec<Claimant>, GitHubError> {
-        let readers: HashMap<u64, u64> = gh
-            .installations(AppKind::Reader)
-            .await?
+    /// whose load fails stays the tenant it was at the last discovery, if it was one. Also answers the accounts that
+    /// have installed either App, suspended or not: those still using PrivateCrates.
+    async fn find(
+        &self,
+        gh: &GitHub,
+        blobs: &BlobCache,
+    ) -> Result<(Vec<Claimant>, HashSet<u64>), GitHubError> {
+        let reader_installations = gh.installations(AppKind::Reader).await?;
+        let storage_installations = gh.installations(AppKind::Storage).await?;
+        let present: HashSet<u64> = reader_installations
+            .iter()
+            .chain(&storage_installations)
+            .map(|i| i.account.id)
+            .collect();
+        let readers: HashMap<u64, u64> = reader_installations
             .into_iter()
             .filter(|i| i.suspended_at.is_none())
             .map(|i| (i.account.id, i.id))
             .collect();
-        let candidates: Vec<_> = gh
-            .installations(AppKind::Storage)
-            .await?
+        let candidates: Vec<_> = storage_installations
             .into_iter()
             .filter(|i| i.suspended_at.is_none())
             .filter_map(|storage| Some((*readers.get(&storage.account.id)?, storage)))
@@ -733,7 +754,7 @@ impl Tenants {
                 }
             }
         }
-        Ok(claimants)
+        Ok((claimants, present))
     }
 
     /// Adds a tenant, making tenants known if they were not.

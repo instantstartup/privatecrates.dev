@@ -10,7 +10,11 @@ use std::{
 use time::OffsetDateTime;
 
 use super::Tenant;
-use crate::records::HolderChange;
+use crate::records::{Holder, HolderChange, Lapse};
+
+/// How many calendar years a registry name stays held after its holder stops using PrivateCrates (SPEC §10.1): then
+/// the holder's record is deleted and the name is free.
+const KEPT_AFTER_LEAVING_YEARS: i32 = 6;
 
 /// An organisation that loaded, naming the slug in its settings, with when it installed the storage App.
 pub(super) struct Claimant {
@@ -112,6 +116,58 @@ pub(super) fn assign_slugs(holders: &HashMap<String, u64>, claimants: Vec<Claima
     }
 }
 
+/// How the `holders`' use of PrivateCrates changed at `now`, given the organisations that have installed either App,
+/// suspended or not (`present`):
+/// - a holder that has left and is present again came back;
+/// - a holder that is not present and had not left leaves now;
+/// - a holder that left [`KEPT_AFTER_LEAVING_YEARS`] or more ago, and is still not present, is freed.
+///
+/// Each list is sorted by organisation ID.
+pub(super) fn lapse(
+    holders: &HashMap<String, Holder>,
+    present: &HashSet<u64>,
+    now: OffsetDateTime,
+) -> Lapse {
+    let mut lapse = Lapse::default();
+    for holder in holders.values() {
+        let org_id = holder.org_id;
+        match (present.contains(&org_id), holder.left_at) {
+            (true, Some(_)) => lapse.back.push(org_id),
+            (true, None) => {}
+            (false, None) => lapse.left.push(org_id),
+            (false, Some(left_at)) => {
+                if freed_at(left_at).is_some_and(|freed| now >= freed) {
+                    lapse.freed.push(org_id);
+                }
+            }
+        }
+    }
+    lapse.left.sort_unstable();
+    lapse.back.sort_unstable();
+    lapse.freed.sort_unstable();
+    lapse
+}
+
+/// The organisation holding each slug once `freed` (sorted) are deleted.
+pub(super) fn kept(holders: HashMap<String, Holder>, freed: &[u64]) -> HashMap<String, u64> {
+    holders
+        .into_iter()
+        .filter(|(_, holder)| freed.binary_search(&holder.org_id).is_err())
+        .map(|(slug, holder)| (slug, holder.org_id))
+        .collect()
+}
+
+/// When a holder that left at `left_at` is freed: the same time of day, [`KEPT_AFTER_LEAVING_YEARS`] calendar years
+/// on, 29 February becoming 28 February in a year without it. `None` when that is past the last date `time` can hold,
+/// which never comes.
+fn freed_at(left_at: OffsetDateTime) -> Option<OffsetDateTime> {
+    let date = left_at.date();
+    let year = date.year().checked_add(KEPT_AFTER_LEAVING_YEARS)?;
+    let day = date.day().min(date.month().length(year));
+    let freed = time::Date::from_calendar_date(year, date.month(), day).ok()?;
+    Some(left_at.replace_date(freed))
+}
+
 /// Serves `slug` to `winner`, one of `claimants`, refusing the others.
 fn serve(
     served: &mut HashMap<String, Arc<Tenant>>,
@@ -139,6 +195,110 @@ fn refuse(claimants: &[Claimant], holder: u64) {
 mod tests {
     use super::*;
     use crate::tenant::tests::tenant;
+    use time::macros::datetime;
+
+    fn holder(org_id: u64, left_at: Option<OffsetDateTime>) -> Holder {
+        Holder { org_id, left_at }
+    }
+
+    #[test]
+    fn holder_who_leaves_is_kept_six_years_then_freed() {
+        let left = datetime!(2026-03-10 12:00 UTC);
+        let nobody = HashSet::new();
+        let using = HashMap::from([
+            ("c".to_owned(), holder(3, None)),
+            ("a".to_owned(), holder(1, None)),
+            ("b".to_owned(), holder(2, None)),
+        ]);
+        assert_eq!(
+            lapse(&using, &nobody, left),
+            Lapse {
+                left: vec![1, 2, 3],
+                ..Lapse::default()
+            }
+        );
+
+        let gone = HashMap::from([("acme".to_owned(), holder(1, Some(left)))]);
+        let claim = || vec![claimant(&(2, "acme", 0, 20))];
+        // While the 6 years run nothing changes, and nobody else is served the name.
+        let day_before = datetime!(2032-03-09 12:00 UTC);
+        let kept_lapse = lapse(&gone, &nobody, day_before);
+        assert_eq!(kept_lapse, Lapse::default());
+        let assigned = assign_slugs(&kept(gone.clone(), &kept_lapse.freed), claim());
+        assert!(assigned.served.is_empty());
+        assert_eq!(assigned.holders, HashMap::from([("acme".to_owned(), 1)]));
+
+        // At 6 years the record is freed, and another organisation naming the name gets it.
+        let six_years = datetime!(2032-03-10 12:00 UTC);
+        let freed = lapse(&gone, &nobody, six_years);
+        assert_eq!(
+            freed,
+            Lapse {
+                freed: vec![1],
+                ..Lapse::default()
+            }
+        );
+        let assigned = assign_slugs(&kept(gone, &freed.freed), claim());
+        assert_eq!(assigned.served["acme"].org_id, 2);
+        assert_eq!(assigned.holders, HashMap::from([("acme".to_owned(), 2)]));
+    }
+
+    #[test]
+    fn holder_who_returns_is_cleared() {
+        let left = datetime!(2026-03-10 12:00 UTC);
+        let gone = HashMap::from([("acme".to_owned(), holder(1, Some(left)))]);
+        // Even past the 6 years: a holder back before the discovery that would free it keeps its name.
+        for now in [
+            datetime!(2027-03-10 12:00 UTC),
+            datetime!(2033-03-10 12:00 UTC),
+        ] {
+            assert_eq!(
+                lapse(&gone, &HashSet::from([1]), now),
+                Lapse {
+                    back: vec![1],
+                    ..Lapse::default()
+                },
+                "{now}"
+            );
+        }
+    }
+
+    #[test]
+    fn present_holder_is_never_freed() {
+        let now = datetime!(2126-03-10 12:00 UTC);
+        let present = HashSet::from([1]);
+        for left_at in [
+            None,
+            Some(datetime!(2026-03-10 12:00 UTC)),
+            Some(datetime!(1990-01-01 0:00 UTC)),
+        ] {
+            let holders = HashMap::from([("acme".to_owned(), holder(1, left_at))]);
+            let found = lapse(&holders, &present, now);
+            assert!(found.freed.is_empty(), "{left_at:?}");
+            assert!(found.left.is_empty(), "{left_at:?}");
+        }
+    }
+
+    #[test]
+    fn freed_at_handles_29_february() {
+        let cases = [
+            (
+                datetime!(2028-02-29 10:30 UTC),
+                datetime!(2034-02-28 10:30 UTC),
+            ),
+            (
+                datetime!(2026-03-10 12:00 UTC),
+                datetime!(2032-03-10 12:00 UTC),
+            ),
+            (
+                datetime!(2026-02-28 0:00 UTC),
+                datetime!(2032-02-28 0:00 UTC),
+            ),
+        ];
+        for (left_at, freed) in cases {
+            assert_eq!(freed_at(left_at), Some(freed), "{left_at}");
+        }
+    }
 
     /// A claimant: its organisation ID, the slug its settings name, how many seconds after the first installation it
     /// installed the storage App, and its installation ID.

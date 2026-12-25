@@ -21,12 +21,12 @@
 	},
 	{
 		"table": "slug_holders",
-		"what": "which organisation holds each registry name, and since when",
+		"what": "which organisation holds each registry name, since when, and when it stopped using PrivateCrates",
 		"short": "which organisation holds each registry name",
 		"title": "Registry names",
-		"detail": "When an organisation’s settings ask for a registry name no other organisation holds, we record its GitHub account ID as the name’s holder, and since when, so that no other organisation is served under that name.",
+		"detail": "When an organisation’s settings ask for a registry name no other organisation holds, we record its GitHub account ID as the name’s holder, and since when, so that no other organisation is served under that name. When it stops using PrivateCrates (it has installed neither of our GitHub Apps), we record when.",
 		"personal": "the GitHub ID of the account holding a registry name (a person’s own ID for a personal account)",
-		"kept": "for as long as the organisation holds the name, including after it stops using PrivateCrates; when it moves to another name, the record moves with it and the old name is free",
-		"onDeletionRequest": "We keep the record of which organisation holds a registry name on the basis of our legitimate interest: while an organisation holds a name, no other organisation is served under it, so builds that point at the name keep trusting the right holder. It is kept for that reason even after a deletion request, for as long as the organisation holds the name."
+		"kept": "for as long as the organisation holds the name, then for 6 years after it stops using PrivateCrates, when the record is deleted and the name is free; when it moves to another name, the record moves with it and the old name is free",
+		"onDeletionRequest": "While an organisation uses PrivateCrates, the record of the registry name it holds is needed to serve it under that name. Once it has stopped, its holder may ask us to delete the record before the 6 years end; the name is then free, and another organisation may take it."
 	}
 ]

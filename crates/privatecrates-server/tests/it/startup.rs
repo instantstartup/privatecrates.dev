@@ -6,7 +6,7 @@ use crate::common::Harness;
 use async_trait::async_trait;
 use privatecrates_server::{
     github::APP_CALL_CONCURRENCY,
-    records::{Acceptance, Accepted, HolderChange, Memory, Records, RecordsError},
+    records::{Acceptance, Accepted, Holder, HolderChange, Lapse, Memory, Records, RecordsError},
     tenant::{DiscoveryError, NotDiscovered, Tenants},
 };
 use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID};
@@ -21,6 +21,7 @@ use std::{
     task::Poll,
     time::Duration,
 };
+use time::{OffsetDateTime, macros::datetime};
 use tokio::time::timeout;
 
 /// Organisations loaded: several times both bounds, so that either one held too wide shows.
@@ -105,8 +106,19 @@ async fn an_organisation_whose_settings_turn_invalid_stops_serving_and_keeps_its
     assert!(h.state.tenants.by_org(h.org.id).unwrap().is_none());
     assert_eq!(serving(&h.state.tenants, "acme"), None);
     assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
-    let holders = h.state.terms.records().slug_holders().await.unwrap();
+    let holders = holder_orgs(h.state.terms.records()).await;
     assert_eq!(holders.get("acme"), Some(&h.org.id));
+}
+
+/// Which organisation holds each registry name in `records`.
+async fn holder_orgs(records: &dyn Records) -> HashMap<String, u64> {
+    records
+        .slug_holders()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(slug, holder)| (slug, holder.org_id))
+        .collect()
 }
 
 #[tokio::test]
@@ -136,7 +148,7 @@ async fn an_organisation_that_suspends_either_app_stops_serving_and_keeps_its_na
             h.state.tenants.by_org(globex.id).unwrap().is_none(),
             "App {app}: globex took the suspended holder's name"
         );
-        let holders = h.state.terms.records().slug_holders().await.unwrap();
+        let holders = holder_orgs(h.state.terms.records()).await;
         assert_eq!(
             holders.get("acme"),
             Some(&h.org.id),
@@ -154,10 +166,55 @@ fn serving(tenants: &Tenants, slug: &str) -> Option<u64> {
 async fn restarted(h: &Harness, records: &dyn Records) -> Tenants {
     let tenants = Tenants::default();
     tenants
-        .discover(&h.state.gh, &h.state.blobs, records)
+        .discover(
+            &h.state.gh,
+            &h.state.blobs,
+            records,
+            OffsetDateTime::now_utc(),
+        )
         .await
         .unwrap();
     tenants
+}
+
+#[tokio::test]
+async fn a_name_is_freed_six_years_after_its_holder_stops_using_privatecrates() {
+    let h = Harness::start().await;
+    let globex = h.fake.add_org("globex", "acme");
+    let records = h.state.terms.records();
+    let discover_at = |now| {
+        h.state
+            .tenants
+            .discover(&h.state.gh, &h.state.blobs, records, now)
+    };
+    let left_at = datetime!(2026-03-10 12:00 UTC);
+    discover_at(left_at - time::Duration::days(1))
+        .await
+        .unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(h.org.id));
+
+    h.fake.uninstall_app(&h.org, READER_APP_ID);
+    h.fake.uninstall_app(&h.org, STORAGE_APP_ID);
+    discover_at(left_at).await.unwrap();
+    assert_eq!(
+        records.slug_holders().await.unwrap()["acme"].left_at,
+        Some(left_at)
+    );
+
+    discover_at(datetime!(2032-03-09 12:00 UTC)).await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), None);
+    assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
+    assert_eq!(
+        records.slug_holders().await.unwrap()["acme"].left_at,
+        Some(left_at)
+    );
+
+    discover_at(datetime!(2032-03-10 12:00 UTC)).await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(globex.id));
+    assert_eq!(
+        holder_orgs(records).await,
+        HashMap::from([("acme".to_owned(), globex.id)])
+    );
 }
 
 fn settings(slug: &str) -> String {
@@ -183,7 +240,7 @@ async fn a_recorded_holder_keeps_its_name_across_a_restart() {
     assert!(tenants.by_org(h.org.id).unwrap().is_none());
     // acme still holds its own name, which nobody else may take while its settings name another.
     assert_eq!(serving(&tenants, "acme"), None);
-    let holders = h.state.terms.records().slug_holders().await.unwrap();
+    let holders = holder_orgs(h.state.terms.records()).await;
     assert_eq!(holders.get("acme"), Some(&h.org.id));
 }
 
@@ -200,7 +257,7 @@ async fn a_name_nobody_holds_goes_to_the_first_installation_also_after_its_recor
     let tenants = restarted(&h, &lost).await;
     assert_eq!(serving(&tenants, "acme"), Some(h.org.id));
     assert_eq!(
-        lost.slug_holders().await.unwrap(),
+        holder_orgs(&lost).await,
         HashMap::from([("acme".to_owned(), h.org.id)])
     );
 }
@@ -237,11 +294,12 @@ async fn a_discovery_started_during_another_records_the_later_state() {
         records: h.state.terms.records(),
         read: AtomicBool::new(false),
     };
-    let mut second = pin!(
-        h.state
-            .tenants
-            .discover(&h.state.gh, &h.state.blobs, &records)
-    );
+    let mut second = pin!(h.state.tenants.discover(
+        &h.state.gh,
+        &h.state.blobs,
+        &records,
+        OffsetDateTime::now_utc()
+    ));
     // One poll takes the second discovery as far as it goes without waiting: to its first read of the records,
     // unless it waits for the first discovery to end.
     let polled = poll_fn(|cx| Poll::Ready(second.as_mut().poll(cx))).await;
@@ -285,13 +343,17 @@ impl Records for Watched<'_> {
         Err(unreachable())
     }
 
-    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError> {
+    async fn slug_holders(&self) -> Result<HashMap<String, Holder>, RecordsError> {
         self.read.store(true, Ordering::SeqCst);
         self.records.slug_holders().await
     }
 
     async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError> {
         self.records.set_slug_holders(changes).await
+    }
+
+    async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError> {
+        self.records.record_lapse(lapse, now).await
     }
 }
 
@@ -324,11 +386,15 @@ impl Records for Unreachable {
         Err(unreachable())
     }
 
-    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError> {
+    async fn slug_holders(&self) -> Result<HashMap<String, Holder>, RecordsError> {
         Err(unreachable())
     }
 
     async fn set_slug_holders(&self, _: &[HolderChange]) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_lapse(&self, _: &Lapse, _: OffsetDateTime) -> Result<(), RecordsError> {
         Err(unreachable())
     }
 }
@@ -347,7 +413,12 @@ async fn while_the_records_are_unreachable_discovery_fails_and_no_name_changes_h
     let failed = h
         .state
         .tenants
-        .discover(&h.state.gh, &h.state.blobs, &Unreachable)
+        .discover(
+            &h.state.gh,
+            &h.state.blobs,
+            &Unreachable,
+            OffsetDateTime::now_utc(),
+        )
         .await;
     assert!(
         matches!(failed, Err(DiscoveryError::Records { .. })),
@@ -358,14 +429,19 @@ async fn while_the_records_are_unreachable_discovery_fails_and_no_name_changes_h
     assert_eq!(kept.slug, "acme");
     assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
     assert_eq!(
-        h.state.terms.records().slug_holders().await.unwrap(),
+        holder_orgs(h.state.terms.records()).await,
         HashMap::from([("acme".to_owned(), h.org.id)])
     );
 
     // A server starting while they are unreachable knows no tenants, rather than guessing who holds a name.
     let tenants = Tenants::default();
     let failed = tenants
-        .discover(&h.state.gh, &h.state.blobs, &Unreachable)
+        .discover(
+            &h.state.gh,
+            &h.state.blobs,
+            &Unreachable,
+            OffsetDateTime::now_utc(),
+        )
         .await;
     assert!(matches!(failed, Err(DiscoveryError::Records { .. })));
     assert_eq!(tenants.status(), Err(NotDiscovered::Failed));

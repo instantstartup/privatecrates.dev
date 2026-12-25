@@ -5,8 +5,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use privatecrates_server::records::{
-    Acceptance, HolderChange, Postgres, Records, RecordsError, Via,
+    Acceptance, HolderChange, Lapse, Postgres, Records, RecordsError, Via,
 };
+use time::macros::datetime;
 
 fn database() -> Postgres {
     let url = std::env::var("DATABASE_URL").expect("DATABASE_URL is set for these tests");
@@ -157,7 +158,7 @@ async fn slug_holders_are_set_moved_and_never_shared() {
         async move {
             let holders = db.slug_holders().await.unwrap();
             for (slug, org_id) in pairs {
-                assert_eq!(holders.get(&slug), Some(&org_id), "{slug}");
+                assert_eq!(holders.get(&slug).map(|h| h.org_id), Some(org_id), "{slug}");
             }
         }
     };
@@ -188,4 +189,50 @@ async fn slug_holders_are_set_moved_and_never_shared() {
             .unwrap()
             .contains_key(&slug("initech"))
     );
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn lapse_marks_clears_and_frees() {
+    let db = database();
+    db.migrate().await.unwrap();
+    let org = fresh_org_id();
+    let (a, b, c) = (org, org + 1, org + 2);
+    let slug = |name: &str| format!("{name}-{org}");
+    let hold = |name: &str, org_id| HolderChange {
+        slug: slug(name),
+        org_id,
+    };
+    db.set_slug_holders(&[hold("acme", a), hold("globex", b)])
+        .await
+        .unwrap();
+    let left = datetime!(2026-01-01 0:00 UTC);
+    let later = datetime!(2026-01-02 0:00 UTC);
+    let leaving = |orgs: &[u64]| Lapse {
+        left: orgs.to_vec(),
+        ..Lapse::default()
+    };
+
+    // Leaving again keeps the time it first left.
+    db.record_lapse(&leaving(&[a, b]), left).await.unwrap();
+    db.record_lapse(&leaving(&[a]), later).await.unwrap();
+    let found = db.slug_holders().await.unwrap();
+    assert_eq!(found[&slug("acme")].left_at, Some(left));
+    assert_eq!(found[&slug("globex")].left_at, Some(left));
+
+    let lapse = Lapse {
+        left: Vec::new(),
+        back: vec![b],
+        freed: vec![a],
+    };
+    db.record_lapse(&lapse, later).await.unwrap();
+    db.record_lapse(&lapse, later).await.unwrap();
+    let found = db.slug_holders().await.unwrap();
+    assert!(!found.contains_key(&slug("acme")));
+    assert_eq!(found[&slug("globex")].org_id, b);
+    assert_eq!(found[&slug("globex")].left_at, None);
+
+    // A freed name is another organisation's to take.
+    db.set_slug_holders(&[hold("acme", c)]).await.unwrap();
+    assert_eq!(db.slug_holders().await.unwrap()[&slug("acme")].org_id, c);
 }
