@@ -1,7 +1,8 @@
 // Fails unless three lists of the server's durable tables agree: the tables the server's migrations leave standing,
 // the table in SPEC §10.1 (the one statement of what the server stores durably), and src/lib/durable-records.json,
 // which the website renders. A new table cannot ship without being declared in both. SPEC's "Personal data" and
-// "Kept" cells must also say what the JSON's `personal` and `kept` say, since the legal pages render those.
+// "Kept" cells must also say what the JSON's `personal` and `kept` say, since the legal pages render those, and each
+// entry holding personal data must say why it is kept after a deletion request (`onDeletionRequest`).
 //
 // It also fails on a sentence elsewhere (the website's source, SPEC.md outside §10.1, docs/*.md) that names two of
 // the records together by hand: such a summary falls behind the list when a table is added. Pages render the list
@@ -102,8 +103,9 @@ const CELL_FIX = 'differs from src/lib/durable-records.json; make them the same'
 
 /**
  * One message, sorted, for each of SPEC §10.1's "Personal data" and "Kept" cells (`rows`, from `specRows`) that does
- * not say what durable-records.json's entry (`records`) says, and for each entry lacking a field the pages render.
- * A "Personal data" cell is "yes: " and the entry's `personal`, or begins "no" when that is null. Tables only one
+ * not say what durable-records.json's entry (`records`) says, for each entry lacking a field the pages render, and
+ * for each entry whose `onDeletionRequest` is not a sentence when it holds personal data, or not null when it holds
+ * none. A "Personal data" cell is "yes: " and the entry's `personal`, or begins "no" when that is null. Tables only one
  * side lists are left to `problems`.
  */
 export function cellProblems(rows, records) {
@@ -115,6 +117,15 @@ export function cellProblems(rows, records) {
 					`durable-records: src/lib/durable-records.json's \`${record.table}\` has no \`${field}\`; add it`
 				);
 		}
+		const exception = record.onDeletionRequest;
+		if (typeof record.personal === 'string' && (typeof exception !== 'string' || exception === ''))
+			found.push(
+				`durable-records: \`${record.table}\` holds personal data but has no onDeletionRequest in src/lib/durable-records.json; say why it is kept after a deletion request`
+			);
+		if (record.personal === null && exception !== null)
+			found.push(
+				`durable-records: \`${record.table}\` holds no personal data, so its onDeletionRequest in src/lib/durable-records.json must be null; set it to null`
+			);
 		const row = rows.get(record.table.toLowerCase());
 		if (!row) continue;
 		const personal =

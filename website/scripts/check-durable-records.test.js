@@ -112,7 +112,14 @@ test('a SPEC table without a Kept column fails loudly', () => {
 	assert.throws(() => specRows(spec), /§10.1's table has no column headed "Kept"; add it/);
 });
 
-const record = (table, personal, kept) => ({ table, title: 'T', detail: 'D.', personal, kept });
+const record = (table, personal, kept) => ({
+	table,
+	title: 'T',
+	detail: 'D.',
+	personal,
+	kept,
+	onDeletionRequest: personal === null ? null : 'Kept.'
+});
 const rows = (...entries) => new Map(entries.map(([t, personal, kept]) => [t, { personal, kept }]));
 
 /** Each case: SPEC's rows, the JSON's records, and the problems found. */
@@ -158,11 +165,28 @@ const cellCases = [
 	[
 		'an entry missing the fields the pages render',
 		rows(),
-		[{ table: 'a', personal: null }],
+		[{ table: 'a', personal: null, onDeletionRequest: null }],
 		[
 			"durable-records: src/lib/durable-records.json's `a` has no `detail`; add it",
 			"durable-records: src/lib/durable-records.json's `a` has no `kept`; add it",
 			"durable-records: src/lib/durable-records.json's `a` has no `title`; add it"
+		]
+	],
+	[
+		'personal data without a reason it is kept after a deletion request',
+		rows(),
+		[{ ...record('a', 'an ID', 'ever'), onDeletionRequest: null }, { ...record('b', 'a login', 'ever'), onDeletionRequest: undefined }],
+		[
+			'durable-records: `a` holds personal data but has no onDeletionRequest in src/lib/durable-records.json; say why it is kept after a deletion request',
+			'durable-records: `b` holds personal data but has no onDeletionRequest in src/lib/durable-records.json; say why it is kept after a deletion request'
+		]
+	],
+	[
+		'a reason it is kept where it holds no personal data',
+		rows(),
+		[{ ...record('a', null, 'ever'), onDeletionRequest: 'Kept.' }],
+		[
+			'durable-records: `a` holds no personal data, so its onDeletionRequest in src/lib/durable-records.json must be null; set it to null'
 		]
 	]
 ];
