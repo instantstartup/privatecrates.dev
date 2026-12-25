@@ -1,11 +1,11 @@
-//! The Postgres records (terms acceptances, provenance verdicts, slug holders) against a real database. Ignored by
-//! default: they run with `DATABASE_URL` set, as CI's `postgres` job does
+//! The Postgres records (terms acceptances, provenance verdicts, slug holders, index blobs) against a real database.
+//! Ignored by default: they run with `DATABASE_URL` set, as CI's `postgres` job does
 //! (`cargo test -p privatecrates-server --test records -- --ignored`).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use privatecrates_server::records::{
-    Acceptance, HolderChange, Lapse, Postgres, Records, RecordsError, Via,
+    Acceptance, HolderChange, IndexBlobSource, Lapse, Postgres, Records, RecordsError, Via,
 };
 use time::macros::datetime;
 
@@ -235,4 +235,92 @@ async fn lapse_marks_clears_and_frees() {
     // A freed name is another organisation's to take.
     db.set_slug_holders(&[hold("acme", c)]).await.unwrap();
     assert_eq!(db.slug_holders().await.unwrap()[&slug("acme")].org_id, c);
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn an_index_blobs_verdict_is_kept_unless_the_server_writes_it() {
+    use IndexBlobSource::{History, Refused, Written};
+    let db = database();
+    db.migrate().await.unwrap();
+    let org = fresh_org_id();
+    // (earlier verdict, new verdict, verdict kept), each case on a storage repository of its own.
+    let cases = [
+        (None, Refused, Refused),
+        (None, History, History),
+        (None, Written, Written),
+        (Some(Refused), Written, Written),
+        (Some(History), Written, Written),
+        (Some(Refused), History, Refused),
+        (Some(History), Refused, History),
+        (Some(Written), Refused, Written),
+        (Some(Written), History, Written),
+    ];
+    for (repo, (earlier, new, kept)) in (org..).zip(cases) {
+        if let Some(earlier) = earlier {
+            db.record_index_blob(org, repo, "index/a", "s1", earlier)
+                .await
+                .unwrap();
+        }
+        db.record_index_blob(org, repo, "index/a", "s1", new)
+            .await
+            .unwrap();
+        assert_eq!(
+            db.index_blob(repo, "index/a", "s1").await.unwrap(),
+            Some(kept),
+            "{earlier:?} then {new:?}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn an_index_blobs_verdict_is_keyed_by_repository_path_and_blob() {
+    let db = database();
+    db.migrate().await.unwrap();
+    let org = fresh_org_id();
+    let repo = org;
+    db.record_index_blob(org, repo, "index/a", "s1", IndexBlobSource::Written)
+        .await
+        .unwrap();
+    for (repo, path, sha, found) in [
+        (repo, "index/a", "s1", Some(IndexBlobSource::Written)),
+        (repo + 1, "index/a", "s1", None),
+        (repo, "index/b", "s1", None),
+        (repo, "index/a", "s2", None),
+    ] {
+        assert_eq!(
+            db.index_blob(repo, path, sha).await.unwrap(),
+            found,
+            "{repo} {path} {sha}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_freed_organisations_index_blobs_go_with_it() {
+    let db = database();
+    db.migrate().await.unwrap();
+    let org = fresh_org_id();
+    let (a, b) = (org, org + 1);
+    // (organisation, storage repository)
+    for (org_id, repo_id) in [(a, a), (b, b)] {
+        db.record_index_blob(org_id, repo_id, "index/a", "s1", IndexBlobSource::Written)
+            .await
+            .unwrap();
+    }
+    let lapse = Lapse {
+        freed: vec![a],
+        ..Lapse::default()
+    };
+    let now = datetime!(2026-01-01 0:00 UTC);
+    for _ in 0..2 {
+        db.record_lapse(&lapse, now).await.unwrap();
+        assert_eq!(db.index_blob(a, "index/a", "s1").await.unwrap(), None);
+        assert_eq!(
+            db.index_blob(b, "index/a", "s1").await.unwrap(),
+            Some(IndexBlobSource::Written)
+        );
+    }
 }
