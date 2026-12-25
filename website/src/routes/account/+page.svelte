@@ -16,6 +16,7 @@
 		isActive,
 		loginUrl,
 		planOf,
+		toApiError,
 		type Onboarding,
 		type Org,
 		type Session
@@ -71,10 +72,6 @@
 					? `${selected.login}: account`
 					: 'Account'
 	);
-
-	function toApiError(e: unknown): ApiError {
-		return e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
-	}
 
 	async function loadSession(showLoading: boolean) {
 		if (showLoading) view = { kind: 'loading' };

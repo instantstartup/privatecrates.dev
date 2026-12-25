@@ -6,6 +6,7 @@
 		isActive,
 		planOf,
 		priceOf,
+		toApiError,
 		type Org,
 		type Tenant,
 		type Terms
@@ -124,7 +125,7 @@
 			const { url } = kind === 'portal' ? await api.portal(org.login) : await api.checkout(org.login);
 			location.assign(url);
 		} catch (e) {
-			error = e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
+			error = toApiError(e);
 			failed = kind;
 			busy = null;
 		}

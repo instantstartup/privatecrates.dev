@@ -4,6 +4,7 @@
 		api,
 		ApiError,
 		auditCsvUrl,
+		toApiError,
 		type AuditEntry,
 		type Compliance,
 		type ComplianceProblem,
@@ -32,10 +33,6 @@
 	let auditBusy = $state(false);
 	let auditError = $state<ApiError | null>(null);
 	let noOlder = $state(false);
-
-	function toApiError(e: unknown): ApiError {
-		return e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
-	}
 
 	async function load() {
 		loading = true;

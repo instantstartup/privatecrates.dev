@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { api, ApiError, type Terms } from '$lib/api';
+	import { api, ApiError, toApiError, type Terms } from '$lib/api';
 	import Callout from '$lib/components/Callout.svelte';
 	import { TRIAL_MONTHS } from '$lib/site';
 	import BillingEmailField, { aboutBillingEmail, missingBillingEmail } from './BillingEmailField.svelte';
@@ -47,7 +47,7 @@
 			await api.acceptTerms(org, terms.version, trial ? email.trim() : undefined);
 			onaccepted();
 		} catch (e) {
-			error = e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
+			error = toApiError(e);
 		} finally {
 			saving = false;
 		}
