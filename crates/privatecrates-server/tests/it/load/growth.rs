@@ -97,12 +97,13 @@ async fn measure(size: &Size) -> Row {
     let before = resident_kib();
     let mut orgs = vec![h.org.clone()];
     orgs.extend((1..size.orgs).map(|i| h.fake.add_org(&format!("org{i}"), &format!("org{i}"))));
-    let readable: Vec<(u64, bool)> = seed(&h.fake, &h.org, size)
+    let readable: Vec<(u64, bool)> = seed(&h, &h.org, size)
+        .await
         .into_iter()
         .map(|repo| (repo, false))
         .collect();
     for org in &orgs[1..] {
-        seed(&h.fake, org, size);
+        seed(&h, org, size).await;
     }
     let seeded = resident_kib();
     let reader = h.fake.add_user("reader", "ghu_", &readable);
@@ -266,7 +267,7 @@ async fn startup_with_latency(size: &Size, latency: Duration) -> (usize, usize) 
     let mut orgs = vec![h.org.clone()];
     orgs.extend((1..size.orgs).map(|i| h.fake.add_org(&format!("org{i}"), &format!("org{i}"))));
     for org in &orgs {
-        seed(&h.fake, org, size);
+        seed(&h, org, size).await;
     }
     // Every path holds a `/`.
     h.fake.slow_down("/", latency);

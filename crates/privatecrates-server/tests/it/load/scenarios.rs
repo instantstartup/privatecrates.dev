@@ -256,7 +256,7 @@ impl Burst {
 /// the warm burst's downloads answered from the links cached by the first. Answers the cold burst and the table.
 async fn ci_bursts(size: &Size, jobs: usize) -> (Burst, String) {
     let h = Harness::start_undiscovered(|_, _| {}).await;
-    let repos = seed(&h.fake, &h.org, size);
+    let repos = seed(&h, &h.org, size).await;
     h.state.discover().await.unwrap();
     let crates = size.crates_per_org;
     let cold = burst(&h, &repos, jobs, crates).await;
@@ -442,11 +442,11 @@ fn readable(repos: &[u64]) -> Vec<(u64, bool)> {
 async fn storm(in_flight: usize) -> (Storm, String) {
     let h = Harness::start_undiscovered(|_, _| {}).await;
     let a = h.fake.add_org(STORMER, STORMER);
-    let b_repos = seed(&h.fake, &h.org, &SMALL);
-    let a_repos = seed(&h.fake, &a, &SMALL);
+    let b_repos = seed(&h, &h.org, &SMALL).await;
+    let a_repos = seed(&h, &a, &SMALL).await;
     for i in 2..SMALL.orgs {
         let org = h.fake.add_org(&format!("org{i}"), &format!("org{i}"));
-        seed(&h.fake, &org, &SMALL);
+        seed(&h, &org, &SMALL).await;
     }
     h.state.discover().await.unwrap();
     let reader = h.fake.add_user("reader", "ghu_", &readable(&b_repos));
@@ -691,7 +691,7 @@ impl Phase {
 /// exchange.
 async fn degraded(degraded: Degraded) -> Phase {
     let h = Harness::start_undiscovered(|_, _| {}).await;
-    let repos = seed(&h.fake, &h.org, &ONE_ORG);
+    let repos = seed(&h, &h.org, &ONE_ORG).await;
     h.state.discover().await.unwrap();
     let base = h.base();
     let crates = ONE_ORG.crates_per_org;

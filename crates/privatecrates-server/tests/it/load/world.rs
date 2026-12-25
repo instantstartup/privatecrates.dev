@@ -12,7 +12,10 @@ use privatecrates_common::{
     sha256_hex,
     storage::{crate_asset_name, index_path, owner_path, release_tag},
 };
+use privatecrates_server::records::IndexBlobSource;
 use privatecrates_testkit::{FakeGitHub, Org};
+
+use crate::common::Harness;
 use reqwest::{RequestBuilder, header::RETRY_AFTER};
 
 /// Crates governed by each repository.
@@ -113,9 +116,12 @@ pub fn crate_name(n: usize) -> String {
 }
 
 /// Gives `org` its members and its crates as a registry holding them would have them: each crate's index file, owners
-/// file and release written straight into the storage repository, so that start-up meets size, not publishing.
+/// file and release written straight into the storage repository, so that start-up meets size, not publishing. Each
+/// index file is recorded as one the registry wrote, so the loads measure a registry's steady state, not the one-time
+/// look at the history of an index file from before the registry kept that record.
 /// Answers the repositories governing the crates.
-pub fn seed(fake: &FakeGitHub, org: &Org, size: &Size) -> Vec<u64> {
+pub async fn seed(h: &Harness, org: &Org, size: &Size) -> Vec<u64> {
+    let fake = &h.fake;
     fake.add_org_members(org, size.devs_per_org);
     let repos: Vec<u64> = (0..size.crates_per_org.div_ceil(CRATES_PER_REPO))
         .map(|r| fake.add_repo(org, &format!("lib{r}")))
@@ -143,12 +149,23 @@ pub fn seed(fake: &FakeGitHub, org: &Org, size: &Size) -> Vec<u64> {
         };
         let mut file = IndexFile::default();
         file.append(&line);
-        fake.commit_as_storage_app(
+        let blob = fake.commit_as_storage_app(
             org.storage_repo,
             &index_path(&name),
             &file.render(),
             &format!("Publish {name} {VERSION}"),
         );
+        h.state
+            .terms
+            .records()
+            .record_index_blob(
+                org.storage_repo,
+                &index_path(&name),
+                &blob,
+                IndexBlobSource::Written,
+            )
+            .await
+            .unwrap();
         fake.write_file(org.storage_repo, &owner_path(&name), &owner);
         fake.add_release(
             org.storage_repo,

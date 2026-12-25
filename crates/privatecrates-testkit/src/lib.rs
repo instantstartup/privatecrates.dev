@@ -616,8 +616,14 @@ impl FakeGitHub {
     }
 
     /// Writes a file as our storage App's verified commit, as a registry's commits from before the server recorded
-    /// the index blobs it wrote are.
-    pub fn commit_as_storage_app(&self, repo: u64, path: &str, content: &str, message: &str) {
+    /// the index blobs it wrote are. Answers the file's blob sha.
+    pub fn commit_as_storage_app(
+        &self,
+        repo: u64,
+        path: &str,
+        content: &str,
+        message: &str,
+    ) -> String {
         let mut w = self.world();
         let blob = store_file(&mut w, repo, path, content);
         record_commit(
@@ -625,13 +631,14 @@ impl FakeGitHub {
             repo,
             Commit {
                 path: path.into(),
-                blob,
+                blob: blob.clone(),
                 message: message.into(),
                 author: Some(STORAGE_APP_LOGIN.into()),
                 verified: true,
                 ..Commit::default()
             },
         );
+        blob
     }
 
     /// Changes a file as a merge commit can, which GitHub's history of the file leaves out: no commit lists `path`,
