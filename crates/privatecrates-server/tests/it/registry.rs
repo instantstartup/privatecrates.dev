@@ -2,7 +2,7 @@
 
 use crate::common::{COMMIT, Crate, Harness, REGISTRY_TOKEN_SECRET, error_code, error_detail};
 use privatecrates_common::audience;
-use privatecrates_server::records::IndexBlobSource;
+use privatecrates_server::records::{IndexBlobSource, IndexHead};
 use privatecrates_testkit::FakeGitHub;
 use serde_json::{Value, json};
 
@@ -1443,10 +1443,15 @@ async fn a_publish_records_the_index_blob_it_commits() {
         .state
         .terms
         .records()
-        .index_blob(h.org.storage_repo, &commit.path, &commit.blob)
+        .index_head(h.org.storage_repo, &commit.path)
         .await
         .unwrap();
-    assert_eq!(recorded, Some(IndexBlobSource::Written));
+    let committed = IndexHead {
+        blob_sha: Some(commit.blob),
+        source: IndexBlobSource::Written,
+        pending_sha: None,
+    };
+    assert_eq!(recorded, Some(committed));
 }
 
 #[tokio::test]

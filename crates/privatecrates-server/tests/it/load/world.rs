@@ -12,7 +12,6 @@ use privatecrates_common::{
     sha256_hex,
     storage::{crate_asset_name, index_path, owner_path, release_tag},
 };
-use privatecrates_server::records::IndexBlobSource;
 use privatecrates_testkit::{FakeGitHub, Org};
 
 use crate::common::Harness;
@@ -158,13 +157,7 @@ pub async fn seed(h: &Harness, org: &Org, size: &Size) -> Vec<u64> {
         h.state
             .terms
             .records()
-            .record_index_blob(
-                org.id,
-                org.storage_repo,
-                &index_path(&name),
-                &blob,
-                IndexBlobSource::Written,
-            )
+            .record_committed(org.id, org.storage_repo, &index_path(&name), &blob)
             .await
             .unwrap();
         fake.write_file(org.storage_repo, &owner_path(&name), &owner);
