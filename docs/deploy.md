@@ -657,6 +657,12 @@ or a 100% coupon):
 
 After a commit has run in dev and CI is green on it:
 
+**Releasing to production.** When a release is ready (a pinned dev commit with every check green), the Director sends
+the founder one card for that release: what is in it in plain words, what could go wrong, and that it can be undone at
+Railway → production → privatecrates → Deployments → Rollback on the deployment before. The founder's yes on that card
+is the only permission the release needs. The host task that promotes dev to main names the pinned commit and that
+card's number; nothing else asks again. The fast-forward below is what that host task runs:
+
 ```sh
 git fetch origin
 git push origin origin/dev:main      # fast-forward only; fails if main has diverged
@@ -715,9 +721,9 @@ which a rollback leaves as it is. An older build starts on it, ignoring the migr
 (`records::migrate`). That holds because every migration only adds (a new table, or a column an older build need
 not set); a table or column is dropped only once no rollback target still reads it.
 
-- **Fastest:** Railway dashboard → the service → *Deployments* → the last good deployment → **⋮ → Rollback**. This
-  restores that deployment's image **and its variables** [R3]; deployments older than the plan's retention window
-  cannot be rolled back.
+- **Fastest:** Railway dashboard → the service → *Deployments* → the last good deployment → **⋮ → Rollback** (the
+  rollback the release card names). This restores that deployment's image **and its variables** [R3]; deployments older
+  than the plan's retention window cannot be rolled back.
 - **Then make git agree**, or the next push redeploys the bad commit: revert the bad commit on `dev` through a pull
   request, as every change to `dev` goes, then promote that commit with §10's fast-forward once its checks pass on
   `dev`. A revert made on `main` itself is refused: it has not run the checks `main` requires, and `main` only ever
