@@ -20,7 +20,7 @@ use privatecrates_common::{
     storage_file::{Line, StorageFile, StorageFileError, parse_storage_toml},
 };
 use time::OffsetDateTime;
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 
 use crate::github::{AppKind, Conditional, GitHub, GitHubError, Repo};
 use crate::records::{Records, RecordsError};

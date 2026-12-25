@@ -421,7 +421,8 @@ mod tests {
             lengths: Vec<Duration>,
         ) -> Self {
             let demand = Arc::new(Demand::default());
-            let (runs, waits) = (Arc::default(), Arc::default());
+            let runs: Arc<Mutex<Vec<(Instant, Scope)>>> = Arc::default();
+            let waits: Arc<Mutex<Vec<u64>>> = Arc::default();
             let (seen, started) = tokio::sync::mpsc::unbounded_channel();
             let (recorded, reported) = (Arc::clone(&runs), Arc::clone(&waits));
             let mut outcomes = outcomes.into_iter();
