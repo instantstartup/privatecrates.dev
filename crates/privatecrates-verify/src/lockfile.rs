@@ -80,8 +80,9 @@ pub fn check_lockfile(
     let lock: Lock = toml::from_str(lockfile).map_err(|_| LockfileError::Invalid {
         path: path_label.to_owned(),
     })?;
-    let registry = registry.trim_end_matches('/');
     let source = audience::index_url(registry);
+    // `index_url` trims a trailing slash itself; the messages name the registry the same way.
+    let shown = registry.trim_end_matches('/');
     let mut findings = Vec::new();
     let mut checked = false;
     for package in lock
@@ -97,7 +98,7 @@ pub fn check_lockfile(
                 "Cargo.lock's checksum {lock} differs from the storage repository's index ({index})"
             ),
             (Some(_), Indexed::Missing) => format!(
-                "Cargo.lock ({path_label}) has it from {registry}, but the storage repository's index does not"
+                "Cargo.lock ({path_label}) has it from {shown}, but the storage repository's index does not"
             ),
             (Some(_), Indexed::Unreadable(e)) => {
                 format!("the storage repository's index file for it could not be read: {e}")
@@ -116,7 +117,7 @@ pub fn check_lockfile(
         findings.push(Finding {
             severity: Severity::Warning,
             subject: path_label.to_owned(),
-            message: format!("no package in {path_label} comes from {registry}"),
+            message: format!("no package in {path_label} comes from {shown}"),
         });
     }
     Ok(findings)
