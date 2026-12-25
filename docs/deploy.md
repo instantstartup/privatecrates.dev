@@ -97,7 +97,7 @@ manager: Railway is where they live, but it is not a backup.
 |---|---|---|
 | `REGISTRY_TOKEN_SECRET` | `openssl rand -base64 48` | Signs read-only registry tokens (`pcr_…`). At least 32 bytes. Rotating it invalidates every outstanding `pcr_` token (CI re-exchanges within the hour). |
 | `SESSION_SECRET` | `openssl rand -base64 48` | Encrypts the `pc_session` cookie (AES-256-GCM). Rotating it signs everyone out. |
-| `WEBHOOK_SECRET` | `openssl rand -hex 32` | Verifies GitHub webhook deliveries. The server has one secret, so **both** Apps of an environment must be set to it (§4.3). |
+| `WEBHOOK_SECRET` | `openssl rand -hex 32` | Verifies GitHub webhook deliveries. It takes one or more values separated by commas (no value may contain a comma) and accepts a delivery signed with any of them. Set **both** Apps of an environment to the same value (§4.3); §12 says how to rotate it using two values. |
 
 For example:
 
@@ -185,8 +185,8 @@ Reader App, *General*:
 - Callback URL is `https://{apex}/auth/github/callback`.
 
 Both Apps, *General → Webhook*:
-- **Webhook secret**: replace the generated one with this environment's `WEBHOOK_SECRET` (§3), because the server
-  verifies both Apps' deliveries with one secret. Active, URL `https://{apex}/webhooks/github`.
+- **Webhook secret**: replace the generated one with this environment's `WEBHOOK_SECRET` (§3), so that one value in
+  Railway verifies both Apps' deliveries. Active, URL `https://{apex}/webhooks/github`.
 
 Both Apps: *Where can this GitHub App be installed?* already shows **Any account** (`public: true`). Optionally
 upload a logo under *Display information*.
@@ -538,12 +538,35 @@ curl -fsS $A/api/session                                     # {"user":null,"org
 curl -sS -o /dev/null -w '%{http_code}\n' $A/                # 200, the website
 curl -sS -o /dev/null -w '%{http_code}\n' -X POST $A/webhooks/github -d '{}'   # 4xx: unsigned delivery refused
 curl -sS -o /dev/null -w '%{http_code}\n' -X POST $A/webhooks/stripe -d '{}'   # 4xx: unsigned delivery refused
+curl -fsS $A/api/status | jq .webhooks                       # refused_since_start: 1 after a restart, the unsigned delivery above
+curl -fsS $A/api/status | jq .sign_in.state                  # "ok"; "refused": READER_APP_CLIENT_SECRET is refused (§12)
+J=$(mktemp)                                                  # cookie jar for a sign-in with a made-up code
+S=$(curl -sS -c $J -o /dev/null -w '%{redirect_url}' $A/auth/github/login | sed -n 's/.*[?&]state=\([^&]*\).*/\1/p')
+curl -sS -b $J -o /dev/null -w '%{http_code}\n' "$A/auth/github/callback?code=madeup&state=$S"  # 400; the log says why
 curl -sS -o /dev/null -w '%{http_code}\n' https://nosuchtenant.dev.privatecrates.dev/index/config.json  # 401, as for a real registry (SPEC §6.7)
 echo | openssl s_client -connect dev.privatecrates.dev:443 -servername probe.dev.privatecrates.dev 2>/dev/null \
   | openssl x509 -noout -subject                             # CN=*.dev.privatecrates.dev, not *.up.railway.app
 curl -sSI https://www.privatecrates.dev | grep -i '^location'  # production only: redirect to the apex
 railway logs -e dev -s privatecrates                         # JSON logs; "tenants discovered", no errors
 ```
+
+The sign-in with a made-up code works whatever `/api/status` says, and needs no account: the server exchanges the
+code with GitHub, which rejects the code when it accepts the client secret. In the service log:
+
+- secret accepted: a warning `sign-in code exchange failed` with `error` `GitHub rejected the sign-in code` (GitHub's
+  `bad_verification_code`), and `sign_in.state` is then `"ok"`;
+- secret refused: an error `GitHub refused the Reader App's client secret: sign-in fails until a valid one is set in
+  this environment` with `check` `READER_APP_CLIENT_SECRET`, and `sign_in.state` is `"refused"`. Set a valid secret
+  (§12) and run the check again.
+
+No `sign-in code exchange failed` line and no refusal means the callback refused the state or cookie before asking
+GitHub: run the three lines from `J=$(mktemp)` again.
+
+Webhooks are accepted when GitHub's deliveries since the deploy each log an info line `accepted a GitHub webhook
+delivery` with GitHub's `event`, and `refused_since_start` grows by no more than the unsigned deliveries this block
+sends, whose refusals log `event` `unrecognised`. A refusal of GitHub's own delivery logs a warning `refused a GitHub
+webhook delivery: its signature matches none of WEBHOOK_SECRET's values` (or `WEBHOOK_SECRET is not set`) with
+`check` `WEBHOOK_SECRET`: see §12.
 
 Webhooks:
 - GitHub: each App's *Advanced → Recent Deliveries* shows the `ping` sent at creation (it failed if the service was
@@ -647,11 +670,9 @@ gh api -X PUT repos/instantstartup/privatecrates.dev/rulesets/<id> -f enforcemen
 ## 11. Roll back
 
 Registry data is on GitHub and billing on Stripe; the server's own durable records (SPEC §10.1) are in Postgres,
-which a rollback leaves as it is. So a rollback is safe as long as the deployment rolled back to knows every migration
-the database has applied. One built before a migration refuses to start (`records::migrate`: sqlx will not run
-against a database holding a migration it lacks). On a deploy it fails its health check and the current deployment
-keeps serving; what a rollback to it does has not been tried. To undo a release that added a migration, roll forward
-with a fix instead.
+which a rollback leaves as it is. An older build starts on it, ignoring the migrations it does not know
+(`records::migrate`). That holds because every migration only adds (a new table, or a column an older build need
+not set); a table or column is dropped only once no rollback target still reads it.
 
 - **Fastest:** Railway dashboard → the service → *Deployments* → the last good deployment → **⋮ → Rollback**. This
   restores that deployment's image **and its variables** [R3]; deployments older than the plan's retention window
@@ -702,11 +723,13 @@ has succeeded, a later failure leaves `/healthz` at `ok` and the last known tena
 |---|---|---|
 | `REGISTRY_TOKEN_SECRET` | new value, set, deploy | outstanding `pcr_` tokens stop working; CI jobs re-exchange |
 | `SESSION_SECRET` | new value, set, deploy | everyone is signed out of the website |
-| `WEBHOOK_SECRET` | set the new value on both Apps and in Railway, close together | deliveries in between fail and are redelivered from *Recent Deliveries* |
+| `WEBHOOK_SECRET` | it takes several values separated by commas: add the new value beside the old (`old,new`), deploy; set the new value on both Apps; then remove the old value and deploy again | none |
 | App private key | App settings → *Generate a private key*; set; deploy; then delete the old key in the App settings | none |
-| `READER_APP_CLIENT_SECRET` | App settings → *Generate a new client secret*; set; deploy; delete the old one | none |
+| `READER_APP_CLIENT_SECRET` | App settings → *Generate a new client secret*; set; deploy; delete the old one | none if the new secret is set and deployed before the old one is deleted; deleting or revoking the one in use at GitHub breaks sign-in at once (registries, discovery and `/healthz` carry on) |
 | `STRIPE_WEBHOOK_SECRET` | Dashboard → webhook → *Roll secret* (Stripe keeps the old one valid for a period you choose) | none |
 | `STRIPE_SECRET_KEY` | Dashboard → API keys → *Roll key* | none if set before the old key expires |
+
+After any rotation, run §9's sign-in and webhook checks on each site.
 
 ## 13. Release the client tools
 
