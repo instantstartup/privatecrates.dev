@@ -1917,18 +1917,78 @@ mod tests {
         GitHub::new(&config).unwrap()
     }
 
+    /// A response served over a loopback connection in chunked encoding, one HTTP chunk per item: it declares no
+    /// length, so only the bytes counted as they arrive can refuse it.
+    async fn undeclared(chunks: &[&[u8]]) -> Response {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut answer =
+            b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n".to_vec();
+        for chunk in chunks {
+            answer.extend(format!("{:x}\r\n", chunk.len()).as_bytes());
+            answer.extend(*chunk);
+            answer.extend(b"\r\n");
+        }
+        answer.extend(b"0\r\n\r\n");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            socket.write_all(&answer).await.unwrap();
+        });
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.content_length(), None, "no declared length");
+        response
+    }
+
     #[tokio::test]
     async fn capped_body_refuses_past_its_cap() {
         const CAP: u64 = 10;
-        let response = |body: &'static [u8]| {
+        // A whole body declares its length.
+        let declared = |body: &'static [u8]| {
             Response::from(axum::http::Response::new(Bytes::from_static(body)))
         };
-        for (case, body, accepted) in [
-            ("empty", &b""[..], true),
-            ("at the cap", b"0123456789", true),
-            ("past the cap", b"0123456789x", false),
-        ] {
-            match capped_body(response(body), CAP).await {
+        // A declared length that differs from the bytes sent is not among them: the HTTP client frames a body by its
+        // declared length, so the bytes past it never arrive.
+        let cases = [
+            ("declared, empty", declared(b""), &b""[..], true),
+            (
+                "declared at the cap",
+                declared(b"0123456789"),
+                b"0123456789",
+                true,
+            ),
+            (
+                "declared past the cap",
+                declared(b"0123456789x"),
+                b"",
+                false,
+            ),
+            (
+                "undeclared at the cap",
+                undeclared(&[b"01234", b"56789"]).await,
+                b"0123456789",
+                true,
+            ),
+            (
+                "undeclared past the cap",
+                undeclared(&[b"01234", b"56789", b"x"]).await,
+                b"",
+                false,
+            ),
+        ];
+        for (case, response, body, accepted) in cases {
+            match capped_body(response, CAP).await {
                 Ok(read) => {
                     assert!(accepted, "{case}: accepted");
                     assert_eq!(read, body, "{case}");
