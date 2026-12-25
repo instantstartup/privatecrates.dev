@@ -66,6 +66,39 @@ impl Via {
     }
 }
 
+/// Why the server judged an index file's blob as it did (`index_blobs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexBlobSource {
+    /// The server committed it.
+    Written,
+    /// Our storage App's verified commit wrote it, before the server recorded its writes.
+    History,
+    /// Its history could not vouch for it.
+    Refused,
+}
+
+impl IndexBlobSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Written => "written",
+            Self::History => "history",
+            Self::Refused => "refused",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        [Self::Written, Self::History, Self::Refused]
+            .into_iter()
+            .find(|s| s.as_str() == text)
+    }
+}
+
+/// The key of an index blob's row: names no crate, as the path alone would.
+fn index_blob_fingerprint(repo_id: u64, path: &str, sha: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("{repo_id}\0{path}\0{sha}")).into()
+}
+
 /// An acceptance to record.
 pub struct Acceptance<'a> {
     pub org_id: u64,
@@ -162,6 +195,24 @@ pub trait Records: Send + Sync {
     /// already, each that came back as using PrivateCrates, and each freed holder's row is deleted. Applying it again
     /// changes nothing.
     async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError>;
+
+    /// How the blob `sha` at the index path `path` of storage repository `repo_id` was judged, if it was.
+    async fn index_blob(
+        &self,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<Option<IndexBlobSource>, RecordsError>;
+
+    /// Records how an index blob was judged. [`IndexBlobSource::Written`] replaces any earlier verdict, since the
+    /// server wrote those exact bytes; the others never replace one.
+    async fn record_index_blob(
+        &self,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+        source: IndexBlobSource,
+    ) -> Result<(), RecordsError>;
 }
 
 /// Postgres (`DATABASE_URL`).
@@ -315,6 +366,48 @@ impl Records for Postgres {
         transaction.commit().await?;
         Ok(())
     }
+
+    async fn index_blob(
+        &self,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<Option<IndexBlobSource>, RecordsError> {
+        let row = sqlx::query("select source from index_blobs where fingerprint = $1")
+            .bind(index_blob_fingerprint(repo_id, path, sha).as_slice())
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let source: String = row.try_get("source")?;
+        IndexBlobSource::parse(&source).map(Some).ok_or_else(|| {
+            sqlx::Error::Decode(format!("an index blob's source is {source:?}").into()).into()
+        })
+    }
+
+    async fn record_index_blob(
+        &self,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+        source: IndexBlobSource,
+    ) -> Result<(), RecordsError> {
+        let on_conflict = match source {
+            IndexBlobSource::Written => {
+                "do update set source = excluded.source, recorded_at = now()"
+            }
+            IndexBlobSource::History | IndexBlobSource::Refused => "do nothing",
+        };
+        sqlx::query(&format!(
+            "insert into index_blobs (fingerprint, source) values ($1, $2) on conflict (fingerprint) {on_conflict}"
+        ))
+        .bind(index_blob_fingerprint(repo_id, path, sha).as_slice())
+        .bind(source.as_str())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
 }
 
 /// In memory, for tests and local development without `DATABASE_URL`. Lost at every restart.
@@ -323,6 +416,7 @@ pub struct Memory {
     rows: Mutex<Vec<Accepted>>,
     verified: Mutex<std::collections::HashSet<[u8; 32]>>,
     holders: Mutex<HashMap<String, Holder>>,
+    index_blobs: Mutex<HashMap<[u8; 32], IndexBlobSource>>,
 }
 
 #[async_trait]
@@ -413,6 +507,36 @@ impl Records for Memory {
         }
         Ok(())
     }
+
+    async fn index_blob(
+        &self,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<Option<IndexBlobSource>, RecordsError> {
+        let key = index_blob_fingerprint(repo_id, path, sha);
+        Ok(self.index_blobs.lock().await.get(&key).copied())
+    }
+
+    async fn record_index_blob(
+        &self,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+        source: IndexBlobSource,
+    ) -> Result<(), RecordsError> {
+        let key = index_blob_fingerprint(repo_id, path, sha);
+        let mut blobs = self.index_blobs.lock().await;
+        match source {
+            IndexBlobSource::Written => {
+                blobs.insert(key, source);
+            }
+            IndexBlobSource::History | IndexBlobSource::Refused => {
+                blobs.entry(key).or_insert(source);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The terms acceptances, with a short cache of which organisations accepted the current version.
@@ -497,6 +621,73 @@ mod tests {
             .into_iter()
             .map(|(slug, holder)| (slug, holder.org_id))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn an_index_blobs_verdict_is_kept_unless_the_server_writes_it() {
+        use IndexBlobSource::{History, Refused, Written};
+        // (earlier verdict, new verdict, verdict kept)
+        for (earlier, new, kept) in [
+            (None, Refused, Refused),
+            (None, History, History),
+            (None, Written, Written),
+            (Some(Refused), Written, Written),
+            (Some(History), Written, Written),
+            (Some(Refused), History, Refused),
+            (Some(History), Refused, History),
+            (Some(Written), Refused, Written),
+            (Some(Written), History, Written),
+        ] {
+            let records = Memory::default();
+            if let Some(earlier) = earlier {
+                records
+                    .record_index_blob(1, "index/a", "s1", earlier)
+                    .await
+                    .unwrap();
+            }
+            records
+                .record_index_blob(1, "index/a", "s1", new)
+                .await
+                .unwrap();
+            assert_eq!(
+                records.index_blob(1, "index/a", "s1").await.unwrap(),
+                Some(kept),
+                "{earlier:?} then {new:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_index_blobs_verdict_is_keyed_by_repository_path_and_blob() {
+        let records = Memory::default();
+        records
+            .record_index_blob(1, "index/a", "s1", IndexBlobSource::Written)
+            .await
+            .unwrap();
+        for (repo, path, sha, found) in [
+            (1, "index/a", "s1", Some(IndexBlobSource::Written)),
+            (2, "index/a", "s1", None),
+            (1, "index/b", "s1", None),
+            (1, "index/a", "s2", None),
+        ] {
+            assert_eq!(
+                records.index_blob(repo, path, sha).await.unwrap(),
+                found,
+                "{repo} {path} {sha}"
+            );
+        }
+    }
+
+    #[test]
+    fn index_blob_sources_read_back_as_written() {
+        for source in [
+            IndexBlobSource::Written,
+            IndexBlobSource::History,
+            IndexBlobSource::Refused,
+        ] {
+            assert_eq!(IndexBlobSource::parse(source.as_str()), Some(source));
+        }
+        assert_eq!(IndexBlobSource::parse("trusted"), None);
     }
 
     #[tokio::test]
