@@ -442,32 +442,19 @@ async fn settings_file(
     ))
 }
 
-/// Why an existing settings file made no registry, for the administrator who must change it. Read after a discovery
-/// that left the organisation without a registry, so nothing is pending: the file doesn't parse, its registry name
-/// is held by another organisation (`org_id` is this one's), served or not, or the registry couldn't be set up from
-/// it. The last says nothing of why, as that may be another organisation's claim on the same name.
-fn settings_problem(
-    state: &AppState,
-    org_id: u64,
-    repo: &str,
-    content: &[u8],
-) -> Result<String, ApiError> {
-    let settings = match parse_settings(content) {
-        Err(e) => return Ok(format!("{e}. Fix it with a pull request to {repo}.")),
-        Ok(settings) => settings,
-    };
-    let slug = settings.slug;
-    Ok(if state.tenants.taken_for(&slug, org_id)? {
-        format!(
-            "The registry name {slug} in privatecrates.toml is already taken. Choose another with a pull \
-             request to {repo}."
-        )
-    } else {
-        format!(
-            "The registry {slug} named in privatecrates.toml couldn't be set up. Choose another registry name \
-             with a pull request to {repo}, or write to {CONTACT_EMAIL} to keep this one."
-        )
-    })
+/// Why an existing settings file in `repo` made no registry, for the administrator who must change it. Read after a
+/// discovery that left the organisation without a registry, so nothing is pending: the file doesn't parse, or the
+/// registry couldn't be set up from it. The second is one text whatever the reason, so that it never tells whether
+/// another organisation holds the name.
+fn settings_problem(repo: &str, content: &[u8]) -> String {
+    match parse_settings(content) {
+        Err(e) => format!("{e}. Fix it with a pull request to {repo}."),
+        Ok(settings) => format!(
+            "The registry name {} in privatecrates.toml couldn't be set up for this organisation. Choose another \
+             registry name with a pull request to {repo}, or write to {CONTACT_EMAIL} to keep this one.",
+            settings.slug
+        ),
+    }
 }
 
 /// Where an organisation installs one of our Apps.
@@ -662,7 +649,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let published = tenant.as_ref().is_some_and(|t| t.has_path(INDEX_DIR));
     let settings_problem = match existing_settings {
         Some((repo, content)) if tenant.is_none() && reader && storage_app.ready() => {
-            Some(settings_problem(state, org.id, &repo, &content)?)
+            Some(settings_problem(&repo, &content))
         }
         _ => None,
     };
@@ -918,7 +905,8 @@ fn immutable_releases_step(github: &str, repo: Option<&str>, published: bool) ->
 }
 
 /// The organisation's own name, lowercased (a GitHub login is always a valid slug), unless it is reserved or
-/// taken.
+/// taken. GitHub logins are unique across users and organisations, so only that login's own account learns whether
+/// another organisation holds it.
 fn suggested_slug(
     state: &AppState,
     org: &Organization,
@@ -1027,9 +1015,6 @@ async fn settings(
     }
     check_terms(&state, request.accept_terms.as_ref())?;
     let email = optional_billing_email(&body)?;
-    if state.tenants.taken_for(&slug, org.id)? {
-        return Err(ApiError::SlugTaken { slug });
-    }
     let storage_not_ready = || ApiError::StorageNotReady {
         org: org.login.clone(),
     };
@@ -1638,5 +1623,19 @@ mod tests {
             assert_eq!(step.status, Status::Done, "{case}");
             assert_eq!(step.detail, None, "{case}");
         }
+    }
+
+    #[test]
+    fn settings_that_parse_are_one_problem_whatever_kept_the_registry_from_them() {
+        assert_eq!(
+            settings_problem("globex/crates-store", b"slug = \"globex\"\nunknown = 1\n"),
+            "privatecrates.toml is invalid at line 2. Fix it with a pull request to globex/crates-store."
+        );
+        assert_eq!(
+            settings_problem("globex/crates-store", b"slug = \"acme\"\n"),
+            "The registry name acme in privatecrates.toml couldn't be set up for this organisation. Choose another \
+         registry name with a pull request to globex/crates-store, or write to contact@privatecrates.dev to keep \
+         this one."
+        );
     }
 }
