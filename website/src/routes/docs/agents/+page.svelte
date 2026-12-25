@@ -234,9 +234,9 @@
 		read for the reader App, and contents write on one repository for the storage App.
 	</li>
 	<li>
-		<strong>The agent’s own token is narrow.</strong> <code>cargo privatecrates login</code> gets a reader App
-		token. On GitHub it reads repository metadata only; on the registry it is the developer’s credential for
-		up to 8 hours: it reads their crates, and yanks or publishes where they’re allowed.
+		<strong>The agent’s own token is narrow on GitHub.</strong> <code>cargo privatecrates login</code> gets a
+		reader App token. On GitHub it reads repository metadata only; on the registry it is the developer’s
+		credential for up to 8 hours: it reads their crates, and yanks or publishes where they’re allowed.
 		<code>cargo privatecrates logout</code> deletes it from the machine, and you can revoke it at once on GitHub
 		under Settings → Applications → Authorized GitHub Apps.
 	</li>
