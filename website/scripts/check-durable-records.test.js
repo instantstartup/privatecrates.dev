@@ -5,12 +5,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
+	cellProblems,
 	handWrittenSummaries,
 	MIGRATIONS,
 	outsideTrustBoundary,
 	problems,
 	readMigrations,
 	readSummarySources,
+	specRows,
 	specTables,
 	standingTables,
 	summaryProblems
@@ -88,15 +90,87 @@ test('the SPEC table is read from its first column, up to its end', () => {
 		'| Table | Before the section |',
 		'| `z` | not read |',
 		'### 10.1 Trust boundary',
-		'| Table | What |',
-		'|---|---|',
-		'| `a` | the `x` column |',
-		'| `B` | more |',
+		'| Table | What | Kept | Personal data |',
+		'|---|---|---|---|',
+		'| `a` | the `x` column | a while | no |',
+		'| `B` | more | ever | yes: an ID |',
 		'',
-		'| `c` | another table |'
+		'| `c` | another table | never | no |'
 	].join('\n');
 	assert.deepEqual([...specTables(spec)].sort(), ['a', 'b']);
+	assert.deepEqual(
+		specRows(spec),
+		new Map([
+			['a', { personal: 'no', kept: 'a while' }],
+			['b', { personal: 'yes: an ID', kept: 'ever' }]
+		])
+	);
 });
+
+test('a SPEC table without a Kept column fails loudly', () => {
+	const spec = '### 10.1 Trust boundary\n| Table | Personal data |\n|---|---|\n| `a` | no |';
+	assert.throws(() => specRows(spec), /§10.1's table has no column headed "Kept"; add it/);
+});
+
+const record = (table, personal, kept) => ({ table, title: 'T', detail: 'D.', personal, kept });
+const rows = (...entries) => new Map(entries.map(([t, personal, kept]) => [t, { personal, kept }]));
+
+/** Each case: SPEC's rows, the JSON's records, and the problems found. */
+const cellCases = [
+	[
+		'equal cells pass, apostrophes either way',
+		rows(['a', "yes: a person's ID", 'ever'], ['b', 'no: names nobody', 'a while']),
+		[record('a', 'a person’s ID', 'ever'), record('b', null, 'a while')],
+		[]
+	],
+	[
+		'a Kept cell that differs',
+		rows(['a', 'no', 'a while']),
+		[record('a', null, 'ever')],
+		[
+			"durable-records: SPEC.md §10.1's Kept cell for `a` differs from src/lib/durable-records.json; make them the same"
+		]
+	],
+	[
+		'a yes cell where the JSON has no personal data',
+		rows(['a', 'yes: an ID', 'ever']),
+		[record('a', null, 'ever')],
+		[
+			"durable-records: SPEC.md §10.1's Personal data cell for `a` differs from src/lib/durable-records.json; make them the same"
+		]
+	],
+	[
+		'a no cell where the JSON has personal data',
+		rows(['a', 'no', 'ever']),
+		[record('a', 'an ID', 'ever')],
+		[
+			"durable-records: SPEC.md §10.1's Personal data cell for `a` differs from src/lib/durable-records.json; make them the same"
+		]
+	],
+	[
+		'a yes cell naming other personal data',
+		rows(['a', 'yes: a login', 'ever']),
+		[record('a', 'an ID', 'ever')],
+		[
+			"durable-records: SPEC.md §10.1's Personal data cell for `a` differs from src/lib/durable-records.json; make them the same"
+		]
+	],
+	[
+		'an entry missing the fields the pages render',
+		rows(),
+		[{ table: 'a', personal: null }],
+		[
+			"durable-records: src/lib/durable-records.json's `a` has no `detail`; add it",
+			"durable-records: src/lib/durable-records.json's `a` has no `kept`; add it",
+			"durable-records: src/lib/durable-records.json's `a` has no `title`; add it"
+		]
+	]
+];
+
+for (const [name, specRowsOf, records, found] of cellCases)
+	test(`SPEC cells against the JSON: ${name}`, () => {
+		assert.deepEqual(cellProblems(specRowsOf, records), found);
+	});
 
 /** Each case: a SPEC whose §10.1 has no `| Table |` table, though another section does. */
 const withoutTable = [
@@ -158,4 +232,12 @@ test('SPEC.md lists the three durable tables', () => {
 		'slug_holders',
 		'terms_acceptances'
 	]);
+});
+
+test("SPEC.md's Personal data and Kept cells say what durable-records.json says", () => {
+	const spec = readFileSync(new URL('../../SPEC.md', import.meta.url), 'utf8');
+	const records = JSON.parse(
+		readFileSync(new URL('../src/lib/durable-records.json', import.meta.url), 'utf8')
+	);
+	assert.deepEqual(cellProblems(specRows(spec), records), []);
 });

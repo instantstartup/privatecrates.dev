@@ -1,6 +1,7 @@
 // Fails unless three lists of the server's durable tables agree: the tables the server's migrations leave standing,
 // the table in SPEC §10.1 (the one statement of what the server stores durably), and src/lib/durable-records.json,
-// which the website renders. A new table cannot ship without being declared in both.
+// which the website renders. A new table cannot ship without being declared in both. SPEC's "Personal data" and
+// "Kept" cells must also say what the JSON's `personal` and `kept` say, since the legal pages render those.
 //
 // It also fails on a sentence elsewhere (the website's source, SPEC.md outside §10.1, docs/*.md) that names two of
 // the records together by hand: such a summary falls behind the list when a table is added. Pages render the list
@@ -49,25 +50,80 @@ export function standingTables(sqlFiles) {
 	return standing;
 }
 
+/** A Markdown table row's cells, trimmed. */
+function cells(line) {
+	return line.split('|').slice(1, -1).map((cell) => cell.trim());
+}
+
 /**
- * The tables named in the first column of SPEC §10.1's table: the backticked names in the rows after the first
- * `| Table |` header in the `### 10.1` section, up to the first line that is not a row. Throws when the section
- * has no such header, whatever later sections hold.
+ * SPEC §10.1's table, as a Map from each table's name to its `{ personal, kept }` cells: the rows after the first
+ * `| Table |` header in the `### 10.1` section, up to the first line that is not a row, each named by the backticked
+ * name in its first column and its cells read by their headers. Throws when the section has no such header, whatever
+ * later sections hold, or when the header has no "Personal data" or "Kept" column.
  */
-export function specTables(markdown) {
+export function specRows(markdown) {
 	const lines = markdown.split('\n');
 	const { start: section, end } = trustBoundary(lines);
 	const body = section < 0 ? [] : lines.slice(section + 1, end);
 	const found = body.findIndex((line) => /^\|\s*Table\s*\|/.test(line));
 	const header = found < 0 ? -1 : section + 1 + found;
 	if (header < 0) throw new Error('SPEC.md §10.1 has no table whose first column is headed "Table"');
-	const tables = new Set();
+	const headings = cells(lines[header]);
+	const column = (heading) => {
+		const index = headings.indexOf(heading);
+		if (index < 0) throw new Error(`SPEC.md §10.1's table has no column headed "${heading}"; add it`);
+		return index;
+	};
+	const [personal, kept] = [column('Personal data'), column('Kept')];
+	const rows = new Map();
 	for (const line of lines.slice(header + 1)) {
 		if (!line.startsWith('|')) break;
-		const name = /^\|\s*`(\w+)`\s*\|/.exec(line);
-		if (name) tables.add(name[1].toLowerCase());
+		const row = cells(line);
+		const name = /^`(\w+)`$/.exec(row[0] ?? '');
+		if (name) rows.set(name[1].toLowerCase(), { personal: row[personal] ?? '', kept: row[kept] ?? '' });
 	}
-	return tables;
+	return rows;
+}
+
+/** The tables named in the first column of SPEC §10.1's table (see `specRows`). */
+export function specTables(markdown) {
+	return new Set(specRows(markdown).keys());
+}
+
+/** SPEC.md writes straight apostrophes, the website typographic ones; they read the same. */
+function plain(text) {
+	return text.replaceAll('’', "'");
+}
+
+const CELL_FIX = 'differs from src/lib/durable-records.json; make them the same';
+
+/**
+ * One message, sorted, for each of SPEC §10.1's "Personal data" and "Kept" cells (`rows`, from `specRows`) that does
+ * not say what durable-records.json's entry (`records`) says, and for each entry lacking a field the pages render.
+ * A "Personal data" cell is "yes: " and the entry's `personal`, or begins "no" when that is null. Tables only one
+ * side lists are left to `problems`.
+ */
+export function cellProblems(rows, records) {
+	const found = [];
+	for (const record of records) {
+		for (const field of ['title', 'detail', 'kept']) {
+			if (typeof record[field] !== 'string' || record[field] === '')
+				found.push(
+					`durable-records: src/lib/durable-records.json's \`${record.table}\` has no \`${field}\`; add it`
+				);
+		}
+		const row = rows.get(record.table.toLowerCase());
+		if (!row) continue;
+		const personal =
+			record.personal === null
+				? /^no\b/.test(row.personal)
+				: plain(row.personal) === plain(`yes: ${record.personal}`);
+		if (!personal)
+			found.push(`durable-records: SPEC.md §10.1's Personal data cell for \`${record.table}\` ${CELL_FIX}`);
+		if (typeof record.kept === 'string' && plain(row.kept) !== plain(record.kept))
+			found.push(`durable-records: SPEC.md §10.1's Kept cell for \`${record.table}\` ${CELL_FIX}`);
+	}
+	return found.sort();
 }
 
 function message(table, list, standing) {
@@ -155,13 +211,18 @@ export function summaryProblems(sources) {
 }
 
 if (fileURLToPath(import.meta.url) === realpathSync(argv[1])) {
-	const json = JSON.parse(readFileSync(LIST, 'utf8')).map((record) => record.table.toLowerCase());
+	const records = JSON.parse(readFileSync(LIST, 'utf8'));
+	const rows = specRows(readFileSync(SPEC, 'utf8'));
 	const lists = [
-		{ name: 'SPEC.md §10.1', tables: specTables(readFileSync(SPEC, 'utf8')) },
-		{ name: 'website/src/lib/durable-records.json', tables: new Set(json) }
+		{ name: 'SPEC.md §10.1', tables: new Set(rows.keys()) },
+		{
+			name: 'website/src/lib/durable-records.json',
+			tables: new Set(records.map((record) => record.table.toLowerCase()))
+		}
 	];
 	const found = [
 		...problems(standingTables(readMigrations(MIGRATIONS)), lists),
+		...cellProblems(rows, records),
 		...summaryProblems(readSummarySources())
 	];
 	for (const problem of found) console.error(problem);

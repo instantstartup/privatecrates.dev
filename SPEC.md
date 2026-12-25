@@ -781,18 +781,19 @@ What the service sees: caller tokens and crate bytes in transit during publish. 
 below, in Postgres, and nothing else; everything else it keeps is a cache, keyed by token hashes. What it can do:
 write to each tenant's storage repository, through the storage App.
 
-| Table | What it holds | Personal data | Why not in the customer's repository |
-|---|---|---|---|
-| `terms_acceptances` | who accepted which version of the terms for which GitHub organisation, and when | yes: GitHub logins and IDs | it is our evidence of the acceptance, and the customer can delete their repository |
-| `provenance_verdicts` | a SHA-256 fingerprint of each version whose provenance was verified, so it is checked once per version | no: the fingerprint names no crate | a verdict found in a repository we write to would vouch for nothing |
-| `slug_holders` | which GitHub organisation holds each registry name, and since when | yes: a GitHub account ID, a person's own for a personal account | the settings in a repository are what its organisation asks for; which organisation has a name can't depend on what another organisation's repository says |
+| Table | What it holds | Personal data | Kept | Why not in the customer's repository |
+|---|---|---|---|---|
+| `terms_acceptances` | who accepted which version of the terms for which GitHub organisation, and when | yes: the GitHub IDs and logins of the admin who accepted the terms and of the account they accepted for | for as long as the organisation uses PrivateCrates, then for 6 years, as evidence of the agreement | it is our evidence of the acceptance, and the customer can delete their repository |
+| `provenance_verdicts` | a SHA-256 fingerprint of each version whose provenance was verified, so it is checked once per version | no: the fingerprint names no crate | for as long as the service runs; a fingerprint names no crate and no person | a verdict found in a repository we write to would vouch for nothing |
+| `slug_holders` | which GitHub organisation holds each registry name, and since when | yes: the GitHub ID of the account holding a registry name, a person's own for a personal account | for as long as the organisation holds the name, including after it stops using PrivateCrates; when it moves to another name, the record moves with it and the old name is free | the settings in a repository are what its organisation asks for; which organisation has a name can't depend on what another organisation's repository says |
 
 This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`
 mirrors it for the website, and `website/scripts/check-durable-records.js` (run by `pnpm lint`) fails unless this
 table, that file and the tables the migrations in `crates/privatecrates-server/migrations` leave standing all name
-the same tables. It also fails on a sentence outside this section (in the website's source, this file or `docs/`)
-that names two of these records together by hand: pages render them from `durable-records.json`, and documents
-point here.
+the same tables, and unless each row's "Personal data" and "Kept" cells say what that file's `personal` and `kept`
+say: "yes: " and its `personal`, or "no" first when it has none (apostrophes may be straight here). It also fails
+on a sentence outside this section (in the website's source, this file or `docs/`) that names two of these records
+together by hand: pages render them from `durable-records.json`, and documents point here.
 
 Threats this design has to survive, and how:
 
