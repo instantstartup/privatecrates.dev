@@ -11,11 +11,10 @@ use std::{
 
 use axum::body::Body;
 use bytes::Bytes;
-use http_body_util::{BodyExt, LengthLimitError, Limited};
 
 use crate::{
     AppState,
-    auth::{Caller, Credential},
+    auth::{Caller, Credential, Resolver, token_hash},
     config::Config,
     error::ApiError,
     oidc::VerifiedToken,
@@ -74,11 +73,10 @@ pub async fn identify(
     match credential {
         Credential::Oidc(token) => {
             let verified = state.oidc.validate_identity(&token).await?;
-            if verified.claims.owner_id() != Some(tenant.org_id) {
+            if verified.owner_id() != Some(tenant.org_id) {
                 return Err(ApiError::WorkflowOutsideOrganisation);
             }
             let repository_id = verified
-                .claims
                 .repository_id()
                 .ok_or(ApiError::OidcRepositoryMissing)?;
             Ok(Identified::Workflow {
@@ -88,32 +86,45 @@ pub async fn identify(
             })
         }
         Credential::Registry(_) => Err(ApiError::RegistryTokenReadOnly),
-        credential @ (Credential::AppUser(_) | Credential::GitHub(_)) => {
+        Credential::AppUser(token) => {
             let resolver = resolver(state, tenant);
-            let caller = resolver.caller(credential).await?;
-            // Before anything about this registry's settings or organisation: an outsider learns nothing more.
-            if !resolver.can_use_registry(&caller).await? {
-                return Err(ApiError::NoAccess);
-            }
-            // Only a registry token resolves to no person, and it is read-only.
-            let user_id = resolver
-                .user_id(&caller)
-                .await?
-                .ok_or(ApiError::RegistryTokenReadOnly)?;
+            let access = resolver.app_user(&token).await?;
+            let user_id = access.user_id;
+            let caller = Caller::User { access, token };
+            may_use_registry(&resolver, &caller).await?;
+            Ok(Identified::User { caller, user_id })
+        }
+        Credential::GitHub(token) => {
+            let resolver = resolver(state, tenant);
+            let hash = token_hash(&token);
+            let caller = Caller::GitHubToken {
+                token: token.clone(),
+                hash,
+            };
+            may_use_registry(&resolver, &caller).await?;
+            let user_id = resolver.github_token_user_id(&token, hash).await?;
             Ok(Identified::User { caller, user_id })
         }
     }
 }
 
-/// Reads a publish's body, refusing it once it passes `limit` bytes.
-pub async fn read_body(body: Body, limit: u64) -> Result<Bytes, ApiError> {
-    let cap = usize::try_from(limit).unwrap_or(usize::MAX);
-    match Limited::new(body, cap).collect().await {
-        Ok(collected) => Ok(collected.to_bytes()),
-        Err(e) if e.is::<LengthLimitError>() => Err(ApiError::BodyTooLarge { limit }),
-        // The client stopped sending: what arrived is not a whole publish.
-        Err(_) => Err(ApiError::BodyTruncated),
+/// Refuses a person who may not use this registry, before anything about its settings or organisation is looked
+/// at: an outsider learns nothing more.
+async fn may_use_registry(resolver: &Resolver<'_>, caller: &Caller) -> Result<(), ApiError> {
+    if resolver.can_use_registry(caller).await? {
+        Ok(())
+    } else {
+        Err(ApiError::NoAccess)
     }
+}
+
+/// Reads a publish's body. Its size is capped at [`body_limit`] by the router's body layer, which answers a body cut
+/// off there with its own refusal; any other failure is a client that stopped sending, and what arrived is not a
+/// whole publish.
+pub async fn read_body(body: Body) -> Result<Bytes, ApiError> {
+    axum::body::to_bytes(body, usize::MAX)
+        .await
+        .map_err(|_| ApiError::BodyTruncated)
 }
 
 /// A fixed-window limit on publishes per publisher (SPEC §10.2).
@@ -146,17 +157,6 @@ impl PublishLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn a_body_past_its_limit_is_refused() {
-        let read = read_body(Body::from(vec![0u8; 10]), 10).await.unwrap();
-        assert_eq!(read.len(), 10);
-        let refused = read_body(Body::from(vec![0u8; 11]), 10).await;
-        assert!(
-            matches!(refused, Err(ApiError::BodyTooLarge { limit: 10 })),
-            "{refused:?}"
-        );
-    }
 
     #[tokio::test]
     async fn each_publisher_has_one_window() {

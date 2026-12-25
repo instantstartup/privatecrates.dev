@@ -389,7 +389,7 @@ pub async fn publish(
     if !state.publish_limiter.allow(publisher.key()).await {
         return Err(ApiError::PublishRateLimited);
     }
-    let body = publish_gate::read_body(body, publish_gate::body_limit(&state.config)).await?;
+    let body = publish_gate::read_body(body).await?;
     publish::publish(&state, &tenant, publisher, body).await
 }
 
