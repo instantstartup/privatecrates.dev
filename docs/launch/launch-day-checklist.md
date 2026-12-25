@@ -171,8 +171,8 @@ Not yet, and no independent penetration test yet. They are on the roadmap on the
 The client side is open source: the credential provider, the CLI and the verifier are MIT OR Apache-2.0, so
 everything that runs on your machines and in your CI is open. The server is BSL 1.1: you may read and audit it, and
 the licence doesn't let anyone sell it as a hosted service. Each version becomes Apache-2.0
-four years after its release. We don't accept code contributions to the BSL parts, because we must hold the rights
-to them; bug reports are welcome.
+four years after its release. We don't take outside pull requests; bug reports and suggestions are welcome as
+issues.
 
 **Can I self-host?**
 Not today. The BSL would allow it for your own organisations, and the server builds from the public repository,
@@ -233,7 +233,7 @@ trust page.
 | Commits by the storage App, marked verified (SPEC.md l.732–733); verifier on publish and daily | crates/cargo-privatecrates/src/main.rs (`verify` help: "on each publish and daily"); SPEC.md §10.3 |
 | Laptops can't publish by default | website/src/lib/snippets.ts (`ownersToml`, `publishRefused`) |
 | No SOC 2 / ISO 27001 / pen test; on the roadmap | website/src/routes/trust/+page.svelte l.32–33, l.332–333 |
-| Licences, BSL grant, four years, no BSL contributions | README.md (Licences); SPEC.md §2.4 |
+| Licences, BSL grant, four years, no outside pull requests | README.md (Licences); SPEC.md §2.4 |
 | Not offered self-hosted today; the server builds from the public repository | crates/privatecrates-server/Cargo.toml (crates.io dependencies only); deny.toml (`allow-registry`: crates.io alone) |
 | Pricing examples (12 → $70, 40 → $100, 1,000 → $500), who counts, read grace 14 days, SSO | crates/privatecrates-server/src/pricing.rs; website/src/routes/pricing/+page.svelte (paid FAQ, l.195, l.210); SPEC.md §2.2 |
 | GitHub.com only, no GHES, no mirror | SPEC.md l.50 and non-goals |
