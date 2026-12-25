@@ -15,6 +15,10 @@
 			'On GitHub, the thief can list repository metadata, nothing else. Through PrivateCrates the token is the developer’s credential for up to 8 hours: it reads the crates that developer can read, and yanks or publishes where they’re allowed, until the developer signs out everywhere (see below), which ends it within seconds.'
 		],
 		[
+			'A developer enters a sign-in code someone else started',
+			'The code signs in whoever started it, as that developer, with the same reach as a stolen token (above). Only enter a code that your own terminal printed just now. If you entered one you did not start, sign out everywhere (see “If it is your laptop” below).'
+		],
+		[
 			'A CI registry token is stolen',
 			'The thief can read your crates for under an hour. We can revoke every outstanding token at once by rotating the signing key.'
 		],

@@ -201,12 +201,13 @@ fn run(cli: &Cli) -> Result<Outcome, Error> {
             let started = account::start_login(&domain)?;
             Outcome {
                 text: format!(
-                    "To sign in to {}, open {} and enter the code {} (it expires in {} minutes). Once it is \
-                     approved, run: cargo privatecrates login --finish{}",
+                    "To sign in to {}, open {} and enter the code {} (it expires in {} minutes). {} Once it \
+                     is approved, run: cargo privatecrates login --finish{}",
                     started.apex,
                     started.verification_uri,
                     started.user_code,
                     started.expires_in_seconds / 60,
+                    privatecrates_auth::device::ONLY_YOUR_OWN_CODE,
                     domain.flag()
                 ),
                 json: serde_json::to_value(&started).expect("serialisable"),
