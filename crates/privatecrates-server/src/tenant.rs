@@ -22,7 +22,9 @@ use privatecrates_common::{
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, watch};
 
-use crate::github::{AppKind, Conditional, GitHub, GitHubError, Repo};
+use crate::github::{
+    AppKind, Conditional, GitHub, GitHubError, InstallationRepos, Repo, RepositorySelection,
+};
 use crate::records::{Records, RecordsError};
 
 mod slugs;
@@ -95,6 +97,12 @@ pub enum TenantError {
     #[error("the storage App must be installed on exactly one repository, not {count}")]
     #[diagnostic(code(tenant::storage_repositories))]
     StorageRepositories { count: usize },
+    #[error(
+        "the storage App is installed on all repositories; it must be installed on selected repositories, the \
+         storage repository alone"
+    )]
+    #[diagnostic(code(tenant::storage_all_repositories))]
+    StorageAllRepositories,
     #[error("privatecrates.toml is missing from the storage repository")]
     #[diagnostic(code(tenant::no_settings))]
     NoSettings,
@@ -117,6 +125,24 @@ pub enum TenantError {
     },
 }
 
+/// Why a storage App installation does not give the storage repository alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StorageSelectionError {
+    /// Installed on all repositories, whatever their number: it also covers every repository created later.
+    AllRepositories,
+    /// Installed on selected repositories, but not on exactly one.
+    Repositories { count: usize },
+}
+
+impl From<StorageSelectionError> for TenantError {
+    fn from(error: StorageSelectionError) -> Self {
+        match error {
+            StorageSelectionError::AllRepositories => Self::StorageAllRepositories,
+            StorageSelectionError::Repositories { count } => Self::StorageRepositories { count },
+        }
+    }
+}
+
 impl From<StorageFileError> for TenantError {
     fn from(error: StorageFileError) -> Self {
         match error {
@@ -134,6 +160,7 @@ impl TenantError {
         match self {
             Self::GitHub { .. } | Self::Refresh { .. } => true,
             Self::StorageRepositories { .. }
+            | Self::StorageAllRepositories
             | Self::NoSettings
             | Self::Invalid { .. }
             | Self::NotUtf8 { .. }
@@ -843,6 +870,18 @@ impl Tenants {
     }
 }
 
+/// The storage repository a storage App installation was given: the one repository its admin selected. An installation
+/// on all repositories is refused whatever their number, as it also covers every repository created later.
+pub(crate) fn storage_repo(listing: &InstallationRepos) -> Result<&Repo, StorageSelectionError> {
+    match (listing.selection, listing.repos.as_slice()) {
+        (RepositorySelection::All, _) => Err(StorageSelectionError::AllRepositories),
+        (RepositorySelection::Selected, [repo]) => Ok(repo),
+        (RepositorySelection::Selected, repos) => {
+            Err(StorageSelectionError::Repositories { count: repos.len() })
+        }
+    }
+}
+
 async fn load(
     gh: &GitHub,
     blobs: &BlobCache,
@@ -854,10 +893,8 @@ async fn load(
     let token = gh
         .installation_token(AppKind::Storage, storage_installation)
         .await?;
-    let repos = gh.installation_repositories(&token).await?;
-    let [repo]: [Repo; 1] = repos
-        .try_into()
-        .map_err(|r: Vec<Repo>| TenantError::StorageRepositories { count: r.len() })?;
+    let listing = gh.installation_repositories(&token).await?;
+    let repo = storage_repo(&listing)?;
     let tenant = Tenant {
         slug: String::new(),
         org_login: org.login.clone(),
@@ -927,6 +964,40 @@ pub(crate) mod tests {
             write_lock: Mutex::new(()),
             is_phantom: false,
             personal: false,
+        }
+    }
+
+    #[test]
+    fn storage_repo_needs_one_selected_repository() {
+        use RepositorySelection::{All, Selected};
+        for selection in [All, Selected] {
+            for count in 0..3_u64 {
+                let repos = (0..count)
+                    .map(|id| Repo {
+                        id,
+                        name: format!("repo-{id}"),
+                        full_name: format!("acme/repo-{id}"),
+                        owner: crate::github::Account {
+                            login: "acme".into(),
+                            id: 100,
+                            kind: None,
+                        },
+                        default_branch: "main".into(),
+                        permissions: None,
+                    })
+                    .collect();
+                let listing = InstallationRepos { selection, repos };
+                let got = storage_repo(&listing);
+                match (selection, count, got) {
+                    (Selected, 1, Ok(repo)) => assert_eq!(repo.id, 0),
+                    (All, _, Err(StorageSelectionError::AllRepositories)) => {}
+                    (Selected, 0 | 2, Err(StorageSelectionError::Repositories { count: seen }))
+                        if seen as u64 == count => {}
+                    (selection, count, got) => {
+                        panic!("{selection:?} with {count} repositories gave {got:?}")
+                    }
+                }
+            }
         }
     }
 

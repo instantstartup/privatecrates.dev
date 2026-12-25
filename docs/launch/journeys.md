@@ -148,7 +148,7 @@ For an organisation of 5 or fewer members, as admin (a GitHub organisation owner
 | 8 | GitHub | **Create repository** | |
 | 9 | browser | back to the PrivateCrates tab | step 2 is done once the reader App sees `crates-store` (`suggested_repo` in `onboarding_doc`) |
 | 10 | `/account` | **Install the storage App on GitHub** | same tab: GitHub's install page with the organisation and `crates-store` pre-selected (`suggested_target_id`, `repository_ids[]` and `state` in `storage_app_step`) |
-| 11 | GitHub | **Install** | back to `/account?state=acme&…`: acme is selected, step 3 is done when the App sees exactly one repository, and the name field has focus |
+| 11 | GitHub | **Install** | back to `/account?state=acme&…`: acme is selected, step 3 is done when the App sees exactly one selected repository, and the name field has focus |
 | 12–13 | `/account` | the name is filled in (the organisation's login, or `<login>-crates` when another organisation holds that name: `suggested_slug`); tick the terms box; **Create registry** | the storage App commits `privatecrates.toml`; discovery runs; "Every step we can check is done. Opening your registry…" (the immutable-releases step is still `unchecked`); the plan step is done (free, or "Free during the preview"), so the checklist does not list it |
 | 14 | `/account` | **Open the repository’s settings on GitHub ↗**, under "Before your first publish: turn on immutable releases" (`RegistryNextSteps.svelte`) | new tab: `crates-store`'s settings |
 | 15–16 | GitHub | General → Releases → turn on immutable releases | never checked on the website (below); the prompt goes once a version is published |

@@ -30,11 +30,12 @@ use crate::{
     compliance,
     error::{ApiError, CONTACT_EMAIL},
     github::{
-        Account, AppKind, FileWrite, GitHubError, Membership, Organization, Repo, TreeEntry, User,
+        Account, AppKind, FileWrite, GitHubError, InstallationRepos, Membership, Organization,
+        Repo, TreeEntry, User,
     },
     records::{self, Acceptance, Via},
     session::{self, Session, clear_session_cookie},
-    tenant::{SETTINGS_PATH, Scope, Tenant, slug_is_valid},
+    tenant::{SETTINGS_PATH, Scope, Tenant, slug_is_valid, storage_repo},
 };
 use privatecrates_common::settings::{is_reserved, parse_settings};
 
@@ -295,8 +296,8 @@ async fn admin(state: &AppState, session: &Session, org: &str) -> Result<Members
 struct Storage {
     installation: u64,
     token: String,
-    /// The repositories it is installed on.
-    repos: Vec<Repo>,
+    /// The repositories it is installed on, and how they were chosen.
+    listing: InstallationRepos,
 }
 
 /// The storage App's installation on an organisation or personal account, if it is installed there.
@@ -312,38 +313,39 @@ async fn storage(state: &AppState, org: &str, personal: bool) -> Result<Option<S
         .gh
         .installation_token(AppKind::Storage, installation.id)
         .await?;
-    let repos = state.gh.installation_repositories(&token).await?;
+    let listing = state.gh.installation_repositories(&token).await?;
     Ok(Some(Storage {
         installation: installation.id,
         token,
-        repos,
+        listing,
     }))
 }
 
-/// What the storage App sees: when not exactly one repository, which of them looks like the storage repository.
-async fn storage_seen(state: &AppState, storage: Storage) -> Result<StorageSeen, ApiError> {
-    let lookalike = if storage.repos.len() == 1 {
-        None
-    } else {
-        let checks = settings_checks(&storage.repos);
-        let found = try_join_all(
-            checks
-                .iter()
-                .map(|repo| settings_entry(state, &storage.token, repo)),
-        )
-        .await?;
+/// What the storage App sees: when it is not the storage repository alone, which repository looks like it.
+async fn storage_seen(
+    state: &AppState,
+    installation_id: u64,
+    token: &str,
+    listing: InstallationRepos,
+) -> Result<StorageSeen, ApiError> {
+    let mut seen = StorageSeen {
+        installation_id,
+        listing,
+        lookalike: None,
+    };
+    if !seen.ready() {
+        let checks = settings_checks(&seen.listing.repos);
+        let found =
+            try_join_all(checks.iter().map(|repo| settings_entry(state, token, repo))).await?;
         let with_settings: Vec<u64> = checks
             .iter()
             .zip(found)
             .filter_map(|(repo, found)| found.map(|_| repo.id))
             .collect();
-        lookalike(&storage.repos, |repo| with_settings.contains(&repo.id)).cloned()
-    };
-    Ok(StorageSeen {
-        installation_id: storage.installation,
-        repos: storage.repos,
-        lookalike,
-    })
+        seen.lookalike =
+            lookalike(&seen.listing.repos, |repo| with_settings.contains(&repo.id)).cloned();
+    }
+    Ok(seen)
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -593,14 +595,27 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
                 .account_installation(AppKind::Reader, &org.login, membership.personal)
                 .await?;
             let storage = storage(state, &org.login, membership.personal).await?;
-            let settings = match &storage {
-                Some(storage) if storage.repos.len() == 1 => {
-                    let repo = &storage.repos[0];
-                    settings_file(state, &storage.token, repo)
-                        .await?
-                        .map(|content| (repo.full_name.clone(), content))
-                }
-                _ => None,
+            let storage = match storage {
+                Some(Storage {
+                    installation,
+                    token,
+                    listing,
+                }) => Some((
+                    storage_seen(state, installation, &token, listing).await?,
+                    token,
+                )),
+                None => None,
+            };
+            // The storage repository, once the step is ready; until then nothing is read from any repository as if it
+            // were that one.
+            let ready = storage
+                .as_ref()
+                .and_then(|(seen, token)| Some((token, seen.repo()?)));
+            let settings = match ready {
+                Some((token, repo)) => settings_file(state, token, repo)
+                    .await?
+                    .map(|content| (repo.full_name.clone(), content)),
+                None => None,
             };
             // Until the storage App is installed, look for the repository the pre-filled link creates: the reader
             // App can see it, so the checklist moves on by itself and the install link can pre-select it.
@@ -617,20 +632,15 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
                 }
                 _ => None,
             };
-            let readers = match &storage {
+            let readers = match ready {
                 _ if !admin => StorageReaders::NotAdmin,
-                Some(storage) if storage.repos.len() == 1 => {
-                    StorageReaders::read(
-                        &state.gh,
-                        Ok(storage.token.clone()),
-                        &storage.repos[0].full_name,
-                    )
-                    .await
+                Some((token, repo)) => {
+                    StorageReaders::read(&state.gh, Ok(token.clone()), &repo.full_name).await
                 }
-                _ => StorageReaders::Unknown,
+                None => StorageReaders::Unknown,
             };
             let storage_app = match storage {
-                Some(storage) => StorageApp::Installed(storage_seen(state, storage).await?),
+                Some((seen, _)) => StorageApp::Installed(seen),
                 None => StorageApp::NotInstalled,
             };
             (
@@ -871,9 +881,7 @@ fn known_storage_repo<'a>(
     suggested: Option<&'a Repo>,
 ) -> Option<&'a str> {
     let seen = match app {
-        StorageApp::Installed(seen) if seen.repos.len() == 1 => {
-            Some(seen.repos[0].full_name.as_str())
-        }
+        StorageApp::Installed(seen) => seen.repo().map(|repo| repo.full_name.as_str()),
         _ => None,
     };
     registered
@@ -1025,10 +1033,10 @@ async fn settings(
     let storage_not_ready = || ApiError::StorageNotReady {
         org: org.login.clone(),
     };
-    let Storage { token, repos, .. } = storage(&state, &org.login, membership.personal)
+    let Storage { token, listing, .. } = storage(&state, &org.login, membership.personal)
         .await?
         .ok_or_else(storage_not_ready)?;
-    let [repo]: [Repo; 1] = repos.try_into().map_err(|_| storage_not_ready())?;
+    let repo = storage_repo(&listing).map_err(|_| storage_not_ready())?;
     let registry = state.config.tenant_base_url(&slug);
     let apex = state.config.apex_url();
     let content = format!(
@@ -1064,7 +1072,7 @@ async fn settings(
         Ok(_) => {}
         Err(GitHubError::Conflict) => {
             return Err(ApiError::SettingsExist {
-                repository: repo.full_name,
+                repository: repo.full_name.clone(),
             });
         }
         Err(e) => return Err(e.into()),
@@ -1335,7 +1343,7 @@ async fn errors() -> Json<Vec<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::github::Account;
+    use crate::github::{Account, RepositorySelection};
 
     const GITHUB: &str = "https://github.example";
 
@@ -1357,7 +1365,10 @@ mod tests {
     fn installed(names: &[&str]) -> StorageApp {
         StorageApp::Installed(StorageSeen {
             installation_id: 42,
-            repos: names.iter().map(|name| repo(name)).collect(),
+            listing: InstallationRepos {
+                selection: RepositorySelection::Selected,
+                repos: names.iter().map(|name| repo(name)).collect(),
+            },
             lookalike: None,
         })
     }
@@ -1398,7 +1409,10 @@ mod tests {
         let store = repo("crates-store");
         let several = StorageApp::Installed(StorageSeen {
             installation_id: 42,
-            repos: vec![repo("web"), repo("crates-store")],
+            listing: InstallationRepos {
+                selection: RepositorySelection::Selected,
+                repos: vec![repo("web"), repo("crates-store")],
+            },
             lookalike: Some(repo("crates-store")),
         });
         let create = format!(
