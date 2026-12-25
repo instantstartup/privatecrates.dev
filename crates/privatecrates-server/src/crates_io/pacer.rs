@@ -284,7 +284,7 @@ mod tests {
         let mut waiting_since: Option<Instant> = None;
         let mut to_refuse = None;
         for &(at, caller, event) in log {
-            if let Some(refused) = to_refuse.take()
+            if let Some(refused) = to_refuse
                 && (refused, Event::Refused) != (caller, event)
             {
                 return Err(format!(
@@ -302,7 +302,7 @@ mod tests {
                         Priority::Other => other.push_back(caller),
                     }
                 }
-                Event::Refused if to_refuse.is_none() => {
+                Event::Refused if to_refuse.take().is_none() => {
                     return Err(format!(
                         "caller {caller} refused with {} Others waiting",
                         other.len()
