@@ -1811,6 +1811,7 @@ fn router(fake: FakeGitHub) -> Router {
         )
         .route("/repos/{owner}/{repo}/contents/{*path}", put(put_contents))
         .route("/repos/{owner}/{repo}/commits", get(list_commits))
+        .route("/repos/{owner}/{repo}/collaborators", get(collaborators))
         .route(
             "/repos/{owner}/{repo}/collaborators/{username}/permission",
             get(collaborator_permission),
@@ -2133,6 +2134,40 @@ async fn collaborator_permission(
         "user": { "login": user.login, "id": user.id },
     }))
     .into_response()
+}
+
+/// Who can read a repository, for an installation token that covers it (metadata read is enough): every user with
+/// access to it, in ID order, the `admin` role marked in `permissions`.
+async fn collaborators(
+    State(fake): State<FakeGitHub>,
+    headers: HeaderMap,
+    Path((owner, name)): Path<(String, String)>,
+    Query(page): Query<Page>,
+) -> Response {
+    let w = fake.world();
+    let (repo, _) = match storage_access(&w, &headers, &owner, &name) {
+        Ok(found) => found,
+        Err(e) => return e,
+    };
+    let mut readers: Vec<&User> = w
+        .users
+        .values()
+        .filter(|u| u.repos.contains_key(&repo))
+        .collect();
+    readers.sort_by_key(|u| u.id);
+    let all: Vec<Value> = readers
+        .iter()
+        .map(|u| {
+            let push = u.repos[&repo];
+            let admin = u.roles.get(&repo).is_some_and(|r| r == "admin");
+            json!({
+                "login": u.login,
+                "id": u.id,
+                "permissions": { "pull": true, "push": push, "admin": admin },
+            })
+        })
+        .collect();
+    Json(paginate(&all, &page)).into_response()
 }
 
 #[derive(Deserialize)]

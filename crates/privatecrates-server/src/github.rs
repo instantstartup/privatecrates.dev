@@ -387,6 +387,34 @@ impl CollaboratorPermission {
     }
 }
 
+/// Who GitHub lists as able to read a repository, as far as [`GitHub::repository_collaborators`] read.
+#[derive(Debug, Clone)]
+pub struct Collaborators {
+    pub accounts: Vec<Collaborator>,
+    /// More accounts can read the repository than the listing reads: `accounts` holds the first of them.
+    pub truncated: bool,
+}
+
+impl Collaborators {
+    /// How many of the accounts read are not the repository's admins.
+    pub fn non_admins(&self) -> usize {
+        self.accounts
+            .iter()
+            .filter(|a| !a.permissions.admin)
+            .count()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Collaborator {
+    pub login: String,
+    #[serde(default)]
+    pub permissions: Permissions,
+}
+
+/// The most pages of [`PER_PAGE`] accounts [`GitHub::repository_collaborators`] reads.
+const MAX_COLLABORATOR_PAGES: usize = 10;
+
 /// A user access token from the web sign-in flow.
 pub struct UserToken {
     pub access_token: String,
@@ -821,6 +849,44 @@ impl GitHub {
             Err(GitHubError::NotFound) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    /// Every account that can read a repository (`owner/name`), with an installation token that can read its
+    /// metadata: outside and direct collaborators, and members through a team, the organisation's base permission
+    /// or ownership. It reads at most [`MAX_COLLABORATOR_PAGES`] pages, then asks for one account past them to set
+    /// `truncated`.
+    pub async fn repository_collaborators(
+        &self,
+        token: &str,
+        repo: &str,
+    ) -> Result<Collaborators, GitHubError> {
+        let page = |page: usize, per_page: usize| async move {
+            json::<Vec<Collaborator>>(
+                self.request(Method::GET, &format!("/repos/{repo}/collaborators"), token)
+                    .query(&[("affiliation", "all")])
+                    .query(&[("per_page", per_page), ("page", page)])
+                    .send_via(self)
+                    .await?,
+            )
+            .await
+        };
+        let mut accounts = Vec::new();
+        for n in 1..=MAX_COLLABORATOR_PAGES {
+            let batch = page(n, PER_PAGE).await?;
+            let full = batch.len() == PER_PAGE;
+            accounts.extend(batch);
+            if !full {
+                return Ok(Collaborators {
+                    accounts,
+                    truncated: false,
+                });
+            }
+        }
+        let past = page(MAX_COLLABORATOR_PAGES * PER_PAGE + 1, 1).await?;
+        Ok(Collaborators {
+            accounts,
+            truncated: !past.is_empty(),
+        })
     }
 
     // --- Calls with the caller's token ---
@@ -1629,18 +1695,64 @@ fn web_flow_error(code: Option<String>) -> GitHubError {
 mod tests {
     use super::*;
     use crate::http_error::tests::{refused_request, undecodable_answer};
+    use privatecrates_testkit::FakeGitHub;
 
-    #[tokio::test]
-    async fn the_web_flow_exchange_tells_a_refused_secret_from_a_rejected_code() {
-        use privatecrates_testkit::{FakeGitHub, READER_CLIENT_ID, READER_CLIENT_SECRET};
-        let fake = FakeGitHub::start().await;
+    fn client(fake: &FakeGitHub) -> GitHub {
         let mut config = crate::config::tests::config("privatecrates.dev");
         config.github_api = fake.url.parse().unwrap();
         config.github_web = fake.url.parse().unwrap();
         let key = privatecrates_testkit::app_private_key().as_bytes().to_vec();
         config.reader_app.private_key_pem = key.clone();
         config.storage_app.private_key_pem = key;
-        let gh = GitHub::new(&config).unwrap();
+        GitHub::new(&config).unwrap()
+    }
+
+    #[tokio::test]
+    async fn collaborators_are_read_page_by_page_up_to_a_thousand() {
+        let fake = FakeGitHub::start().await;
+        let gh = client(&fake);
+        // (readers, of them admins, accounts read, non-admins, truncated)
+        let cases = [
+            (0, 0, 0, 0, false),
+            (150, 2, 150, 148, false),
+            (1000, 1, 1000, 999, false),
+            (1001, 1, 1000, 999, true),
+        ];
+        for (case, (readers, admins, read, non_admins, truncated)) in cases.into_iter().enumerate()
+        {
+            let org = fake.add_org(&format!("org{case}"), &format!("org{case}"));
+            for n in 0..readers {
+                let token =
+                    fake.add_user(&format!("user{n}"), "gho_", &[(org.storage_repo, false)]);
+                if n < admins {
+                    fake.set_repo_role(&token, org.storage_repo, "admin");
+                }
+            }
+            let token = gh
+                .installation_token(AppKind::Storage, org.storage_installation)
+                .await
+                .unwrap();
+            let found = gh
+                .repository_collaborators(&token, &format!("org{case}/crates-store"))
+                .await
+                .unwrap();
+            let want = (read, non_admins, truncated);
+            assert_eq!(
+                (found.accounts.len(), found.non_admins(), found.truncated),
+                want,
+                "{readers} readers"
+            );
+            if readers > 0 {
+                assert_eq!(found.accounts[0].login, "user0");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_web_flow_exchange_tells_a_refused_secret_from_a_rejected_code() {
+        use privatecrates_testkit::{READER_CLIENT_ID, READER_CLIENT_SECRET};
+        let fake = FakeGitHub::start().await;
+        let gh = client(&fake);
         let token = fake.add_user("alice", "ghu_", &[]);
         let code = fake.web_flow_code(&token);
         let callback = "https://privatecrates.dev/auth/github/callback";
