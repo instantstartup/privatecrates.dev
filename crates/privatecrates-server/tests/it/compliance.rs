@@ -335,6 +335,25 @@ async fn forged_provenance() {
 }
 
 #[tokio::test]
+async fn an_oversized_release_asset_is_refused_not_read() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    publish(&h, repo, "0.1.0").await;
+    let oversized = vec![b'x'; h.state.config.max_crate_bytes + 1];
+    h.fake.replace_asset(
+        h.org.storage_repo,
+        "story_engine-0.1.0",
+        "story_engine-0.1.0.provenance.jwt",
+        &oversized,
+    );
+    let session = member(&h, "carol", "member").await;
+    // Read whole it would be checked and found invalid; past the cap it is not read at all, and the report fails.
+    let response = h.api_get("/api/orgs/acme/compliance", &session).await;
+    assert_eq!(response.status(), 502);
+    assert_eq!(error_code(response).await, "github::request_failed");
+}
+
+#[tokio::test]
 async fn a_name_clash_with_crates_io() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");

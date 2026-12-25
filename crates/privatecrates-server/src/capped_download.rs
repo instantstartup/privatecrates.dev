@@ -11,14 +11,45 @@ pub(crate) struct TooLarge {
     pub(crate) max_bytes: u64,
 }
 
+/// What a download has received against its cap: every capped read counts its bytes through this.
+#[derive(Debug)]
+pub(crate) struct Cap {
+    max_bytes: u64,
+    received: u64,
+}
+
+impl Cap {
+    /// A download of `declared` bytes, when its response said, refused at once when that is past `max_bytes`.
+    pub(crate) fn new(declared: Option<u64>, max_bytes: u64) -> Result<Self, TooLarge> {
+        if declared.is_some_and(|n| n > max_bytes) {
+            return Err(TooLarge { max_bytes });
+        }
+        Ok(Self {
+            max_bytes,
+            received: 0,
+        })
+    }
+
+    /// Counts `n` more bytes received, refused once they pass the cap: the bytes received are what count, whatever
+    /// length was declared.
+    pub(crate) fn take(&mut self, n: usize) -> Result<(), TooLarge> {
+        self.received = self.received.saturating_add(n as u64);
+        if self.received > self.max_bytes {
+            return Err(TooLarge {
+                max_bytes: self.max_bytes,
+            });
+        }
+        Ok(())
+    }
+}
+
 /// The next chunk of a download, `None` at its end.
 type NextChunk<E> = Box<dyn FnMut() -> Result<Option<Bytes>, E> + Send>;
 
 /// A capped download whose chunks fail with `E`, the cap among its failures through `E: From<TooLarge>`.
 pub(crate) struct CappedDownload<E> {
     next_chunk: NextChunk<E>,
-    max_bytes: u64,
-    received: u64,
+    cap: Cap,
     pending: Bytes,
     /// Why the download stopped: [`Read`] answers only an `io::Error`, so the typed one waits here for
     /// [`Self::into_error`].
@@ -32,13 +63,9 @@ impl<E: From<TooLarge>> CappedDownload<E> {
         max_bytes: u64,
         next_chunk: impl FnMut() -> Result<Option<Bytes>, E> + Send + 'static,
     ) -> Result<Self, E> {
-        if declared.is_some_and(|n| n > max_bytes) {
-            return Err(TooLarge { max_bytes }.into());
-        }
         Ok(Self {
             next_chunk: Box::new(next_chunk),
-            max_bytes,
-            received: 0,
+            cap: Cap::new(declared, max_bytes)?,
             pending: Bytes::new(),
             error: None,
         })
@@ -57,19 +84,10 @@ impl<E: From<TooLarge>> Read for CappedDownload<E> {
                 return Err(io::Error::other("the download failed"));
             }
             match (self.next_chunk)() {
-                Ok(Some(chunk)) => {
-                    self.received += chunk.len() as u64;
-                    if self.received > self.max_bytes {
-                        self.error = Some(
-                            TooLarge {
-                                max_bytes: self.max_bytes,
-                            }
-                            .into(),
-                        );
-                    } else {
-                        self.pending = chunk;
-                    }
-                }
+                Ok(Some(chunk)) => match self.cap.take(chunk.len()) {
+                    Ok(()) => self.pending = chunk,
+                    Err(e) => self.error = Some(e.into()),
+                },
                 Ok(None) => return Ok(0),
                 Err(e) => self.error = Some(e),
             }
@@ -152,6 +170,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_cap_counts_what_it_receives() {
+        let refused = Err(TooLarge { max_bytes: CAP });
+        for (declared, accepted) in [(None, true), (Some(CAP), true), (Some(CAP + 1), false)] {
+            assert_eq!(
+                Cap::new(declared, CAP).is_ok(),
+                accepted,
+                "declared {declared:?}"
+            );
+        }
+        let mut cap = Cap::new(None, CAP).unwrap();
+        for n in [0, 4, 6] {
+            assert_eq!(cap.take(n), Ok(()), "{n} bytes, up to the cap");
+        }
+        assert_eq!(cap.take(1), refused, "one byte past the cap");
+        assert_eq!(
+            Cap::new(None, CAP).unwrap().take(CAP as usize + 1),
+            refused,
+            "one chunk past the cap"
+        );
     }
 
     #[test]

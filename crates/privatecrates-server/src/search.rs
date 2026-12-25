@@ -160,7 +160,8 @@ impl Search {
                     .gh
                     .asset_download_url(&token, &tenant.storage_repo, asset_id)
                     .await?;
-                let bytes = state.gh.download(&url).await?;
+                let max_bytes = u64::try_from(state.config.max_crate_bytes).unwrap_or(u64::MAX);
+                let bytes = state.gh.download(&url, max_bytes).await?;
                 let metadata = crate_file::metadata(&bytes, name, version)
                     .map_err(|_| ApiError::internal("reading a .crate file's metadata failed"))?;
                 Ok::<_, ApiError>(Arc::new(metadata))

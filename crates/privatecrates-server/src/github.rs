@@ -11,7 +11,7 @@ use std::{
 
 use apollo_errors::Error;
 use base64::Engine;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_util::{StreamExt, TryStreamExt};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use miette::Diagnostic;
@@ -27,12 +27,15 @@ use crate::{
     metrics::{Metrics, Outcome},
 };
 
-use crate::capped_download::{CappedDownload, TooLarge};
+use crate::capped_download::{Cap, CappedDownload, TooLarge};
 
 const USER_AGENT: &str = "privatecrates (https://privatecrates.dev)";
 /// The largest repository archive read. A storage repository holds small text files; one past this is refused rather
 /// than held in memory.
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+/// The most of one blob answer read. It is base64 in JSON, so this is a file of about 24 MiB, far past any index or
+/// owners file.
+pub(crate) const MAX_BLOB_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 const PER_PAGE: usize = 100;
 /// How many pages of one listing are fetched at once.
 const PAGE_CONCURRENCY: usize = 4;
@@ -1338,16 +1341,18 @@ impl GitHub {
             content: String,
             encoding: String,
         }
-        let blob: Blob = json(
-            self.request(
+        let response = self
+            .request(
                 Method::GET,
                 &format!("/repos/{repo}/git/blobs/{sha}"),
                 token,
             )
             .send_via(self)
-            .await?,
-        )
-        .await?;
+            .await?;
+        let body = capped_body(check(response).await?, MAX_BLOB_RESPONSE_BYTES).await?;
+        let blob: Blob = serde_json::from_slice(&body).map_err(|_| GitHubError::Unexpected {
+            reason: "a blob answer that is not JSON".into(),
+        })?;
         match blob.encoding.as_str() {
             "base64" => decode_base64(&blob.content).map(Bytes::from),
             "utf-8" => Ok(Bytes::from(blob.content.into_bytes())),
@@ -1684,8 +1689,8 @@ impl GitHub {
     }
 
     /// A branch's files as one tar.gz, as GitHub archives it: under one top directory, and possibly of a newer commit
-    /// than a tree read just before. GitHub redirects to a signed download, fetched like [`Self::download`] and read
-    /// on a blocking thread; one past [`MAX_ARCHIVE_BYTES`] is refused with [`GitHubError::TooLarge`].
+    /// than a tree read just before. GitHub redirects to a signed download, read on a blocking thread; one past
+    /// [`MAX_ARCHIVE_BYTES`] is refused with [`GitHubError::TooLarge`].
     pub(crate) async fn archive(
         &self,
         token: &str,
@@ -1708,12 +1713,14 @@ impl GitHub {
         })
     }
 
-    /// Fetches a signed URL from [`Self::asset_download_url`]. No credentials: the signature authorises it.
-    pub async fn download(&self, url: &str) -> Result<Bytes, GitHubError> {
-        Ok(check(self.http.get(url).send_via(self).await?)
-            .await?
-            .bytes()
-            .await?)
+    /// Fetches a signed URL from [`Self::asset_download_url`]. No credentials: the signature authorises it. One past
+    /// `max_bytes` is refused with [`GitHubError::TooLarge`].
+    pub async fn download(&self, url: &str, max_bytes: u64) -> Result<Bytes, GitHubError> {
+        capped_body(
+            check(self.http.get(url).send_via(self).await?).await?,
+            max_bytes,
+        )
+        .await
     }
 }
 
@@ -1859,6 +1866,18 @@ async fn check(response: Response) -> Result<Response, GitHubError> {
     }
 }
 
+/// A response's body read whole, refused with [`GitHubError::TooLarge`] when it declares or sends more than
+/// `max_bytes`: reading stops at the first chunk past it.
+async fn capped_body(mut response: Response, max_bytes: u64) -> Result<Bytes, GitHubError> {
+    let mut cap = Cap::new(response.content_length(), max_bytes)?;
+    let mut body = BytesMut::new();
+    while let Some(chunk) = response.chunk().await? {
+        cap.take(chunk.len())?;
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body.freeze())
+}
+
 async fn json<T: DeserializeOwned>(response: Response) -> Result<T, GitHubError> {
     Ok(check(response).await?.json().await?)
 }
@@ -1918,6 +1937,93 @@ mod tests {
         config.reader_app.key = AppKey::Pem(key.clone());
         config.storage_app.key = AppKey::Pem(key);
         GitHub::new(&config).unwrap()
+    }
+
+    /// A response served over a loopback connection in chunked encoding, one HTTP chunk per item: it declares no
+    /// length, so only the bytes counted as they arrive can refuse it.
+    async fn undeclared(chunks: &[&[u8]]) -> Response {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut answer =
+            b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n".to_vec();
+        for chunk in chunks {
+            answer.extend(format!("{:x}\r\n", chunk.len()).as_bytes());
+            answer.extend(*chunk);
+            answer.extend(b"\r\n");
+        }
+        answer.extend(b"0\r\n\r\n");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            socket.write_all(&answer).await.unwrap();
+        });
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.content_length(), None, "no declared length");
+        response
+    }
+
+    #[tokio::test]
+    async fn capped_body_refuses_past_its_cap() {
+        const CAP: u64 = 10;
+        // A whole body declares its length.
+        let declared = |body: &'static [u8]| {
+            Response::from(axum::http::Response::new(Bytes::from_static(body)))
+        };
+        // A declared length that differs from the bytes sent is not among them: the HTTP client frames a body by its
+        // declared length, so the bytes past it never arrive.
+        let cases = [
+            ("declared, empty", declared(b""), &b""[..], true),
+            (
+                "declared at the cap",
+                declared(b"0123456789"),
+                b"0123456789",
+                true,
+            ),
+            (
+                "declared past the cap",
+                declared(b"0123456789x"),
+                b"",
+                false,
+            ),
+            (
+                "undeclared at the cap",
+                undeclared(&[b"01234", b"56789"]).await,
+                b"0123456789",
+                true,
+            ),
+            (
+                "undeclared past the cap",
+                undeclared(&[b"01234", b"56789", b"x"]).await,
+                b"",
+                false,
+            ),
+        ];
+        for (case, response, body, accepted) in cases {
+            match capped_body(response, CAP).await {
+                Ok(read) => {
+                    assert!(accepted, "{case}: accepted");
+                    assert_eq!(read, body, "{case}");
+                }
+                Err(e) => {
+                    assert!(!accepted, "{case}: refused: {e:?}");
+                    assert!(
+                        matches!(e, GitHubError::TooLarge { max_bytes: CAP }),
+                        "{case}: {e:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
