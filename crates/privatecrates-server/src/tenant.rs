@@ -645,6 +645,19 @@ impl Tenants {
         self.read(|known| known.holders.get(slug).copied())
     }
 
+    /// Whether `slug` is taken for the organisation `org_id`: another organisation serves it, or holds it while nobody
+    /// serves it. An organisation's own name is never taken for it.
+    pub fn taken_for(&self, slug: &str, org_id: u64) -> Result<bool, NotDiscovered> {
+        self.read(|known| {
+            let server = known.served.get(slug).map(|t| t.org_id);
+            let holder = known.holders.get(slug).copied();
+            [server, holder]
+                .into_iter()
+                .flatten()
+                .any(|id| id != org_id)
+        })
+    }
+
     pub fn by_org(&self, org_id: u64) -> Result<Option<Arc<Tenant>>, NotDiscovered> {
         self.read(|known| known.served.values().find(|t| t.org_id == org_id).cloned())
     }
@@ -1127,6 +1140,43 @@ pub(crate) mod tests {
         assert!(tenants.get("acme").unwrap().is_none());
         assert_eq!(tenants.holder("acme"), Ok(Some(100)));
         assert_eq!(tenants.holder("globex"), Ok(None));
+    }
+
+    #[test]
+    fn a_slug_is_taken_for_any_organisation_but_the_one_serving_or_holding_it() {
+        // (case, served by, held by, asking organisation, taken)
+        let cases: [(&str, Option<u64>, Option<u64>, u64, bool); 6] = [
+            ("free", None, None, 1, false),
+            ("served and held by another", Some(2), Some(2), 1, true),
+            ("held by another, served by nobody", None, Some(2), 1, true),
+            ("served by another without a hold", Some(2), None, 1, true),
+            ("served and held by itself", Some(1), Some(1), 1, false),
+            ("held by itself, served by nobody", None, Some(1), 1, false),
+        ];
+        for (case, server, holder, asking, taken) in cases {
+            let tenants = Tenants::default();
+            let served = server.map(|org_id| {
+                (
+                    "a".to_owned(),
+                    Arc::new(Tenant {
+                        org_id,
+                        ..tenant("a")
+                    }),
+                )
+            });
+            tenants.record(Ok(Known {
+                served: served.into_iter().collect(),
+                holders: holder
+                    .map(|org_id| ("a".to_owned(), org_id))
+                    .into_iter()
+                    .collect(),
+            }));
+            assert_eq!(tenants.taken_for("a", asking), Ok(taken), "{case}");
+        }
+        assert_eq!(
+            Tenants::default().taken_for("a", 1),
+            Err(NotDiscovered::Discovering)
+        );
     }
 
     const WAIT: Duration = Duration::from_secs(3);

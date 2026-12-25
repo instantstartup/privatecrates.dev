@@ -857,11 +857,8 @@ async fn onboarding_names_settings_that_made_no_registry() {
     let session = h.sign_in(&token).await;
     let taken = "The registry name shared in privatecrates.toml is already taken. Choose another with a pull \
                  request to initech/crates-store.";
-    // Once globex is gone the name stays recorded as its, so it is served to nobody.
-    let unset = "The registry shared named in privatecrates.toml couldn't be set up. Choose another registry \
-                 name with a pull request to initech/crates-store, or write to support@privatecrates.dev to keep \
-                 this one.";
-    for (warning, served) in [(taken, Some(globex.id)), (unset, None)] {
+    // Once globex is gone the name stays recorded as its: served to nobody, and still taken.
+    for served in [Some(globex.id), None] {
         if served.is_none() {
             h.fake.uninstall_app(&globex, STORAGE_APP_ID);
         }
@@ -876,11 +873,81 @@ async fn onboarding_names_settings_that_made_no_registry() {
             let step = &doc["steps"][3];
             assert_eq!(step["id"], "settings");
             assert_eq!(step["status"], "todo");
-            assert_eq!(step["warning"], warning);
+            assert_eq!(step["warning"], taken);
         }
         let tenant = h.state.tenants.get("shared").unwrap();
         assert_eq!(tenant.map(|t| t.org_id), served);
     }
+}
+
+/// globex holds the name `initech`, then its settings turn invalid: the name is served to nobody and stays globex's.
+/// Answers a signed-in admin of a new organisation `initech`, with no App installed.
+async fn initech_admin_while_globex_holds_its_login(h: &Harness) -> String {
+    let globex = h.fake.add_org("globex", "initech");
+    h.state.discover().await.unwrap();
+    h.fake
+        .write_file(globex.storage_repo, "privatecrates.toml", "slug = \n");
+    h.state.discover().await.unwrap();
+    assert!(h.state.tenants.get("initech").unwrap().is_none());
+    assert_eq!(h.state.tenants.holder("initech").unwrap(), Some(globex.id));
+    let initech = h.fake.add_org_without_apps("initech");
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &initech, "admin");
+    h.sign_in(&token).await
+}
+
+#[tokio::test]
+async fn settings_refuse_a_name_another_organisation_holds_while_nobody_serves_it() {
+    let h = Harness::start().await;
+    let session = initech_admin_while_globex_holds_its_login(&h).await;
+    let response = h
+        .api_post("/api/orgs/initech/settings", &session)
+        .body(json!({ "slug": "initech", "accept_terms": TERMS_VERSION }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409);
+    assert_eq!(error_code(response).await, "account::slug_taken");
+}
+
+#[tokio::test]
+async fn onboarding_suggests_another_name_when_the_login_is_held_while_nobody_serves_it() {
+    let h = Harness::start().await;
+    let session = initech_admin_while_globex_holds_its_login(&h).await;
+    let doc: Value = h
+        .api_get("/api/orgs/initech/onboarding", &session)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(doc["suggested_slug"], "initech-crates");
+}
+
+#[tokio::test]
+async fn an_organisation_is_not_told_its_own_unserved_name_is_taken() {
+    let h = Harness::start().await;
+    h.fake
+        .write_file(h.org.storage_repo, "privatecrates.toml", "slug = \n");
+    h.state.discover().await.unwrap();
+    assert!(h.state.tenants.get("acme").unwrap().is_none());
+    assert_eq!(h.state.tenants.holder("acme").unwrap(), Some(h.org.id));
+    let (_, session) = admin(&h).await;
+    let doc: Value = h
+        .api_get("/api/orgs/acme/onboarding", &session)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(doc["suggested_slug"], "acme");
+    // The name passes; the request stops only at the settings file that already exists.
+    let response = h
+        .api_post("/api/orgs/acme/settings", &session)
+        .body(json!({ "slug": "acme", "accept_terms": TERMS_VERSION }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409);
+    assert_eq!(error_code(response).await, "account::settings_exist");
 }
 
 #[tokio::test]

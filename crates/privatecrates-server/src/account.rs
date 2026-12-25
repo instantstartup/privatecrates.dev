@@ -439,23 +439,29 @@ async fn settings_file(
 
 /// Why an existing settings file made no registry, for the administrator who must change it. Read after a discovery
 /// that left the organisation without a registry, so nothing is pending: the file doesn't parse, its registry name
-/// is held by another organisation's registry, or the registry couldn't be set up from it. The last says nothing of
-/// why, as that may be another organisation's claim on the same name.
-fn settings_problem(state: &AppState, repo: &str, content: &[u8]) -> Result<String, ApiError> {
+/// is held by another organisation (`org_id` is this one's), served or not, or the registry couldn't be set up from
+/// it. The last says nothing of why, as that may be another organisation's claim on the same name.
+fn settings_problem(
+    state: &AppState,
+    org_id: u64,
+    repo: &str,
+    content: &[u8],
+) -> Result<String, ApiError> {
     let settings = match parse_settings(content) {
         Err(e) => return Ok(format!("{e}. Fix it with a pull request to {repo}.")),
         Ok(settings) => settings,
     };
     let slug = settings.slug;
-    Ok(match state.tenants.get(&slug)? {
-        Some(_) => format!(
+    Ok(if state.tenants.taken_for(&slug, org_id)? {
+        format!(
             "The registry name {slug} in privatecrates.toml is already taken. Choose another with a pull \
              request to {repo}."
-        ),
-        None => format!(
+        )
+    } else {
+        format!(
             "The registry {slug} named in privatecrates.toml couldn't be set up. Choose another registry name \
              with a pull request to {repo}, or write to support@privatecrates.dev to keep this one."
-        ),
+        )
     })
 }
 
@@ -612,7 +618,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let published = tenant.as_ref().is_some_and(|t| t.has_path(INDEX_DIR));
     let settings_problem = match existing_settings {
         Some((repo, content)) if tenant.is_none() && reader && storage_app.ready() => {
-            Some(settings_problem(state, &repo, &content)?)
+            Some(settings_problem(state, org.id, &repo, &content)?)
         }
         _ => None,
     };
@@ -878,7 +884,7 @@ fn suggested_slug(
         return Ok(tenant.slug.clone());
     }
     let slug = org.login.to_ascii_lowercase();
-    if is_reserved(&slug) || state.tenants.get(&slug)?.is_some() {
+    if is_reserved(&slug) || state.tenants.taken_for(&slug, org.id)? {
         Ok(format!("{slug}-crates"))
     } else {
         Ok(slug)
@@ -977,7 +983,7 @@ async fn settings(
     }
     check_terms(&state, request.accept_terms.as_ref())?;
     let email = optional_billing_email(&body)?;
-    if state.tenants.get(&slug)?.is_some() {
+    if state.tenants.taken_for(&slug, org.id)? {
         return Err(ApiError::SlugTaken { slug });
     }
     let storage_not_ready = || ApiError::StorageNotReady {
