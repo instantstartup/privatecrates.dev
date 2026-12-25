@@ -453,8 +453,14 @@ async fn storm(in_flight: usize) -> (Storm, String) {
     let crates = SMALL.crates_per_org;
     let half = crates / 2;
 
-    // The reader's permissions, and the cached file, looked up once.
-    for path in ["/index/config.json".to_owned(), index_path(0)] {
+    // The reader's permissions, and the cached file, looked up once. A download is answered from its crate's index
+    // file, which Cargo reads first: each round's one download without a cold read of its own, crate 0's and
+    // crate `half`'s, has its index file read here, so the two rounds cost the same.
+    for path in [
+        "/index/config.json".to_owned(),
+        index_path(0),
+        index_path(half),
+    ] {
         let warmed = send(get(&h.client, &h.base(), &path, &reader)).await;
         assert_eq!(warmed.status, 200, "{path}");
     }
