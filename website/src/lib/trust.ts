@@ -41,15 +41,13 @@ export const durableRecords: DurableRecord[] = records;
 /** Everything the service stores durably, as a phrase that completes "We store". */
 export const storedSummary = listed(durableRecords.map((record) => record.short));
 
-/** The records that hold personal data, each with what it holds and why it is kept when asked to delete it. */
-export const personalRecords = durableRecords.flatMap((record) => {
-	if (record.personal === null) return [];
-	if (record.onDeletionRequest === null)
-		throw new Error(
-			`durable-records.json: \`${record.table}\` holds personal data but has no onDeletionRequest; add it`
-		);
-	return [{ ...record, personal: record.personal, onDeletionRequest: record.onDeletionRequest }];
-});
+/**
+ * The records that hold personal data, each with what it holds and why it is kept when asked to delete it. `pnpm
+ * lint` (scripts/check-durable-records.js) refuses a record holding personal data without the latter.
+ */
+export const personalRecords = durableRecords.flatMap(({ personal, onDeletionRequest, ...record }) =>
+	personal === null || onDeletionRequest === null ? [] : [{ ...record, personal, onDeletionRequest }]
+);
 
 /** All the personal data the service stores durably, as a phrase that completes "The personal data stored is". */
 export const personalSummary = listed(personalRecords.map((record) => record.personal));
