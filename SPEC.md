@@ -790,7 +790,9 @@ write to each tenant's storage repository, through the storage App.
 This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`
 mirrors it for the website, and `website/scripts/check-durable-records.js` (run by `pnpm lint`) fails unless this
 table, that file and the tables the migrations in `crates/privatecrates-server/migrations` leave standing all name
-the same tables.
+the same tables. It also fails on a sentence outside this section (in the website's source, this file or `docs/`)
+that names two of these records together by hand: pages render them from `durable-records.json`, and documents
+point here.
 
 Threats this design has to survive, and how:
 
