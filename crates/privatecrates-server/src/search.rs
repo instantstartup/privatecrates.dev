@@ -7,7 +7,7 @@
 //! come from the latest version's `.crate`, cached forever because releases are immutable.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap, HashSet},
     future::Future,
     sync::{Arc, Mutex},
     time::Duration,
@@ -19,6 +19,7 @@ use axum::{
     http::HeaderMap,
     routing::get,
 };
+use futures_util::{StreamExt, TryStreamExt, stream};
 use privatecrates_common::index::IndexFile;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,6 +27,7 @@ use tokio::time::Instant;
 
 use crate::{
     AppState,
+    auth::{Caller, Resolver},
     crate_file::{self, Metadata},
     error::ApiError,
     routes::{self, TenantHost},
@@ -36,6 +38,8 @@ const DEFAULT_PER_PAGE: usize = 10;
 const MAX_PER_PAGE: usize = 100;
 /// How long a search waits for crates.io before answering with private results alone.
 const CRATES_IO_WAIT: Duration = Duration::from_secs(5);
+/// How many owning repositories a search checks at once: for a workflow, each check can be a call to GitHub.
+const READ_CHECKS_IN_FLIGHT: usize = 8;
 const CLASH_NOTE: &str = " (a crate with this name also exists on crates.io)";
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -270,6 +274,22 @@ async fn crates_io<T>(
     }
 }
 
+/// The repositories among `repositories` the caller can read, each asked once, at most
+/// [`READ_CHECKS_IN_FLIGHT`] at a time.
+async fn readable_repositories(
+    resolver: &Resolver<'_>,
+    caller: &Caller,
+    repositories: impl Iterator<Item = u64>,
+) -> Result<HashSet<u64>, ApiError> {
+    let distinct: BTreeSet<u64> = repositories.collect();
+    stream::iter(distinct)
+        .map(|id| async move { Ok::<_, ApiError>(resolver.can_read(caller, id).await?.then_some(id)) })
+        .buffer_unordered(READ_CHECKS_IN_FLIGHT)
+        .try_filter_map(|id| async move { Ok(id) })
+        .try_collect()
+        .await
+}
+
 #[derive(Deserialize)]
 struct SearchQuery {
     #[serde(default)]
@@ -295,14 +315,23 @@ async fn search(
         .unwrap_or(DEFAULT_PER_PAGE)
         .clamp(1, MAX_PER_PAGE);
 
-    let mut matches = Vec::new();
-    for (entry, repository_id) in state.search.entries(&state, &tenant).await {
-        if let Some(rank) = rank(&entry.name, entry.metadata.as_deref(), &query.q)
-            && resolver.can_read(&caller, repository_id).await?
-        {
-            matches.push((rank, entry));
-        }
-    }
+    let candidates: Vec<_> = state
+        .search
+        .entries(&state, &tenant)
+        .await
+        .into_iter()
+        .filter_map(|(entry, repository_id)| {
+            let rank = rank(&entry.name, entry.metadata.as_deref(), &query.q)?;
+            Some((rank, entry, repository_id))
+        })
+        .collect();
+    let readable =
+        readable_repositories(&resolver, &caller, candidates.iter().map(|(_, _, id)| *id)).await?;
+    let mut matches: Vec<_> = candidates
+        .into_iter()
+        .filter(|(_, _, id)| readable.contains(id))
+        .map(|(rank, entry, _)| (rank, entry))
+        .collect();
     matches
         .sort_by(|(rank_a, a), (rank_b, b)| rank_a.cmp(rank_b).then_with(|| a.name.cmp(&b.name)));
 

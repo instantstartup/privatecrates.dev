@@ -1261,6 +1261,50 @@ async fn ci_same_access_asks_about_an_actor_once() {
     assert_eq!(permission_lookups(&h), 1);
 }
 
+/// A workflow's search asks GitHub about its actor once per owning repository and cache period, not per crate or
+/// per search.
+#[tokio::test]
+async fn ci_search_asks_about_an_actor_once_per_repository() {
+    let h = Harness::start().await;
+    let calling = h.repo("website");
+    let reader = h.fake.add_user("reader", "ghu_", &[]);
+    let owned = [
+        ("story-engine", "story_engine"),
+        ("story-maps", "story_maps"),
+        ("story-tools", "story_tools"),
+    ];
+    for (repository, name) in owned {
+        let full = format!("acme/{repository}");
+        let id = h.repo(repository);
+        h.publish_from_ci(&full, id, &Crate::new(name, "0.1.0", &full))
+            .await;
+        h.fake.set_repo_role(&reader, id, "read");
+    }
+    let actor = ("reader".to_owned(), h.fake.user_id(&reader));
+    let token = ci_token(&h, "acme/website", calling, &actor).await;
+    let search = async || {
+        let response = h
+            .get("/api/v1/crates?q=story&per_page=10", Some(&token))
+            .await;
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        let names: Vec<String> = body["crates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_owned())
+            .collect();
+        for (_, name) in owned {
+            assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+        }
+    };
+    h.fake.clear_calls();
+    search().await;
+    assert_eq!(permission_lookups(&h), 3);
+    search().await;
+    assert_eq!(permission_lookups(&h), 3);
+}
+
 #[tokio::test]
 async fn other_github_tokens_are_checked_per_repository() {
     let h = Harness::start().await;
