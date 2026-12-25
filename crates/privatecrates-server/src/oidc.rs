@@ -219,11 +219,11 @@ impl RegistryClaims {
 }
 
 impl RegistryTokens {
-    pub fn new(secret: &[u8]) -> Self {
-        Self {
-            encoding: EncodingKey::from_secret(secret),
-            decoding: DecodingKey::from_secret(secret),
-        }
+    pub fn new(secret: &[u8]) -> Result<Self, jsonwebtoken::errors::Error> {
+        Ok(Self {
+            encoding: EncodingKey::from_secret(secret)?,
+            decoding: DecodingKey::from_secret(secret)?,
+        })
     }
 
     pub fn issue(&self, slug: &str, org_id: u64, repository_id: u64) -> (String, u64) {
@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn registry_tokens_are_bound_to_their_tenant() {
-        let tokens = RegistryTokens::new(&[1; 32]);
+        let tokens = RegistryTokens::new(&[1; 32]).unwrap();
         let (token, _) = tokens.issue("acme", 100, 5);
         assert!(token.starts_with("pcr_"));
         let claims = tokens.verify(&token, "acme").unwrap();
@@ -309,6 +309,7 @@ mod tests {
         assert!(tokens.verify(&token, "other").is_none());
         assert!(
             RegistryTokens::new(&[2; 32])
+                .unwrap()
                 .verify(&token, "acme")
                 .is_none()
         );

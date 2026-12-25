@@ -88,8 +88,15 @@ builds = "nothing"
 yields = ["crates/privatecrates-server/Cargo.lock"]
 when_changed = ["crates", "Cargo.toml", "Cargo.lock", "instantstartup.toml", "mise.toml"]
 
+# cargo-deny reads every package in the lock, including those built only on other platforms, which the tree step
+# never downloads. Without --target, cargo fetch downloads them all.
+[[keel.steps.check]]
+run = ["cargo", "fetch", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked"]
+builds = "nothing"
+when_changed = ["Cargo.lock", "Cargo.toml", "crates", "deny.toml", "instantstartup.toml", "mise.toml"]
+
 # The server's half of CI's dependency job. It runs offline: it reads the advisory database the root deny step
-# fetched and the crates the server's tree step above fetched, both earlier in this file.
+# fetched and the crates the fetch step above downloaded, both earlier in this file.
 [[keel.steps.check]]
 run = [
   "cargo", "deny", "--locked", "--offline", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--config",
