@@ -434,8 +434,8 @@ pub enum ApiError {
     },
 
     #[error(
-        "the index file for {name} was changed outside the registry; an administrator must restore it before {name} \
-         can be read, published or yanked"
+        "the index file for {name} was changed outside the registry, so {name} cannot be read, published or yanked; \
+         ask an administrator to restore the file to the registry's last commit of it"
     )]
     #[diagnostic(code(registry::index_not_trusted))]
     #[http_status(409)]
