@@ -304,12 +304,21 @@ async fn a_freed_organisations_index_blobs_go_with_it() {
     db.migrate().await.unwrap();
     let org = fresh_org_id();
     let (a, b) = (org, org + 1);
+    // Storage repository IDs unlike the organisations', so that a row stored under the wrong one is caught.
+    let (repo_a, repo_b, repo_moved) = (org + 100, org + 101, org + 102);
     // (organisation, storage repository)
-    for (org_id, repo_id) in [(a, a), (b, b)] {
+    for (org_id, repo_id) in [(a, repo_a), (b, repo_b)] {
         db.record_index_blob(org_id, repo_id, "index/a", "s1", IndexBlobSource::Written)
             .await
             .unwrap();
     }
+    // The server writing a blob a's records judged makes the row b's.
+    db.record_index_blob(a, repo_moved, "index/a", "s1", IndexBlobSource::Refused)
+        .await
+        .unwrap();
+    db.record_index_blob(b, repo_moved, "index/a", "s1", IndexBlobSource::Written)
+        .await
+        .unwrap();
     let lapse = Lapse {
         freed: vec![a],
         ..Lapse::default()
@@ -317,10 +326,17 @@ async fn a_freed_organisations_index_blobs_go_with_it() {
     let now = datetime!(2026-01-01 0:00 UTC);
     for _ in 0..2 {
         db.record_lapse(&lapse, now).await.unwrap();
-        assert_eq!(db.index_blob(a, "index/a", "s1").await.unwrap(), None);
-        assert_eq!(
-            db.index_blob(b, "index/a", "s1").await.unwrap(),
-            Some(IndexBlobSource::Written)
-        );
+        // (storage repository, verdict found)
+        for (repo_id, found) in [
+            (repo_a, None),
+            (repo_b, Some(IndexBlobSource::Written)),
+            (repo_moved, Some(IndexBlobSource::Written)),
+        ] {
+            assert_eq!(
+                db.index_blob(repo_id, "index/a", "s1").await.unwrap(),
+                found,
+                "{repo_id}"
+            );
+        }
     }
 }
