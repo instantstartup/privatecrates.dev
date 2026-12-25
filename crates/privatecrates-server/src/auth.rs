@@ -398,6 +398,12 @@ impl Resolver<'_> {
             .map_err(Into::into)
     }
 
+    /// Whether `caller`'s reads are limited by the run's actor: a workflow under `ci_read = "same-access"`. A
+    /// refusal to such a caller names that rule and its remedy.
+    pub fn reads_by_actor(&self, caller: &Caller) -> bool {
+        matches!(caller, Caller::Ci { .. }) && self.tenant.settings.ci_read == CiRead::SameAccess
+    }
+
     pub async fn can_read(&self, caller: &Caller, repository_id: u64) -> Result<bool, ApiError> {
         let readable = match caller {
             Caller::User { access, .. } => access.repos.contains_key(&repository_id),

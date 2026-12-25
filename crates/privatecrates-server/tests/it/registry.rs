@@ -1184,6 +1184,36 @@ async fn workflow_publish_refuses_a_dependency_its_actor_cannot_read() {
     );
 }
 
+/// Under `ci_read = "organisation"` a workflow reads every crate, so a missing dependency is only missing.
+#[tokio::test]
+async fn organisation_workflow_publish_of_a_missing_dependency_is_dependency_not_found() {
+    let h = Harness::start().await;
+    let (_, other) = owning_and_other(&h).await;
+    h.fake.write_file(
+        h.org.storage_repo,
+        "privatecrates.toml",
+        "slug = \"acme\"\nci_read = \"organisation\"\n",
+    );
+    h.state.discover().await.unwrap();
+    let outsider = h.fake.add_user("outsider", "ghu_", &[(other, true)]);
+    let krate = Crate::new("website", "0.1.0", "acme/website").dep("no_such_crate", "^0.1", None);
+    let claims = FakeGitHub::actions_claims_for(
+        &h.org,
+        "acme/website",
+        other,
+        "release.yml",
+        ("outsider", h.fake.user_id(&outsider)),
+        "push",
+    );
+    let token = h.fake.oidc_token(
+        &audience::publish(&h.base(), &krate.name, &krate.version, &krate.cksum()),
+        &claims,
+    );
+    let response = h.publish(&krate, &token).await;
+    assert_eq!(response.status(), 400);
+    assert_eq!(error_code(response).await, "publish::dependency_not_found");
+}
+
 /// A bot holds no repository role, so under same-access a run it starts reads only its own repository's crates.
 #[tokio::test]
 async fn a_bot_started_run_reads_only_its_own_repositorys_crates() {

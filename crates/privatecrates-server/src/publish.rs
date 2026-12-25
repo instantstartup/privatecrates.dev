@@ -645,6 +645,7 @@ async fn check_dependencies(
         }
         Publisher::User { caller, .. } => caller,
     };
+    let reads_by_actor = resolver.reads_by_actor(caller);
     for dep in &meta.deps {
         match dep.registry.as_deref() {
             Some(registry) if is_crates_io(registry) => {}
@@ -656,13 +657,13 @@ async fn check_dependencies(
             }
             None => {
                 // One answer whether the crate is missing or unreadable, so a refusal never tells them apart.
-                let missing = || match publisher {
-                    Publisher::Workflow { .. } => ApiError::WorkflowDependencyNotFound {
-                        name: dep.name.clone(),
-                    },
-                    Publisher::User { .. } => ApiError::DependencyNotFound {
-                        name: dep.name.clone(),
-                    },
+                let missing = || {
+                    let name = dep.name.clone();
+                    if reads_by_actor {
+                        ApiError::WorkflowDependencyNotFound { name }
+                    } else {
+                        ApiError::DependencyNotFound { name }
+                    }
                 };
                 let owner = tenant.owner(&dep.name).ok_or_else(missing)?;
                 if tenant.file_sha(&index_path(&dep.name)).is_none() {
