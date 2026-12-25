@@ -410,6 +410,29 @@ async fn the_settings_without_an_email_start_no_trial() {
     assert!(stripe.customers().is_empty());
 }
 
+/// Settings naming a registry name another organisation holds make no registry, so the billing email sent with them
+/// starts no trial: the organisation keeps it for the settings that make one.
+#[tokio::test]
+async fn settings_that_make_no_registry_start_no_trial() {
+    let (h, stripe) = start().await;
+    let (globex, session) = setup_globex(&h, 11).await;
+    // The harness's acme serves `acme`.
+    let response = h
+        .api_post("/api/orgs/globex/settings", &session)
+        .body(
+            json!({ "slug": "acme", "accept_terms": TERMS_VERSION, "billing_email": BILLING_EMAIL })
+                .to_string(),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
+    assert!(stripe.customers().is_empty());
+    assert!(stripe.subscriptions(globex.id).is_empty());
+    assert_eq!(session_org(&h, &session).await["trial_available"], true);
+}
+
 /// Once the settings file is written, the request succeeds whatever happens to the trial: one Stripe refused is
 /// still to start, and the refresh starts it for the customer that has the email; with Stripe down the registry
 /// exists all the same.

@@ -985,9 +985,10 @@ async fn record_terms(
 
 /// Sets the organisation's registry up: the admin's acceptance of the terms is recorded, then the storage App
 /// creates `privatecrates.toml`, and only creates it. Any later change is the organisation's own pull request.
-/// A `billing_email` sent with them is checked before anything is written, and starts the organisation's trial
-/// when one is available, as accepting the terms does. Once the file is written the request succeeds whatever the
-/// trial does; without the email no trial starts here, so that a `/trial` request following it has the email.
+/// A `billing_email` sent with them is checked before anything is written, and, once the settings have made the
+/// organisation's registry, starts its trial when one is available, as accepting the terms does. Once the file is
+/// written the request succeeds whatever the trial does; without the email no trial starts here, so that a `/trial`
+/// request following it has the email.
 async fn settings(
     State(state): State<Arc<AppState>>,
     session: Session,
@@ -1064,7 +1065,8 @@ async fn settings(
     }
     log::info!(org_id = org.id, user_id = membership.user.id; "registry set up");
     state.discover_for(Scope::org(org.id)).await?;
-    if let Some(email) = &email {
+    // A trial runs against a registry: settings that made none leave it to `/trial` once corrected settings make one.
+    if let (Some(email), Some(_)) = (&email, state.tenants.by_org(org.id)?) {
         start_trial_with_terms(&state, &membership, email).await;
         // The refresh may have started it without the email in between.
         give_the_trial_its_email(&state, &membership, email).await;

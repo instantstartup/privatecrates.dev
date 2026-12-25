@@ -257,12 +257,12 @@ warning in the returned document. It records the admin's acceptance of the terms
 `records::unavailable` 503 and nothing is created), then has the storage App **create** `privatecrates.toml` in the
 storage repository (creation only; refused if it exists). Returns the onboarding document. `billing_email` is optional
 (missing or `null`); when it is sent it is checked right after `accept_terms`, as for `/trial` (`billing::email_invalid`
-400, nothing recorded or created), and once the file is written, if the organisation's trial is available, the trial
-starts with that address as the Stripe customer's email, as `POST /terms` starts it. An email sent for an organisation
-with no trial to start (free, or during the preview) is ignored. Once the file is written the request succeeds whatever
-the trial does: a trial Stripe refused is logged, the document's `plan` step shows it still `todo`, and `POST /trial` or
-the next refresh starts it. Without `billing_email` no trial starts here, so a `POST /trial` that follows it (as the
-command line's set-up sends) starts it with its email.
+400, nothing recorded or created), and once the file is written and has made the organisation's registry, if its trial
+is available, the trial starts with that address as the Stripe customer's email, as `POST /terms` starts it. An email
+sent for an organisation with no trial to start (free, or during the preview) is ignored. Once the file is written the
+request succeeds whatever the trial does: a trial Stripe refused is logged, the document's `plan` step shows it still
+`todo`, and `POST /trial` or the next refresh starts it. Without `billing_email` no trial starts here, so a
+`POST /trial` that follows it (as the command line's set-up sends) starts it with its email.
 
 ### `POST /api/orgs/{org}/terms` `{"accept_terms": "2026-12-24", "billing_email": "billing@acme.example"}`
 Admin only. For a registry set up before the terms, or before their current version: records the admin's acceptance.
