@@ -73,7 +73,8 @@ across restarts and while the holder's repository can't be read. A name nobody h
 installed the storage App first, and an organisation gives up its name only by naming another that it then gets.
 An organisation whose storage repository GitHub can't read for a moment keeps serving what it last served; one whose
 `privatecrates.toml` is missing or invalid, or whose storage App covers other than one repository, is not served until
-it fixes that, and its name stays held for it meanwhile.
+it fixes that, and its name stays held for it meanwhile. The verifier (§10.3), when the admin runs it, reports a
+`privatecrates.toml` that would stop the registry being served.
 
 ### 2.2 Pricing and billing
 
@@ -810,7 +811,10 @@ Threats this design has to survive, and how:
     version and checksum, or names a repository, workflow or environment that the owners file did not allow at
     the time, or a trigger other than `push`, `release` or `workflow_dispatch` (the actor's permission at the
     time cannot be re-checked, §6.4);
-  - crate names that clash with crates.io (§9.3).
+  - crate names that clash with crates.io (§9.3);
+  - a `privatecrates.toml` the service cannot serve the registry from (missing, unparseable or naming an invalid or
+    reserved slug), checked with the service's own parser; `--settings-only` checks just that file, for a pull
+    request.
 
   GitHub rotates its OIDC signing keys, and old keys eventually disappear from its key set, so provenance must be
   verified while the key is still published. The verifier records the versions it has verified in a small state file

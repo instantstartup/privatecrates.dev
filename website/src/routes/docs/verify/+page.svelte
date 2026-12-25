@@ -60,6 +60,9 @@
 	</li>
 	<li>Every manual publish, for review, on crates that allow them.</li>
 	<li>Crate names that clash with crates.io.</li>
+	<li>
+		A <code>privatecrates.toml</code> the registry can’t be served from, checked with the service’s own parser.
+	</li>
 </ul>
 
 <h2 id="results">Reading the results</h2>
