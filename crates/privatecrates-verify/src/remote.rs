@@ -18,7 +18,7 @@ pub enum RemoteError {
 
 /// The most the verifier reads of a provenance asset: an Actions OIDC token is a few KiB.
 pub const MAX_PROVENANCE_BYTES: u64 = 64 * 1024;
-/// The most the verifier reads of a `.crate` asset, above the largest crate the service accepts.
+/// The most the verifier reads of a `.crate` asset, above the service's default limit on a published crate.
 pub const MAX_CRATE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Whether an asset of which `received` bytes were read is past the `limit` the verifier reads.

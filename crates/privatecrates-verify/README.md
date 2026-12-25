@@ -8,6 +8,8 @@ trust the service: "don't trust us, verify us". It reports:
 - any version whose release is missing or mutable, or whose `.crate` digest differs from the index checksum;
 - any version whose provenance is missing, not signed by GitHub, bound to other bytes, or from a repository,
   workflow or environment the owners file did not allow;
+- any version whose provenance or `.crate` release asset is larger than the verifier reads (that version is left
+  unchecked; the others are checked);
 - crate names that clash with crates.io;
 - a `privatecrates.toml` the registry can't be served from, checked with the service's own parser.
   `--settings-only` checks just that file in the checkout, with no history, state or network, for a pull request.

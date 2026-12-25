@@ -13,7 +13,9 @@ use privatecrates_testkit::{forge_oidc, oidc_jwks, sign_oidc};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::remote::{Asset, CommitInfo, MAX_PROVENANCE_BYTES, Release, RemoteError, over_bound};
+use crate::remote::{
+    Asset, CommitInfo, MAX_CRATE_BYTES, MAX_PROVENANCE_BYTES, Release, RemoteError, over_bound,
+};
 
 const APP: &str = "privatecrates-storage[bot]";
 const BASE: &str = "https://acme.privatecrates.dev";
@@ -768,23 +770,36 @@ fn without_a_digest_the_crate_is_checked_from_its_bytes() {
 }
 
 #[test]
-fn an_oversized_provenance_is_a_finding_and_the_run_goes_on() {
-    let (repo, mut mem) = published();
-    let provenance_id = mem.releases["story_engine-0.1.0"].assets[1].id;
-    mem.assets
-        .insert(provenance_id, vec![b'x'; MAX_PROVENANCE_BYTES as usize + 1]);
-    let report = run(&repo, &mem, &State::default());
-    let e = errors(&report);
-    assert_eq!(e.len(), 1, "{e:?}");
-    assert!(
-        e[0].starts_with("story_engine 0.1.0: release asset story_engine-0.1.0.provenance.jwt")
-            && e[0].contains(&MAX_PROVENANCE_BYTES.to_string()),
-        "{e:?}"
-    );
-    assert_eq!(
-        report.state.versions.iter().collect::<Vec<_>>(),
-        ["story_engine@0.2.0"]
-    );
+fn an_oversized_asset_is_a_finding_and_the_run_goes_on() {
+    // (index in the release's assets, its name, the most the verifier reads of it)
+    let rows = [
+        (1, "story_engine-0.1.0.provenance.jwt", MAX_PROVENANCE_BYTES),
+        (0, "story_engine-0.1.0.crate", MAX_CRATE_BYTES),
+    ];
+    for (index, name, limit) in rows {
+        let (repo, mut mem) = published();
+        let id = {
+            // Without a digest, the `.crate` is read to check it.
+            let asset = &mut mem.releases.get_mut("story_engine-0.1.0").unwrap().assets[index];
+            asset.digest = None;
+            asset.id
+        };
+        mem.assets.insert(id, vec![0; limit as usize + 1]);
+        let report = verify(&repo.git(), &mem, &options(), &State::default())
+            .expect("an oversized asset does not end the run");
+        let e = errors(&report);
+        assert_eq!(e.len(), 1, "{name}: {e:?}");
+        assert!(
+            e[0].starts_with(&format!("story_engine 0.1.0: release asset {name} "))
+                && e[0].contains(&limit.to_string()),
+            "{name}: {e:?}"
+        );
+        assert_eq!(
+            report.state.versions.iter().collect::<Vec<_>>(),
+            ["story_engine@0.2.0"],
+            "{name}"
+        );
+    }
 }
 
 #[test]
