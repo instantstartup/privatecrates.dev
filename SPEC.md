@@ -791,8 +791,8 @@ A private crate whose name also exists on crates.io is a dependency-confusion ri
 Someone can also register a private crate's name on crates.io *after* it was published privately. So:
 - the service checks a name at its first publish, flags clashes in search results, and lists them in the compliance
   report when it is opened;
-- the verifier reports clashes too (§10.3), daily and on every push in the customer's own CI, which is where a name
-  claimed later on crates.io is first reported;
+- the verifier reports clashes too (§10.3), daily and on every push in the customer's own CI, the one check that
+  runs on a schedule;
 - the documentation recommends reserving important names on crates.io with a placeholder crate.
 
 ## 10. Security
