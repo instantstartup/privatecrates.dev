@@ -410,6 +410,22 @@ pub struct Repo {
     pub permissions: Option<Permissions>,
 }
 
+/// The repositories an installation was given, and how its admin chose them.
+#[derive(Debug, Clone)]
+pub struct InstallationRepos {
+    pub selection: RepositorySelection,
+    pub repos: Vec<Repo>,
+}
+
+/// How an installation's repositories were chosen on GitHub: all of the account's, those created later included, or
+/// those its admin selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RepositorySelection {
+    All,
+    Selected,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct User {
     pub id: u64,
@@ -899,15 +915,20 @@ impl GitHub {
         }
     }
 
-    /// The repositories an installation token has access to.
-    pub async fn installation_repositories(&self, token: &str) -> Result<Vec<Repo>, GitHubError> {
+    /// The repositories an installation token has access to, and how they were chosen.
+    pub async fn installation_repositories(
+        &self,
+        token: &str,
+    ) -> Result<InstallationRepos, GitHubError> {
         #[derive(Deserialize)]
         struct Page {
             total_count: usize,
+            repository_selection: RepositorySelection,
             repositories: Vec<Repo>,
         }
-        let mut all = Vec::new();
-        for page in 1.. {
+        let mut repos = Vec::new();
+        let mut page = 1;
+        let selection = loop {
             let batch: Page = json(
                 self.request(Method::GET, "/installation/repositories", token)
                     .query(&[("per_page", PER_PAGE), ("page", page)])
@@ -916,12 +937,13 @@ impl GitHub {
             )
             .await?;
             let empty = batch.repositories.is_empty();
-            all.extend(batch.repositories);
-            if empty || all.len() >= batch.total_count {
-                break;
+            repos.extend(batch.repositories);
+            if empty || repos.len() >= batch.total_count {
+                break batch.repository_selection;
             }
-        }
-        Ok(all)
+            page += 1;
+        };
+        Ok(InstallationRepos { selection, repos })
     }
 
     /// The number of an organisation's members, with an installation token that may read them. Outside

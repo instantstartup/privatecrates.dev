@@ -854,7 +854,7 @@ async fn load(
     let token = gh
         .installation_token(AppKind::Storage, storage_installation)
         .await?;
-    let repos = gh.installation_repositories(&token).await?;
+    let repos = gh.installation_repositories(&token).await?.repos;
     let [repo]: [Repo; 1] = repos
         .try_into()
         .map_err(|r: Vec<Repo>| TenantError::StorageRepositories { count: r.len() })?;

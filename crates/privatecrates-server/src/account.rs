@@ -312,7 +312,7 @@ async fn storage(state: &AppState, org: &str, personal: bool) -> Result<Option<S
         .gh
         .installation_token(AppKind::Storage, installation.id)
         .await?;
-    let repos = state.gh.installation_repositories(&token).await?;
+    let repos = state.gh.installation_repositories(&token).await?.repos;
     Ok(Some(Storage {
         installation: installation.id,
         token,

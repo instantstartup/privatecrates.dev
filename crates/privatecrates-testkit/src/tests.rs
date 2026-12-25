@@ -409,6 +409,32 @@ async fn repository_ids(fake: &FakeGitHub, token: &str) -> Vec<u64> {
 }
 
 #[tokio::test]
+async fn storage_selection_is_reported_as_github_does() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let selection = |app, installation| {
+        let fake = &fake;
+        async move {
+            let token = installation_token(fake, app, installation).await;
+            get_json(fake, "/installation/repositories?per_page=100", &token).await
+                ["repository_selection"]
+                .clone()
+        }
+    };
+    let storage = || selection(STORAGE_APP_ID, org.storage_installation);
+
+    assert_eq!(storage().await, "selected");
+    fake.set_storage_selection(&org, StorageSelection::NoRepository);
+    assert_eq!(storage().await, "selected");
+    fake.set_storage_selection(&org, StorageSelection::AllRepositories);
+    assert_eq!(storage().await, "all");
+    assert_eq!(
+        selection(crate::READER_APP_ID, org.reader_installation).await,
+        "all"
+    );
+}
+
+#[tokio::test]
 async fn an_installation_finds_its_own_repositories_among_two_thousand_organisations() {
     let fake = FakeGitHub::start().await;
     let orgs: Vec<Org> = (0..2_000)

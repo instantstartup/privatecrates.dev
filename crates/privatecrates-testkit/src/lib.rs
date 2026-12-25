@@ -2132,12 +2132,21 @@ async fn installation_repositories(
         Ok(_) => return error(StatusCode::FORBIDDEN, "needs an installation token"),
         Err(e) => return e,
     };
-    let repos: Vec<Value> = installation_repos(&w, installation)
+    let covered = installation_repos(&w, installation);
+    let selection = match covered {
+        Covered::Owned(_) => "all",
+        Covered::Selected(_) => "selected",
+    };
+    let repos: Vec<Value> = covered
         .iter()
         .map(|id| repo_json(&w.repos[&id], None))
         .collect();
-    Json(json!({ "total_count": repos.len(), "repositories": paginate(&repos, &page) }))
-        .into_response()
+    Json(json!({
+        "total_count": repos.len(),
+        "repository_selection": selection,
+        "repositories": paginate(&repos, &page),
+    }))
+    .into_response()
 }
 
 async fn user(State(fake): State<FakeGitHub>, headers: HeaderMap) -> Response {

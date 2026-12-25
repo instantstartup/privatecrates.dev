@@ -581,7 +581,8 @@ impl Resolver<'_> {
                     .gh
                     .installation_token(AppKind::Reader, installation)
                     .await?;
-                let repos = self.gh.installation_repositories(&token).await?;
+                // The reader App sees all of the account's repositories, so how they were chosen does not matter.
+                let repos = self.gh.installation_repositories(&token).await?.repos;
                 Ok::<_, GitHubError>(Arc::new(
                     repos.into_iter().map(|r| r.id).collect::<HashSet<u64>>(),
                 ))
