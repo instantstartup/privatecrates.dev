@@ -29,7 +29,7 @@ fn signed_by(kms: &FakeKms, config: &mut Config) {
         kms.register_app_key(name);
         app.key = AppKey::Kms {
             version: KmsKeyVersion::parse(name).unwrap(),
-            kms: settings.clone(),
+            kms: Box::new(settings.clone()),
         };
     }
 }

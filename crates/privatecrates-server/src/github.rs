@@ -208,7 +208,7 @@ struct App {
 enum AppSigner {
     Local(EncodingKey),
     /// Each App asks KMS with its own access token.
-    Kms(Kms, KmsKeyVersion),
+    Kms(Box<Kms>, KmsKeyVersion),
 }
 
 impl App {
@@ -217,7 +217,11 @@ impl App {
         let signer = match &config.key {
             AppKey::Pem(pem) => AppSigner::Local(EncodingKey::from_rsa_pem(pem)?),
             AppKey::Kms { version, kms } => AppSigner::Kms(
-                Kms::new(http.clone(), kms.api.clone(), kms.credentials.clone()),
+                Box::new(Kms::new(
+                    http.clone(),
+                    kms.api.clone(),
+                    kms.credentials.clone(),
+                )),
                 version.clone(),
             ),
         };

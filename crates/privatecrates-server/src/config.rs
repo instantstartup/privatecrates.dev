@@ -99,7 +99,7 @@ pub enum AppKey {
     /// A Cloud KMS key version that signs for us, and how to reach KMS; the server never holds the key.
     Kms {
         version: KmsKeyVersion,
-        kms: KmsConfig,
+        kms: Box<KmsConfig>,
     },
 }
 
@@ -372,7 +372,7 @@ fn app_key(
         (Some(pem), None) => Ok(AppKey::Pem(pem.into_bytes())),
         (None, Some(name)) => Ok(AppKey::Kms {
             version: kms_key_version(vars.kms, &name)?,
-            kms: kms_config(kms)?,
+            kms: Box::new(kms_config(kms)?),
         }),
     }
 }
