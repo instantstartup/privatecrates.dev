@@ -408,15 +408,55 @@ fn an_index_line_that_is_not_utf8_is_reported_and_not_checked() {
     content.extend_from_slice(after.as_bytes());
     content.push(b'\n');
     std::fs::write(&full, content).unwrap();
-    repo.app_commit(&mut mem, &[]);
+    let commit = repo.app_commit(&mut mem, &[]);
     let report = run(&repo, &mem, &State::default());
     assert_eq!(
         errors(&report),
-        [format!(
-            "{INDEX}: the file is not UTF-8 at line 3: Cargo and the registry can't read it"
-        )]
+        [
+            format!(
+                "{INDEX}: commit {} left an index file that is not UTF-8 at line 3",
+                &commit[..12]
+            ),
+            format!(
+                "{INDEX}: the file is not UTF-8 at line 3: Cargo and the registry can't read it"
+            ),
+        ]
     );
     assert_eq!(report.state.versions.len(), 2);
+}
+
+#[test]
+fn the_commit_that_leaves_an_index_file_not_utf8_is_named_after_a_repair() {
+    let (repo, mem) = published();
+    let full = repo.dir.path().join(INDEX);
+    let good = std::fs::read(&full).unwrap();
+    let mut bad = good.clone();
+    bad.extend_from_slice(b"\xff\n");
+    std::fs::write(&full, &bad).unwrap();
+    let broke = repo.commit(&[]);
+    std::fs::write(&full, &good).unwrap();
+    let repaired = repo.commit(&[]);
+    let e = errors(&run(&repo, &mem, &State::default()));
+    for expected in [
+        format!(
+            "{INDEX}: commit {} left an index file that is not UTF-8 at line 3",
+            &broke[..12]
+        ),
+        format!(
+            "{INDEX}: commit {} changed the index but was not made by the storage App",
+            &broke[..12]
+        ),
+        format!(
+            "{INDEX}: commit {} changed the index but was not made by the storage App",
+            &repaired[..12]
+        ),
+    ] {
+        assert!(e.contains(&expected), "{expected} not in {e:?}");
+    }
+    assert!(
+        !e.iter().any(|e| e.contains("the file is not UTF-8")),
+        "{e:?}"
+    );
 }
 
 #[test]

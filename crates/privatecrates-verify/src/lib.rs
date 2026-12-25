@@ -89,6 +89,8 @@ struct Change<'a> {
     path: &'a str,
     old: Option<&'a str>,
     new: Option<&'a str>,
+    /// The line of the first byte that is not UTF-8, when the commit left the file so; `new` is then `None`.
+    new_not_utf8: Option<usize>,
 }
 
 /// The owners of a crate when a version was appended, and whether it was the crate's first version.
@@ -195,20 +197,32 @@ pub fn verify(
                 Err(e) => {
                     let valid = &e.as_bytes()[..e.utf8_error().valid_up_to()];
                     let line = valid.iter().filter(|b| **b == b'\n').count() + 1;
+                    if path.starts_with(INDEX_DIR) {
+                        let change = Change {
+                            checking,
+                            by_app,
+                            commit: short,
+                            path: &path,
+                            old: files.get(&path).map(String::as_str),
+                            new: None,
+                            new_not_utf8: Some(line),
+                        };
+                        v.index_change(&change, &files, &mut appended);
+                    }
                     not_utf8.insert(path, line);
                     continue;
                 }
             };
             not_utf8.remove(&path);
-            let old = files.get(&path).cloned();
             if path.starts_with(INDEX_DIR) {
                 let change = Change {
                     checking,
                     by_app,
                     commit: short,
                     path: &path,
-                    old: old.as_deref(),
+                    old: files.get(&path).map(String::as_str),
                     new: new.as_deref(),
+                    new_not_utf8: None,
                 };
                 v.index_change(&change, &files, &mut appended);
             }
@@ -307,7 +321,25 @@ impl Verifier<'_> {
             path,
             old,
             new,
+            new_not_utf8,
         } = change;
+        if checking && !by_app {
+            self.report(
+                Severity::Error,
+                path,
+                format!("commit {commit} changed the index but was not made by the storage App"),
+            );
+        }
+        if let Some(line) = new_not_utf8 {
+            if checking {
+                self.report(
+                    Severity::Error,
+                    path,
+                    format!("commit {commit} left an index file that is not UTF-8 at line {line}"),
+                );
+            }
+            return;
+        }
         let parse = |text: Option<&str>| text.map(IndexFile::parse).transpose();
         let (old_file, new_file) = match (parse(old), parse(new)) {
             (Ok(o), Ok(n)) => (o, n),
@@ -338,15 +370,6 @@ impl Verifier<'_> {
         };
         let new_lines = new_file.lines();
         if checking {
-            if !by_app {
-                self.report(
-                    Severity::Error,
-                    path,
-                    format!(
-                        "commit {commit} changed the index but was not made by the storage App"
-                    ),
-                );
-            }
             let without_yank = |l: &serde_json::Value| {
                 let mut l = l.clone();
                 if let Some(o) = l.as_object_mut() {
