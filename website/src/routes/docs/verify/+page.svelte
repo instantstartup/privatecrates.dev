@@ -36,10 +36,10 @@
 	It runs on every push to the storage repository, so after every publish, yank and settings change, and daily
 	for changes to releases, which are not pushes. It needs the full git history (<code>fetch-depth: 0</code>)
 	and uses the job’s own <code>GITHUB_TOKEN</code> with <code>contents: read</code>; only the
-	<code>report</code> job, which runs when the check fails, may write, and only issues. A cache keeps a small
-	state file of the versions already verified, in the runner’s temporary directory outside the checkout, so
-	each run checks only what is new. The verifier is installed from its pinned release, with its checksum and
-	build attestation checked. A run takes about a minute of Actions time.
+	<code>report</code> job, which runs when the check fails, may write, and only issues. A cache keeps a small state
+	file of the versions already verified, in the runner’s temporary directory outside the checkout, so each run checks
+	only what is new. The verifier is installed from its pinned release, with its checksum and build attestation checked.
+	A run takes about a minute of Actions time.
 </p>
 <p>
 	It also runs, with <code>--settings-only</code>, on a pull request that changes
@@ -110,16 +110,18 @@
 <CodeBlock caption="output" code={output} hashComments={false} />
 <p>
 	Otherwise it prints one line per finding, labelled <code>ERROR</code>, <code>warning</code> or
-	<code>info</code>, and exits with status 1 if there is any error. Status 2 means it could not run at all. Add
+	<code>info</code>, and exits with status 1 if there is any error. Status 2 means it could not run at all.
+	Add
 	<code>--json</code> for machine-readable findings.
 </p>
 <p>
 	Either fails the workflow, and its <code>report</code> job then opens an issue in the storage repository, or
-	comments on the one still open, so everyone watching the repository is told. GitHub’s own email about a failed
-	run goes only to the run’s actor: for a publish that is our storage App’s bot, and for the daily run whoever last
-	changed the schedule. So watch the storage repository, keep its issues turned on (the report fails without
-	them), and close the issue once the findings are dealt with. A workflow added before the
-	<code>report</code> job existed does not have it: replace the file with the one above, from the account page’s
+	comments on the one still open, so everyone watching the repository is told. GitHub’s own email about a
+	failed run goes only to the run’s actor: for a publish that is our storage App’s bot, and for the daily run
+	whoever last changed the schedule. So watch the storage repository, keep its issues turned on (the report
+	fails without them), and close the issue once the findings are dealt with. A workflow added before the
+	<code>report</code> job existed does not have it: replace the file with the one above, from the account
+	page’s
 	<strong>Add it on GitHub</strong> or <code>{cli('add-verifier acme')}</code>.
 </p>
 
