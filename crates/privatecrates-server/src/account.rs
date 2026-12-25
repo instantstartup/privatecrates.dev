@@ -322,11 +322,11 @@ async fn storage(state: &AppState, org: &str, personal: bool) -> Result<Option<S
 }
 
 /// What the storage App sees: when it is not the storage repository alone, which repository looks like it.
-async fn storage_seen(state: &AppState, storage: Storage) -> Result<StorageSeen, ApiError> {
+async fn storage_seen(state: &AppState, storage: &Storage) -> Result<StorageSeen, ApiError> {
     let mut seen = StorageSeen {
         installation_id: storage.installation,
         selection: storage.listing.selection,
-        repos: storage.listing.repos,
+        repos: storage.listing.repos.clone(),
         lookalike: None,
     };
     if !seen.ready() {
@@ -594,14 +594,20 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
                 .account_installation(AppKind::Reader, &org.login, membership.personal)
                 .await?;
             let storage = storage(state, &org.login, membership.personal).await?;
-            let settings = match &storage {
-                Some(storage) if storage.listing.repos.len() == 1 => {
-                    let repo = &storage.listing.repos[0];
-                    settings_file(state, &storage.token, repo)
-                        .await?
-                        .map(|content| (repo.full_name.clone(), content))
-                }
-                _ => None,
+            let seen = match &storage {
+                Some(storage) => Some(storage_seen(state, storage).await?),
+                None => None,
+            };
+            // The storage repository, once the step is ready; until then nothing is read from any repository as if it
+            // were that one.
+            let ready = storage
+                .as_ref()
+                .zip(seen.as_ref().and_then(StorageSeen::repo));
+            let settings = match ready {
+                Some((storage, repo)) => settings_file(state, &storage.token, repo)
+                    .await?
+                    .map(|content| (repo.full_name.clone(), content)),
+                None => None,
             };
             // Until the storage App is installed, look for the repository the pre-filled link creates: the reader
             // App can see it, so the checklist moves on by itself and the install link can pre-select it.
@@ -618,20 +624,16 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
                 }
                 _ => None,
             };
-            let readers = match &storage {
+            let readers = match ready {
                 _ if !admin => StorageReaders::NotAdmin,
-                Some(storage) if storage.listing.repos.len() == 1 => {
-                    StorageReaders::read(
-                        &state.gh,
-                        Ok(storage.token.clone()),
-                        &storage.listing.repos[0].full_name,
-                    )
-                    .await
+                Some((storage, repo)) => {
+                    StorageReaders::read(&state.gh, Ok(storage.token.clone()), &repo.full_name)
+                        .await
                 }
-                _ => StorageReaders::Unknown,
+                None => StorageReaders::Unknown,
             };
-            let storage_app = match storage {
-                Some(storage) => StorageApp::Installed(storage_seen(state, storage).await?),
+            let storage_app = match seen {
+                Some(seen) => StorageApp::Installed(seen),
                 None => StorageApp::NotInstalled,
             };
             (

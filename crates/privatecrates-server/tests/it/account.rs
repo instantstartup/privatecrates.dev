@@ -707,6 +707,27 @@ async fn all_repositories_is_not_a_storage_installation() {
         .set_storage_selection(&initech, StorageSelection::AllRepositories);
     h.state.discover().await.unwrap();
     assert!(h.state.tenants.get("initech").unwrap().is_none());
+    // Its settings are there, but read from no repository while the installation covers all of them, so a view of
+    // the checklist asks for no discovery.
+    let token = h.fake.add_user("bob", "ghu_", &[]);
+    h.fake.add_member(&token, &initech, "admin");
+    let session = h.sign_in(&token).await;
+    h.fake.clear_calls();
+    let doc: Value = h
+        .api_get("/api/orgs/initech/onboarding", &session)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(doc["steps"][2]["status"], "todo");
+    assert_eq!(doc["steps"][4]["id"], "settings");
+    assert_ne!(doc["steps"][4]["status"], "done");
+    let calls = h.fake.calls();
+    let listings = calls
+        .iter()
+        .filter(|c| c.contains("/installation/repositories"))
+        .count();
+    assert_eq!(listings, 1, "the checklist's own listing alone: {calls:?}");
     h.fake
         .set_storage_selection(&initech, StorageSelection::StorageRepo);
     h.state.discover().await.unwrap();

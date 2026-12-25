@@ -28,10 +28,18 @@ impl StorageApp {
 }
 
 impl StorageSeen {
-    /// Whether the installation was given one selected repository. One repository under "All repositories" is not
-    /// enough: every repository created later would be covered too.
+    /// The storage repository, when the installation was given one selected repository. One repository under "All
+    /// repositories" is not enough: every repository created later would be covered too.
+    pub(super) fn repo(&self) -> Option<&Repo> {
+        match (self.selection, self.repos.as_slice()) {
+            (RepositorySelection::Selected, [repo]) => Some(repo),
+            _ => None,
+        }
+    }
+
+    /// Whether the App sees the storage repository alone.
     pub(super) fn ready(&self) -> bool {
-        self.selection == RepositorySelection::Selected && self.repos.len() == 1
+        self.repo().is_some()
     }
 }
 
