@@ -85,7 +85,8 @@ impl Domain {
     }
 }
 
-/// An HTTP client for `base`, with a local server's `localhost` name pinned to this machine.
+/// An HTTP client for `base`, reaching a local server on this machine directly
+/// ([`privatecrates_auth::trusted::pin_loopback`]).
 pub fn http(base: &str) -> Result<Client, Error> {
     let builder = Client::builder()
         .user_agent(concat!("cargo-privatecrates/", env!("CARGO_PKG_VERSION")))

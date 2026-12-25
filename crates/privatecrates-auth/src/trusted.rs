@@ -17,7 +17,7 @@ pub enum Trust {
     Served,
     /// On this machine (`localhost`, `*.localhost` or a loopback address), over http or https and on any port: local
     /// development and tests. Reaching one already takes code running on the developer's machine, but only when its
-    /// name resolves there: build every client for one with [`pin_loopback`].
+    /// name resolves there and no proxy stands between: build every client for one with [`pin_loopback`].
     Loopback,
 }
 
@@ -56,17 +56,22 @@ pub fn require(base: &str) -> Result<Trust, Error> {
     })
 }
 
-/// `builder`, with a loopback registry's name pinned to this machine (RFC 6761 §6.3), whatever the system resolver or
-/// the network's DNS would answer for it: a [`Trust::Loopback`] registry is trusted only because it is here.
+/// `builder`, for a loopback registry reaching this machine directly: its name pinned to this machine (RFC 6761
+/// §6.3), whatever the system resolver or the network's DNS would answer for it, and any proxy bypassed, since a proxy
+/// would resolve the name, or reach the address, from its own host. A [`Trust::Loopback`] registry is trusted only
+/// because it is here. Any other registry's builder is returned unchanged.
 pub fn pin_loopback(builder: ClientBuilder, base: &str) -> ClientBuilder {
-    let host = Url::parse(base)
+    let Some(url) = Url::parse(base)
         .ok()
         .filter(|_| registry(base) == Some(Trust::Loopback))
-        .and_then(|url| url.domain().map(str::to_owned));
-    match host {
+    else {
+        return builder;
+    };
+    let builder = builder.no_proxy();
+    match url.domain() {
         // The port given here is ignored: requests keep the URL's own.
         Some(host) => builder.resolve_to_addrs(
-            &host,
+            host,
             &[
                 SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
                 SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
@@ -97,9 +102,9 @@ mod tests {
     use super::{Trust, pin_loopback, registry};
 
     #[test]
-    fn a_localhost_name_reaches_this_machine_whatever_dns_says() {
-        // The system resolver need not know this name, or may answer it with another host: the pin alone must send
-        // the request to this listener.
+    fn a_localhost_name_reaches_this_machine_whatever_dns_or_proxy_says() {
+        // The system resolver need not know this name, or may answer it with another host, and the client is given a
+        // proxy nothing listens on: the pin alone must send the request straight to this listener.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
@@ -111,9 +116,9 @@ mod tests {
                 .unwrap();
         });
         let base = format!("http://pinned-{port}.localhost:{port}");
-        let http = pin_loopback(reqwest::blocking::Client::builder().no_proxy(), &base)
-            .build()
-            .unwrap();
+        let builder = reqwest::blocking::Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap());
+        let http = pin_loopback(builder, &base).build().unwrap();
         let status = http
             .get(format!("{base}/api/v1/auth"))
             .send()
