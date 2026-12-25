@@ -222,7 +222,13 @@ const summaries = [
 	['a dot inside a word', 'who accepted our terms (`docs/x.md`) and fingerprints', [1]],
 	['one record alone', '<h3>Stored: terms acceptances</h3>\n<p>We record the admin’s login.</p>', []],
 	['two sentences', 'Terms acceptances. Provenance fingerprints.', []],
-	['a registry name beside the terms', 'Pick the registry name once an admin accepted the terms.', []]
+	['a registry name beside the terms', 'Pick the registry name once an admin accepted the terms.', []],
+	[
+		'a deletion exception by hand',
+		'<p>\nOne is kept even after a deletion request, because it is the record.',
+		[2]
+	],
+	['a deletion request alone', 'We delete your data on a deletion request.', []]
 ];
 
 for (const [name, text, lines] of summaries)

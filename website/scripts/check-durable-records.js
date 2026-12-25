@@ -5,8 +5,9 @@
 // entry holding personal data must say why it is kept after a deletion request (`onDeletionRequest`).
 //
 // It also fails on a sentence elsewhere (the website's source, SPEC.md outside §10.1, docs/*.md) that names two of
-// the records together by hand: such a summary falls behind the list when a table is added. Pages render the list
-// from durable-records.json; documents point at SPEC §10.1.
+// the records together by hand, or says by hand why one is kept after a deletion request: such a sentence falls
+// behind the list when a table is added. Pages render the list from durable-records.json; documents point at SPEC
+// §10.1.
 //
 // Run: node scripts/check-durable-records.js (`pnpm lint` runs it; it needs the whole repository checked out).
 
@@ -183,15 +184,20 @@ const TERMS = String.raw`terms[ _]acceptances?|accepted (?:our|the) terms`;
 const OTHERS = String.raw`provenance|fingerprints?|holds? each registry name|slug[ _]holders?`;
 /** Within one sentence: any character but a full stop that ends one, which a space or the text's end follows. */
 const SAME_SENTENCE = String.raw`(?:[^.]|\.(?=\S)){0,160}?`;
-const TWO_RECORDS = new RegExp(
-	`(?:${TERMS})${SAME_SENTENCE}(?:${OTHERS})|(?:${OTHERS})${SAME_SENTENCE}(?:${TERMS})`,
+/** Why a record is kept after a deletion request is its `onDeletionRequest`, which pages render. */
+const DELETION_EXCEPTION = String.raw`after a deletion request`;
+const HAND_WRITTEN = new RegExp(
+	`(?:${TERMS})${SAME_SENTENCE}(?:${OTHERS})|(?:${OTHERS})${SAME_SENTENCE}(?:${TERMS})|${DELETION_EXCEPTION}`,
 	'gi'
 );
 
-/** The numbers (from 1, ascending) of the lines of `text` where a sentence naming two durable records starts. */
+/**
+ * The numbers (from 1, ascending) of the lines of `text` where a sentence naming two durable records starts, or where
+ * one says by hand why a record is kept after a deletion request.
+ */
 export function handWrittenSummaries(text) {
 	const lines = new Set();
-	for (const match of text.matchAll(TWO_RECORDS)) lines.add(text.slice(0, match.index).split('\n').length);
+	for (const match of text.matchAll(HAND_WRITTEN)) lines.add(text.slice(0, match.index).split('\n').length);
 	return [...lines].sort((a, b) => a - b);
 }
 
