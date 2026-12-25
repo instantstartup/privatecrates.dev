@@ -19,9 +19,9 @@ use privatecrates_verify::{
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
-    /// The registry's base URL, e.g. https://acme.privatecrates.dev
+    /// The registry's base URL, e.g. https://acme.privatecrates.dev. Needed unless `--settings-only` is given.
     #[arg(long)]
-    registry: String,
+    registry: Option<String>,
     /// The storage repository, `owner/name`. Defaults to the repository the workflow runs in. Needed unless
     /// `--settings-only` is given.
     #[arg(long, env = "GITHUB_REPOSITORY")]
@@ -86,16 +86,18 @@ fn main() -> ExitCode {
             }
         }
     } else {
-        let (Some(repo), Some(token)) = (args.repo.clone(), args.token.clone()) else {
+        let (Some(registry), Some(repo), Some(token)) =
+            (args.registry.clone(), args.repo.clone(), args.token.clone())
+        else {
             Args::command()
                 .error(
                     UsageError::MissingRequiredArgument,
-                    "--repo and --token (or GITHUB_REPOSITORY and GITHUB_TOKEN) are needed to verify the history; \
+                    "--registry, --repo and --token (or GITHUB_REPOSITORY and GITHUB_TOKEN) are needed to verify the history; \
                      give --settings-only to check just privatecrates.toml",
                 )
                 .exit();
         };
-        match verify_history(args, repo, token) {
+        match verify_history(args, registry, repo, token) {
             Ok(findings) => findings,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -121,7 +123,12 @@ fn read_settings(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 /// Verifies the whole history, from the state file's last commit on, and saves the new state.
-fn verify_history(args: Args, repo: String, token: String) -> Result<Vec<Finding>, VerifyError> {
+fn verify_history(
+    args: Args,
+    registry: String,
+    repo: String,
+    token: String,
+) -> Result<Vec<Finding>, VerifyError> {
     let state: State = std::fs::read_to_string(&args.state)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -135,7 +142,7 @@ fn verify_history(args: Args, repo: String, token: String) -> Result<Vec<Finding
         crates_io: args.crates_io.trim_end_matches('/').to_owned(),
     };
     let options = Options {
-        base_url: args.registry.trim_end_matches('/').to_owned(),
+        base_url: registry.trim_end_matches('/').to_owned(),
         storage_app_login: args.storage_app,
         oidc_issuer: args.oidc_issuer,
     };
