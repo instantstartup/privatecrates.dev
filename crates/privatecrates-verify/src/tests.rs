@@ -276,7 +276,7 @@ fn a_build_s_lockfile_is_checked_against_the_storage_checkout() {
     let check = |lockfiles: &[std::path::PathBuf]| {
         lockfile::verify_lockfiles(repo.dir.path(), lockfiles, BASE)
     };
-    assert!(check(&[clean_path.clone()]).unwrap().is_empty());
+    assert!(check(std::slice::from_ref(&clean_path)).unwrap().is_empty());
     let findings = check(&[clean_path, served_path.clone()]).unwrap();
     let errors: Vec<_> = findings
         .iter()
