@@ -550,8 +550,8 @@ created with an empty `publish_workflows`, meaning any workflow in the owning re
 Changing a crate's owning repository or its trusted-publishing workflows is an administrator's edit to
 `owners/{name}.toml`. It is deliberately not an API.
 
-If the owning repository is deleted, the crate stays readable only by organisation owners until an administrator
-assigns a new owner.
+If the owning repository is deleted, leaves the organisation or is no longer among the repositories the reader App is
+installed on, the crate stays readable only by organisation owners until an administrator assigns a new owner.
 
 ### 6.3 Developers: one repository-set lookup per user
 
@@ -564,9 +564,9 @@ Every read check (index, download, search, `config.json`) is answered from that 
 GitHub calls per cache period, however many crates they build or search.
 
 For other token types (personal access tokens, `gh` OAuth tokens), which cannot list installation repositories, the
-service falls back to `GET /repos/{owner}/{repo}` per owning repository, cached per (token hash, repository). Such a
-token uses the registry when it reads at least one owning repository; reading the storage repository does not count
-(§5).
+service falls back to `GET /repos/{owner}/{repo}` per owning repository the reader App still sees, cached per (token
+hash, repository). Such a token uses the registry when it reads at least one owning repository; reading the storage
+repository does not count (§5).
 
 ### 6.4 CI: Actions OIDC
 
@@ -700,7 +700,7 @@ guarantee delivery, so the TTLs in §8 remain the upper bound on staleness. Ever
 | `membership` (team membership added, removed) | reader | drop that user's cached repository sets |
 | `team` (added_to_repository, removed_from_repository, edited) | reader | drop the tenant's cached repository sets |
 | `member` (collaborator added, removed, edited) | reader | drop that user's cached repository sets |
-| `repository` (renamed, transferred, deleted, visibility changed) | reader | handle deleted owners (§6.2); drop the tenant's caches. Owners files are not rewritten: `repository_id` is authoritative, and the storage App may never change an existing owners file |
+| `repository` (renamed, transferred, deleted, visibility changed) | reader | handle owning repositories deleted or moved out (§6.2); drop the tenant's caches. Owners files are not rewritten: `repository_id` is authoritative, and the storage App may never change an existing owners file |
 | `github_app_authorization` (revoked) | reader | drop that user's cached repository sets |
 | `push` to the storage repository | storage | reload `privatecrates.toml`, `owners/` and changed index files; update the search index. For a storage repository no organisation is served from, a push to its default branch that changes `privatecrates.toml` runs discovery at once |
 
