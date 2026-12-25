@@ -19,6 +19,11 @@ pub fn publish(base_url: &str, name: &str, version: &str, cksum: &str) -> String
     )
 }
 
+/// The sparse index URL Cargo uses for a registry.
+pub fn index_url(base: &str) -> String {
+    format!("sparse+{}/index/", base.trim_end_matches('/'))
+}
+
 /// The base URL of a registry from its sparse index URL, e.g.
 /// `sparse+https://acme.privatecrates.dev/index/` → `https://acme.privatecrates.dev`.
 pub fn base_url_from_index(index_url: &str) -> Option<String> {
