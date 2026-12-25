@@ -809,7 +809,9 @@ Threats this design has to survive, and how:
 - **Transport:** HTTPS only, with HSTS.
 - **No oracle:** a crate the caller cannot read is a 404, never a 403 (SSO errors excepted, §6.5).
 - **Limits:** request bodies capped at `MAX_CRATE_BYTES` + metadata, a publish rate limit per publisher (user, or
-  repository for workflows), and timeouts on every GitHub call.
+  repository for workflows), and timeouts on every GitHub call. Checks with GitHub of tokens not cached are
+  limited, each organisation to its own share and then the server as a whole; a token GitHub accepted in the last
+  hours is checked again outside the limit, so its user is served while new tokens wait.
 
 ### 10.3 Integrity and provenance
 

@@ -21,6 +21,14 @@ pub const NEW_TOKENS: TokenBucketConfig = TokenBucketConfig {
     per_second: 20.0,
 };
 
+/// Each organisation's share of [`NEW_TOKENS`], taken before the server's: a quarter of its burst and rate, so one
+/// organisation signing many people in at once leaves the rest of the server's checks to the others, and four at
+/// their limit together still stay within the server's.
+pub const NEW_TOKENS_PER_ORGANISATION: TokenBucketConfig = TokenBucketConfig {
+    burst: 50,
+    per_second: 5.0,
+};
+
 /// [`Config::first_discovery_wait`] outside tests: long enough for a small deployment's first discovery, short enough
 /// that Cargo, which retries a 503, is not held long.
 pub const FIRST_DISCOVERY_WAIT: Duration = Duration::from_secs(3);
@@ -75,6 +83,9 @@ pub struct Config {
     pub permission_ttl: Duration,
     /// How fast tokens not seen before are checked with GitHub, across the server ([`NEW_TOKENS`] outside tests).
     pub new_tokens: TokenBucketConfig,
+    /// How fast each organisation's tokens not seen before are checked with GitHub, within
+    /// [`Self::new_tokens`] ([`NEW_TOKENS_PER_ORGANISATION`] outside tests).
+    pub new_tokens_per_organisation: TokenBucketConfig,
     pub tenant_refresh: Duration,
     pub storage_refresh: Duration,
     /// How long a request that needs tenants waits for the first discovery before it answers 503: 3 s, a field only
@@ -200,6 +211,7 @@ impl Config {
             publish_rate_per_minute: parse_or("PUBLISH_RATE_PER_MINUTE", 30)?,
             permission_ttl: Duration::from_secs(parse_or("PERMISSION_TTL_SECS", 300)?),
             new_tokens: NEW_TOKENS,
+            new_tokens_per_organisation: NEW_TOKENS_PER_ORGANISATION,
             tenant_refresh: Duration::from_secs(parse_or("TENANT_REFRESH_SECS", 600)?),
             storage_refresh: Duration::from_secs(parse_or("STORAGE_REFRESH_SECS", 60)?),
             first_discovery_wait: FIRST_DISCOVERY_WAIT,
@@ -395,6 +407,7 @@ pub(crate) mod tests {
             publish_rate_per_minute: 30,
             permission_ttl: Duration::from_secs(300),
             new_tokens: NEW_TOKENS,
+            new_tokens_per_organisation: NEW_TOKENS_PER_ORGANISATION,
             tenant_refresh: Duration::from_secs(600),
             storage_refresh: Duration::from_secs(60),
             first_discovery_wait: FIRST_DISCOVERY_WAIT,

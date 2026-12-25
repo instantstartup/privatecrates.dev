@@ -13,9 +13,10 @@ use sha2::{Digest, Sha256};
 use crate::{
     error::ApiError,
     github::{AppKind, CollaboratorPermission, GitHub, GitHubError, RepoRef},
+    new_tokens::{Answer, NewTokens},
     oidc::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
     tenant::Tenant,
-    token_bucket::{TokenBucket, TokenBucketConfig},
+    token_bucket::TokenBucketConfig,
 };
 
 /// A credential from the `Authorization` header, classified by its form (SPEC §6.6).
@@ -129,10 +130,9 @@ pub struct PermissionCache {
     actors: moka::future::Cache<ActorKey, bool>,
     /// Whether the actor of a workflow run can read a repository, for `ci_read = "same-access"` (SPEC §6.4).
     actor_reads: moka::future::Cache<ActorKey, bool>,
-    /// How fast tokens not seen before are checked with GitHub, across the server. Each costs GitHub calls, so a
-    /// flood of made-up tokens would otherwise become a flood of bad-credential requests to GitHub, which can block
-    /// us for everyone. Per client IP once the client IP can be trusted.
-    new_tokens: TokenBucket,
+    /// Which tokens not seen before are checked with GitHub now. Not by client address: the server has no client
+    /// address it can trust yet.
+    new_tokens: NewTokens,
 }
 
 const DENIAL_TTL: Duration = Duration::from_secs(30);
@@ -154,7 +154,11 @@ impl<K, T> moka::Expiry<K, Cached<T>> for Expiry {
 }
 
 impl PermissionCache {
-    pub fn new(ttl: Duration, new_tokens: TokenBucketConfig) -> Self {
+    pub fn new(
+        ttl: Duration,
+        new_tokens: TokenBucketConfig,
+        new_tokens_per_organisation: TokenBucketConfig,
+    ) -> Self {
         Self {
             users: moka::future::Cache::builder()
                 .max_capacity(100_000)
@@ -184,7 +188,7 @@ impl PermissionCache {
                 .max_capacity(10_000)
                 .time_to_live(ttl)
                 .build(),
-            new_tokens: TokenBucket::new(new_tokens),
+            new_tokens: NewTokens::new(new_tokens, new_tokens_per_organisation),
             actors: moka::future::Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(ttl.min(ACTOR_TTL))
@@ -220,11 +224,13 @@ impl PermissionCache {
             .await;
     }
 
-    /// Whether one more token not seen before may be checked with GitHub now
-    /// ([`Config::new_tokens`](crate::config::Config::new_tokens)).
-    fn admit_new_token(&self) -> Result<(), ApiError> {
+    /// Whether the token with this hash, not cached, sent to the organisation `org_id`'s registry, may be checked
+    /// with GitHub now ([`Config::new_tokens`](crate::config::Config::new_tokens),
+    /// [`Config::new_tokens_per_organisation`](crate::config::Config::new_tokens_per_organisation)).
+    async fn admit_new_token(&self, hash: &[u8; 32], org_id: u64) -> Result<(), ApiError> {
         self.new_tokens
-            .take()
+            .admit(hash, org_id)
+            .await
             .map_err(|seconds| ApiError::TooManyNewTokens {
                 seconds,
                 retry_after: HeaderValue::from(seconds),
@@ -272,6 +278,15 @@ where
         .collect();
     for key in keys {
         cache.invalidate(key.as_ref()).await;
+    }
+}
+
+/// What a lookup's cached outcome says of the token itself, for the known-token set.
+fn answer<T>(cached: &Result<T, CachedDenial>) -> Answer {
+    match cached {
+        Ok(_) => Answer::Accepted,
+        Err(CachedDenial::Unauthorized) => Answer::BadCredentials,
+        Err(CachedDenial::Sso(_)) => Answer::SsoRequired,
     }
 }
 
@@ -393,7 +408,9 @@ impl Resolver<'_> {
             .users
             .entry(key)
             .or_try_insert_with(async {
-                self.cache.admit_new_token()?;
+                self.cache
+                    .admit_new_token(&key.0, self.tenant.org_id)
+                    .await?;
                 let lookup = async {
                     let user = self.gh.user(token).await?;
                     let repos = self
@@ -409,10 +426,12 @@ impl Resolver<'_> {
                             .collect(),
                     }))
                 };
-                Ok::<_, ApiError>(match lookup.await {
+                let cached = match lookup.await {
                     Ok(access) => Ok(access),
                     Err(e) => Err(denial(e)?),
-                })
+                };
+                self.cache.new_tokens.checked(key.0, answer(&cached)).await;
+                Ok::<_, ApiError>(cached)
             })
             .await
             .map_err(Arc::unwrap_or_clone)?;
@@ -433,11 +452,15 @@ impl Resolver<'_> {
         self.cache
             .repos
             .try_get_with(key, async {
-                self.cache.admit_new_token()?;
-                Ok::<_, ApiError>(match self.gh.repository_by_id(token, repository_id).await {
+                self.cache
+                    .admit_new_token(&hash, self.tenant.org_id)
+                    .await?;
+                let cached = match self.gh.repository_by_id(token, repository_id).await {
                     Ok(repo) => Ok(repo.map(|r| r.permissions.is_some_and(|p| p.push || p.admin))),
                     Err(e) => Err(denial(e)?),
-                })
+                };
+                self.cache.new_tokens.checked(hash, answer(&cached)).await;
+                Ok::<_, ApiError>(cached)
             })
             .await
             .map_err(Arc::unwrap_or_clone)?
