@@ -70,6 +70,8 @@ which organisation holds each slug (§10.1):
 A name, once served, stays with its organisation: no other organisation whose settings name it is served under it,
 across restarts and while the holder's repository can't be read. A name nobody holds goes to the organisation that
 installed the storage App first, and an organisation gives up its name only by naming another that it then gets.
+A name whose holder has had neither App installed for 6 years is freed; once it has stopped using PrivateCrates, a
+holder may ask support to free its name sooner (`docs/deploy.md` §6.4).
 An organisation whose storage repository GitHub can't read for a moment keeps serving what it last served; one whose
 `privatecrates.toml` is missing or invalid, or whose storage App covers other than one repository, is not served until
 it fixes that, and its name stays held for it meanwhile. The verifier (§10.3), when the admin runs it, reports a
@@ -785,7 +787,7 @@ write to each tenant's storage repository, through the storage App.
 |---|---|---|---|---|
 | `terms_acceptances` | who accepted which version of the terms for which GitHub organisation, and when | yes: the GitHub IDs and logins of the admin who accepted the terms and of the account they accepted for | for as long as the organisation uses PrivateCrates, then for 6 years, as evidence of the agreement | it is our evidence of the acceptance, and the customer can delete their repository |
 | `provenance_verdicts` | a SHA-256 fingerprint of each version whose provenance was verified, so it is checked once per version | no: the fingerprint names no crate | for as long as the service runs; a fingerprint names no crate and no person | a verdict found in a repository we write to would vouch for nothing |
-| `slug_holders` | which GitHub organisation holds each registry name, and since when | yes: the GitHub ID of the account holding a registry name (a person's own ID for a personal account) | for as long as the organisation holds the name, including after it stops using PrivateCrates; when it moves to another name, the record moves with it and the old name is free | the settings in a repository are what its organisation asks for; which organisation has a name can't depend on what another organisation's repository says |
+| `slug_holders` | which GitHub organisation holds each registry name, since when, and when it stopped using PrivateCrates | yes: the GitHub ID of the account holding a registry name (a person's own ID for a personal account) | for as long as the organisation holds the name, then for 6 years after it stops using PrivateCrates, when the record is deleted and the name is free; when it moves to another name, the record moves with it and the old name is free | the settings in a repository are what its organisation asks for; which organisation has a name can't depend on what another organisation's repository says |
 
 This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`
 mirrors it for the website, and `website/scripts/check-durable-records.js` (run by `pnpm lint`) fails unless this
