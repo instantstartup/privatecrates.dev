@@ -715,8 +715,9 @@ Railway deploys production once CI has passed on the commit (Wait for CI). Then 
 To merge `main` into `dev` by hand, open a pull request from `main` into `dev` and merge it with a merge commit once
 its checks pass.
 
-Dependabot security updates are on. Their pull requests open against `main`, the default branch, where only
-maintainers and admins can merge them; retarget each onto `dev` and land it there through keel, never into `main`.
+Dependabot security updates are on. `dev` is the repository's default branch, so their pull requests, like version
+updates, open against `dev` and land there through keel; `main` only moves by the promotion above. The scheduled run of
+`ci.yml`, the daily dependency check, runs on the default branch, `dev`, so a new advisory shows there first.
 
 In an emergency, a repository admin turns a ruleset off, makes the fix, and turns it back on:
 
