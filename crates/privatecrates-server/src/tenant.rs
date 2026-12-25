@@ -1144,8 +1144,9 @@ pub(crate) mod tests {
 
     #[test]
     fn a_slug_is_taken_for_any_organisation_but_the_one_serving_or_holding_it() {
-        // (case, served by, held by, asking organisation, taken)
-        let cases: [(&str, Option<u64>, Option<u64>, u64, bool); 6] = [
+        /// The case, the organisation serving the slug, the one holding it, the one asking, and whether it is taken.
+        type Case = (&'static str, Option<u64>, Option<u64>, u64, bool);
+        let cases: [Case; 6] = [
             ("free", None, None, 1, false),
             ("served and held by another", Some(2), Some(2), 1, true),
             ("held by another, served by nobody", None, Some(2), 1, true),
