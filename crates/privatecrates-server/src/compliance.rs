@@ -58,7 +58,7 @@ impl moka::Expiry<u64, Arc<Report>> for ReportExpiry {
         report: &Arc<Report>,
         _at: std::time::Instant,
     ) -> Option<Duration> {
-        Some(if report.names_unchecked {
+        Some(if report.risks.iter().any(|r| r.code == NAME_UNCHECKED) {
             UNCHECKED_REPORT_TTL
         } else {
             REPORT_TTL
@@ -120,9 +120,6 @@ struct Report {
     /// Newest first; served a page at a time.
     #[serde(skip)]
     audit: Vec<AuditEntry>,
-    /// A name could not be checked against crates.io: the report is kept for [`UNCHECKED_REPORT_TTL`] alone.
-    #[serde(skip)]
-    names_unchecked: bool,
 }
 
 #[derive(Serialize)]
@@ -515,7 +512,6 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
                     .into(),
             }),
     );
-    let mut names_unchecked = false;
     let mut sorted: Vec<&String> = names.values().collect();
     sorted.sort();
     for name in sorted {
@@ -523,7 +519,6 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
             .crates_io
             .exists(name, crate::crates_io::Priority::Other)
             .await;
-        names_unchecked |= lookup.is_err();
         risks.extend(name_risk(name, lookup));
     }
     if !has_verify_workflow(state, tenant).await? {
@@ -566,7 +561,6 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
         publishers,
         risks,
         audit,
-        names_unchecked,
     })
 }
 
@@ -1084,7 +1078,7 @@ mod tests {
 
     #[test]
     fn a_report_with_an_unchecked_name_expires_sooner() {
-        let report = |names_unchecked| {
+        let report = |risks| {
             Arc::new(Report {
                 org: OrgRef {
                     id: 1,
@@ -1093,21 +1087,23 @@ mod tests {
                 generated_at: String::new(),
                 integrity: Integrity::default(),
                 publishers: Vec::new(),
-                risks: Vec::new(),
+                risks,
                 audit: Vec::new(),
-                names_unchecked,
             })
         };
-        let ttl = |names_unchecked| {
+        let ttl = |risks: Vec<Risk>| {
             moka::Expiry::expire_after_create(
                 &ReportExpiry,
                 &1,
-                &report(names_unchecked),
+                &report(risks),
                 std::time::Instant::now(),
             )
             .unwrap()
         };
-        assert!(ttl(true) < ttl(false));
+        let unchecked = name_risk("a", Err(CratesIoError::Busy))
+            .into_iter()
+            .collect();
+        assert!(ttl(unchecked) < ttl(Vec::new()));
     }
 
     fn commit(message: &str, login: Option<&str>, verified: bool) -> Commit {
