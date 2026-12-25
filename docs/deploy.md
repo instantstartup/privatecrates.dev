@@ -440,12 +440,12 @@ secrets must never be logged, committed or shared).
 | `READER_APP_SLUG` | no | `privatecrates-dev-reader` | `privatecrates-reader` | Conversion `slug`; builds `https://github.com/apps/{slug}/installations/new`. |
 | `READER_APP_CLIENT_ID` | no | conversion `client_id` | conversion `client_id` | Web sign-in and the credential provider's device flow. |
 | `READER_APP_CLIENT_SECRET` | **yes** | conversion `client_secret` | conversion `client_secret` | Web sign-in code exchange. |
-| `READER_APP_PRIVATE_KEY` | **yes** | conversion `pem` | conversion `pem` | PEM, multi-line; signs the App's JWTs. For local development; or set `READER_APP_KMS_KEY` instead, never both. |
-| `READER_APP_KMS_KEY` | no | key version name | key version name | In place of `READER_APP_PRIVATE_KEY`: the Cloud KMS key version that signs the App's JWTs, `projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N`. The server never holds the private key. |
+| `READER_APP_PRIVATE_KEY` | **yes** | conversion `pem` until `READER_APP_KMS_KEY` is set, then unset | conversion `pem` until `READER_APP_KMS_KEY` is set, then unset | PEM, multi-line; signs the App's JWTs. For local development; or set `READER_APP_KMS_KEY` instead, never both. |
+| `READER_APP_KMS_KEY` | no | key version name, once the KMS key exists | key version name, once the KMS key exists | In place of `READER_APP_PRIVATE_KEY`: the Cloud KMS key version that signs the App's JWTs, `projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N`. The server never holds the private key. |
 | `STORAGE_APP_ID` | no | conversion `id` | conversion `id` | Storage App ID. |
 | `STORAGE_APP_SLUG` | no | `privatecrates-dev-storage` | `privatecrates-storage` | Conversion `slug`; install link in onboarding. |
-| `STORAGE_APP_PRIVATE_KEY` | **yes** | conversion `pem` | conversion `pem` | PEM, multi-line; signs the App's JWTs. For local development; or set `STORAGE_APP_KMS_KEY` instead, never both. |
-| `STORAGE_APP_KMS_KEY` | no | key version name | key version name | In place of `STORAGE_APP_PRIVATE_KEY`, as `READER_APP_KMS_KEY`. |
+| `STORAGE_APP_PRIVATE_KEY` | **yes** | conversion `pem` until `STORAGE_APP_KMS_KEY` is set, then unset | conversion `pem` until `STORAGE_APP_KMS_KEY` is set, then unset | PEM, multi-line; signs the App's JWTs. For local development; or set `STORAGE_APP_KMS_KEY` instead, never both. |
+| `STORAGE_APP_KMS_KEY` | no | key version name, once the KMS key exists | key version name, once the KMS key exists | In place of `STORAGE_APP_PRIVATE_KEY`, as `READER_APP_KMS_KEY`. |
 | `KMS_CREDENTIALS` | **yes** | service account JSON key | service account JSON key | Required when either `*_APP_KMS_KEY` is set. The key of a service account granted only `roles/cloudkms.signer` on the Apps' keys: it can ask KMS to sign with them, never read them. |
 | `STRIPE_SECRET_KEY` | **yes** | `sk_test_…` / `rk_test_…` | `sk_live_…` / `rk_live_…` | Stripe API key (§5). |
 | `STRIPE_WEBHOOK_SECRET` | **yes** | `whsec_…` (test endpoint) | `whsec_…` (live endpoint) | From `stripe-setup.sh`. |
