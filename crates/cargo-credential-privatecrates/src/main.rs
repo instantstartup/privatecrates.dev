@@ -29,7 +29,7 @@ impl Credential for Provider {
             Action::Get(operation) => get(&base, registry.name, operation),
             Action::Login(_) => {
                 let store = Store::open().map_err(Failure::from)?;
-                device::sign_in(&http()?, &base, &store).map_err(Failure::from)?;
+                device::sign_in(&http(&base)?, &base, &store).map_err(Failure::from)?;
                 Ok(CredentialResponse::Login)
             }
             Action::Logout => {
@@ -72,7 +72,7 @@ fn get(
         .into());
     }
     let store = Store::open().map_err(Failure::from)?;
-    let http = http()?;
+    let http = http(base)?;
     let token = match device::stored(&http, base, &store).map_err(Failure::from)? {
         Some(token) => token,
         None if device::interactive() => {
@@ -106,13 +106,15 @@ fn expires(at: i64) -> CacheControl {
     }
 }
 
-fn http() -> Result<reqwest::blocking::Client, Error> {
-    reqwest::blocking::Client::builder()
+/// The provider's HTTP client for the registry at `base`.
+fn http(base: &str) -> Result<reqwest::blocking::Client, Error> {
+    let builder = reqwest::blocking::Client::builder()
         .user_agent(concat!(
             "cargo-credential-privatecrates/",
             env!("CARGO_PKG_VERSION")
         ))
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_secs(30));
+    trusted::pin_loopback(builder, base)
         .build()
         .map_err(|e| Error::Other(Box::new(e)))
 }

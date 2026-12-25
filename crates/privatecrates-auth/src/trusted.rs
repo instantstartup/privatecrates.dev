@@ -1,6 +1,8 @@
 //! Which registries the client tools answer for: a token, a refresh or a sign-in goes to no other host (SPEC §3.1).
 
-use reqwest::Url;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+
+use reqwest::{Url, blocking::ClientBuilder};
 
 use crate::Error;
 
@@ -14,7 +16,8 @@ pub enum Trust {
     /// `cargo privatecrates login` keeps the token every registry under it shares.
     Served,
     /// On this machine (`localhost`, `*.localhost` or a loopback address), over http or https and on any port: local
-    /// development and tests. Reaching one already takes code running on the developer's machine.
+    /// development and tests. Reaching one already takes code running on the developer's machine, but only when its
+    /// name resolves there: build every client for one with [`pin_loopback`].
     Loopback,
 }
 
@@ -53,6 +56,26 @@ pub fn require(base: &str) -> Result<Trust, Error> {
     })
 }
 
+/// `builder`, with a loopback registry's name pinned to this machine (RFC 6761 §6.3), whatever the system resolver or
+/// the network's DNS would answer for it: a [`Trust::Loopback`] registry is trusted only because it is here.
+pub fn pin_loopback(builder: ClientBuilder, base: &str) -> ClientBuilder {
+    let host = Url::parse(base)
+        .ok()
+        .filter(|_| registry(base) == Some(Trust::Loopback))
+        .and_then(|url| url.domain().map(str::to_owned));
+    match host {
+        // The port given here is ignored: requests keep the URL's own.
+        Some(host) => builder.resolve_to_addrs(
+            &host,
+            &[
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+            ],
+        ),
+        None => builder,
+    }
+}
+
 /// A domain of [`DOMAINS`], or one non-empty label under one.
 fn served_host(host: &str) -> bool {
     DOMAINS.iter().any(|domain| {
@@ -66,7 +89,39 @@ fn served_host(host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Trust, registry};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+
+    use super::{Trust, pin_loopback, registry};
+
+    #[test]
+    fn a_localhost_name_reaches_this_machine_whatever_dns_says() {
+        // The system resolver need not know this name, or may answer it with another host: the pin alone must send
+        // the request to this listener.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        });
+        let base = format!("http://pinned-{port}.localhost:{port}");
+        let http = pin_loopback(reqwest::blocking::Client::builder().no_proxy(), &base)
+            .build()
+            .unwrap();
+        let status = http
+            .get(format!("{base}/api/v1/auth"))
+            .send()
+            .unwrap()
+            .status();
+        assert_eq!(status, 204);
+        server.join().unwrap();
+    }
 
     #[test]
     fn registry_trust_by_host() {

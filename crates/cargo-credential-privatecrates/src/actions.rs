@@ -2,6 +2,7 @@
 
 use cargo_credential::{CacheControl, CredentialResponse, Error, Operation, Secret};
 use privatecrates_common::audience;
+use reqwest::blocking::Client;
 use serde::Deserialize;
 
 use crate::failure::Failure;
@@ -21,9 +22,10 @@ impl Job {
     }
 
     pub fn get(&self, base: &str, operation: &Operation<'_>) -> Result<CredentialResponse, Error> {
+        let http = crate::http(base)?;
         match operation {
             Operation::Publish { name, vers, cksum } => {
-                let token = self.oidc_token(&audience::publish(base, name, vers, cksum))?;
+                let token = self.oidc_token(&http, &audience::publish(base, name, vers, cksum))?;
                 // Bound to one crate, version and checksum: never reuse it.
                 Ok(CredentialResponse::Get {
                     token: Secret::from(token),
@@ -32,8 +34,8 @@ impl Job {
                 })
             }
             Operation::Read => {
-                let oidc = self.oidc_token(&audience::read(base))?;
-                let registry = exchange(base, &oidc)?;
+                let oidc = self.oidc_token(&http, &audience::read(base))?;
+                let registry = exchange(&http, base, &oidc)?;
                 Ok(CredentialResponse::Get {
                     token: Secret::from(registry.token),
                     cache: crate::expires(registry.expires_at),
@@ -47,7 +49,7 @@ impl Job {
         }
     }
 
-    fn oidc_token(&self, audience: &str) -> Result<String, Error> {
+    fn oidc_token(&self, http: &Client, audience: &str) -> Result<String, Error> {
         #[derive(Deserialize)]
         struct Response {
             value: String,
@@ -55,7 +57,6 @@ impl Job {
         let mut url = url::Url::parse(&self.request_url)
             .map_err(|error| Failure::RequestUrlInvalid { error })?;
         url.query_pairs_mut().append_pair("audience", audience);
-        let http = crate::http()?;
         // GitHub's token endpoint does fail now and then (504s); asking again is harmless.
         let response = retrying("GitHub Actions' OIDC endpoint", || {
             http.get(url.clone())
@@ -105,8 +106,7 @@ fn retrying(
     }
 }
 
-fn exchange(base: &str, oidc: &str) -> Result<RegistryToken, Error> {
-    let http = crate::http()?;
+fn exchange(http: &Client, base: &str, oidc: &str) -> Result<RegistryToken, Error> {
     let response = retrying(base, || {
         http.post(format!("{base}/api/v1/oidc/exchange"))
             .bearer_auth(oidc)
