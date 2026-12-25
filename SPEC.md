@@ -778,9 +778,9 @@ the set is cached.
   descriptions. A developer should not add a crates.io crate with `registry = "acme"`.
 - crates.io responses are cached briefly per query, and requests follow crates.io's crawler policy (identifying
   `User-Agent`, rate limit). Check the current policy when implementing.
-- The lookups a publish depends on (§9.3) take the rate limit's turns ahead of search and the daily checks. Search
-  and those checks wait for a turn only up to a bound; past it search answers as when crates.io is slow, and the
-  compliance report lists each name it could not check as such, never as free of clashes.
+- The lookups a publish depends on (§9.3) take the rate limit's turns ahead of search and the compliance report's
+  checks. Search and those checks wait for a turn only up to a bound; past it search answers as when crates.io is
+  slow, and the compliance report lists each name it could not check as such, never as free of clashes.
 - If crates.io is slow or down, private results are returned alone.
 
 ### 9.3 Name clashes
@@ -789,8 +789,10 @@ A private crate whose name also exists on crates.io is a dependency-confusion ri
 `registry = "acme"` gets the public crate. Publishing a clashing name is refused by default (§4.4).
 
 Someone can also register a private crate's name on crates.io *after* it was published privately. So:
-- the service checks the tenant's crate names against crates.io daily and flags clashes in search results;
-- the verifier reports clashes too (§10.3), so the customer hears about them in their own CI;
+- the service checks a name at its first publish, flags clashes in search results, and lists them in the compliance
+  report when it is opened;
+- the verifier reports clashes too (§10.3), daily and on every push in the customer's own CI, which is where a name
+  claimed later on crates.io is first reported;
 - the documentation recommends reserving important names on crates.io with a placeholder crate.
 
 ## 10. Security
@@ -1051,7 +1053,8 @@ These are believed true from GitHub's and Cargo's documentation, but the design 
 - **Publishing:** plain `cargo publish`; from CI it carries provenance, and publishing from machines is opt-in per
   crate (§3.4). Cargo's credential provider protocol passes the crate's checksum with a publish request, so the
   provider can bind the token to the exact bytes without any wrapper.
-- **Name clashes with crates.io:** refused by default, and checked daily afterwards (§9.3).
+- **Name clashes with crates.io:** refused by default, and checked afterwards in search, the compliance report and the
+  customer's daily verifier run (§9.3).
 - **Retention:** every version kept forever, enforced by immutable releases (§5).
 - **Outside collaborators:** can use the crates of the repositories they can read (§4.1).
 
