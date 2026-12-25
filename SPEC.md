@@ -351,7 +351,7 @@ repository can use that repository's crates and nothing else. Reading the storag
 admins should be able to (§6.3). Through the credential provider, any other repository the reader App sees counts.
 Other GitHub tokens (§3.1) cannot list those repositories, so for them only a repository that owns a crate counts: such
 a token works once a crate owned by one of its repositories exists, and the first publish from a repository that owns
-no crate yet goes through the credential provider.
+no crate yet goes through the credential provider or CI.
 
 ### 4.2 Sparse index files
 
