@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use privatecrates_common::name::CrateName;
+use privatecrates_common::{index::IndexFile, name::CrateName};
 
 use crate::{
     AppState,
     error::ApiError,
-    publish::current_index,
+    git_blob::git_blob_sha,
     records::IndexBlobSource,
     tenant::{Tenant, index_path},
 };
@@ -71,6 +71,47 @@ pub(crate) async fn trusted(
         .map_err(Arc::unwrap_or_clone)
 }
 
+/// `name`'s index file, for a publish or yank to build on: refused with [`ApiError::IndexNotTrusted`] when it may not
+/// be served, so that every blob the server writes derives from a trusted one, or from none.
+pub(crate) async fn trusted_index(
+    state: &AppState,
+    tenant: &Tenant,
+    name: &CrateName,
+) -> Result<Option<(String, IndexFile)>, ApiError> {
+    let Some((sha, file)) = current_index(state, tenant, name).await? else {
+        return Ok(None);
+    };
+    match trusted(state, tenant, &index_path(name.as_str()), &sha).await? {
+        Trust::Trusted => Ok(Some((sha, file))),
+        Trust::Refused => Err(ApiError::IndexNotTrusted {
+            name: name.to_string(),
+        }),
+    }
+}
+
+/// Records `content` as written at the index path `path`, before the server commits it, so that it is served once
+/// committed. A crash between the two leaves a verdict for a blob that does not exist, which only that exact content
+/// could ever match.
+pub(crate) async fn record_written(
+    state: &AppState,
+    tenant: &Tenant,
+    path: &str,
+    content: &[u8],
+) -> Result<(), ApiError> {
+    let sha = git_blob_sha(content);
+    let repo_id = tenant.storage_repo_id;
+    state
+        .terms
+        .records()
+        .record_index_blob(repo_id, path, &sha, IndexBlobSource::Written)
+        .await?;
+    state
+        .index_trust
+        .insert((repo_id, path.to_owned(), sha), Trust::Trusted)
+        .await;
+    Ok(())
+}
+
 /// Whether `version` is a line of `name`'s index file, and that file may be served: what a download needs.
 pub(crate) async fn lists_version(
     state: &AppState,
@@ -83,6 +124,25 @@ pub(crate) async fn lists_version(
     };
     let trust = trusted(state, tenant, &index_path(name.as_str()), &sha).await?;
     Ok(trust == Trust::Trusted && file.contains_version(version))
+}
+
+/// `name`'s index file as the storage repository holds it now, with its blob sha.
+async fn current_index(
+    state: &AppState,
+    tenant: &Tenant,
+    name: &CrateName,
+) -> Result<Option<(String, IndexFile)>, ApiError> {
+    let Some((sha, content)) = tenant
+        .file(&state.gh, &state.blobs, &index_path(name.as_str()))
+        .await?
+    else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(&content)
+        .map_err(|_| ApiError::internal("an index file is not UTF-8"))?;
+    let file =
+        IndexFile::parse(text).map_err(|_| ApiError::internal("an index file is corrupt"))?;
+    Ok(Some((sha, file)))
 }
 
 /// A blob the server has no verdict on: vouched for only when the newest commit that changed its path is our storage
