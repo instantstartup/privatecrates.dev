@@ -66,11 +66,12 @@ impl ActionsClaims {
 }
 
 /// An Actions OIDC token whose signature, issuer and expiry are valid, from [`Oidc::validate_identity`]. Its claims
-/// say who it is from; that it is for this request is still to be checked, by [`Self::for_audience`].
+/// say who it is from; that it is for this request is still to be checked, by [`Self::for_audience`], which alone
+/// gives the claims.
 #[derive(Debug, Deserialize)]
 pub struct VerifiedToken {
     #[serde(flatten)]
-    pub claims: ActionsClaims,
+    claims: ActionsClaims,
     aud: Audience,
 }
 
@@ -83,6 +84,16 @@ enum Audience {
 }
 
 impl VerifiedToken {
+    /// The ID of the account that owns the workflow's repository.
+    pub fn owner_id(&self) -> Option<u64> {
+        self.claims.owner_id()
+    }
+
+    /// The ID of the workflow's repository.
+    pub fn repository_id(&self) -> Option<u64> {
+        self.claims.repository_id()
+    }
+
     /// The claims, if the token was issued for exactly `audience`.
     pub fn for_audience(self, audience: &str) -> Result<ActionsClaims, OidcError> {
         let matches = match &self.aud {
@@ -349,7 +360,7 @@ mod tests {
     async fn identity_is_checked_apart_from_the_audience() {
         let (_fake, oidc, token) = signed("https://acme.example/publish").await;
         let verified = oidc.validate_identity(&token).await.unwrap();
-        assert_eq!(verified.claims.repository_id(), Some(5));
+        assert_eq!(verified.repository_id(), Some(5));
         assert!(verified.for_audience("https://elsewhere.example").is_err());
         let verified = oidc.validate_identity(&token).await.unwrap();
         assert!(

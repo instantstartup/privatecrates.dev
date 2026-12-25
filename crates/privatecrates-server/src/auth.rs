@@ -74,7 +74,7 @@ impl Credential {
 }
 
 /// A hash of a token, the only form in which tokens are kept, as cache keys (SPEC §10.2).
-fn token_hash(token: &str) -> [u8; 32] {
+pub(crate) fn token_hash(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
 
@@ -301,7 +301,7 @@ impl Resolver<'_> {
     pub async fn caller(&self, credential: Credential) -> Result<Caller, ApiError> {
         match credential {
             Credential::AppUser(token) => {
-                let access = self.user(&token).await?;
+                let access = self.app_user(&token).await?;
                 Ok(Caller::User { access, token })
             }
             Credential::Registry(token) => {
@@ -323,7 +323,8 @@ impl Resolver<'_> {
         }
     }
 
-    async fn user(&self, token: &str) -> Result<Arc<UserAccess>, ApiError> {
+    /// The user an App user token belongs to, and what they can reach.
+    pub(crate) async fn app_user(&self, token: &str) -> Result<Arc<UserAccess>, ApiError> {
         let key = (token_hash(token), self.tenant.reader_installation);
         let entry = self
             .cache
@@ -536,13 +537,13 @@ impl Resolver<'_> {
         }
     }
 
-    /// The caller's GitHub user ID; none for a CI job, which is no person.
-    pub async fn user_id(&self, caller: &Caller) -> Result<Option<u64>, ApiError> {
-        match caller {
-            Caller::User { access, .. } => Ok(Some(access.user_id)),
-            Caller::Ci { .. } => Ok(None),
-            Caller::GitHubToken { token, hash } => Ok(Some(self.token_user(token, *hash).await?.0)),
-        }
+    /// The ID of the user a non-App GitHub token belongs to; `hash` is the token's [`token_hash`].
+    pub(crate) async fn github_token_user_id(
+        &self,
+        token: &str,
+        hash: [u8; 32],
+    ) -> Result<u64, ApiError> {
+        Ok(self.token_user(token, hash).await?.0)
     }
 
     /// The ID and login of the user a non-App GitHub token belongs to.
