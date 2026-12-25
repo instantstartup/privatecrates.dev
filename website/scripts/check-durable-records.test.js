@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
 	cellProblems,
+	handWrittenExceptions,
 	handWrittenSummaries,
 	MIGRATIONS,
 	outsideTrustBoundary,
@@ -225,14 +226,23 @@ const summaries = [
 	['a dot inside a word', 'who accepted our terms (`docs/x.md`) and fingerprints', [1]],
 	['one record alone', '<h3>Stored: terms acceptances</h3>\n<p>We record the admin’s login.</p>', []],
 	['two sentences', 'Terms acceptances. Provenance fingerprints.', []],
-	['a registry name beside the terms', 'Pick the registry name once an admin accepted the terms.', []],
-	['a deletion exception by hand', '<p>\nIt is kept even after a deletion request.', [2]],
-	['a deletion request alone', 'We delete your data on a deletion request.', []]
+	['a registry name beside the terms', 'Pick the registry name once an admin accepted the terms.', []]
 ];
 
 for (const [name, text, lines] of summaries)
 	test(`hand-written summaries, ${lines.length > 0 ? 'found' : 'passes'}: ${name}`, () => {
 		assert.deepEqual(handWrittenSummaries(text), lines);
+	});
+
+/** Each case: a text, and the lines where it says by hand why a record is kept after a deletion request. */
+const exceptions = [
+	['a deletion exception by hand', '<p>\nIt is kept even after a deletion request.', [2]],
+	['a deletion request alone', 'We delete your data on a deletion request.', []]
+];
+
+for (const [name, text, lines] of exceptions)
+	test(`hand-written deletion exceptions, ${lines.length > 0 ? 'found' : 'passes'}: ${name}`, () => {
+		assert.deepEqual(handWrittenExceptions(text), lines);
 	});
 
 test('a SPEC summary inside §10.1 passes, and the same summary outside it is found', () => {
@@ -246,6 +256,14 @@ test('a SPEC summary inside §10.1 passes, and the same summary outside it is fo
 test('a hand-written summary is named by file and line', () => {
 	const found = summaryProblems([{ name: 'docs/a.md', text: 'x\nterms acceptances and provenance' }]);
 	assert.deepEqual(found, [
+		'durable-records: docs/a.md:2 names durable records by hand; render them from src/lib/durable-records.json (or point at SPEC §10.1)'
+	]);
+});
+
+test('a hand-written deletion exception is named by file and line, with its own fix, in line order', () => {
+	const text = 'kept after a deletion request\nterms acceptances and provenance';
+	assert.deepEqual(summaryProblems([{ name: 'docs/a.md', text }]), [
+		'durable-records: docs/a.md:1 says by hand why a durable record is kept after a deletion request; render the record’s onDeletionRequest from src/lib/durable-records.json',
 		'durable-records: docs/a.md:2 names durable records by hand; render them from src/lib/durable-records.json (or point at SPEC §10.1)'
 	]);
 });

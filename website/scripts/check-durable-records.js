@@ -184,21 +184,31 @@ const TERMS = String.raw`terms[ _]acceptances?|accepted (?:our|the) terms`;
 const OTHERS = String.raw`provenance|fingerprints?|holds? each registry name|slug[ _]holders?`;
 /** Within one sentence: any character but a full stop that ends one, which a space or the text's end follows. */
 const SAME_SENTENCE = String.raw`(?:[^.]|\.(?=\S)){0,160}?`;
-/** Why a record is kept after a deletion request is its `onDeletionRequest`, which pages render. */
-const DELETION_EXCEPTION = String.raw`after a deletion request`;
-const HAND_WRITTEN = new RegExp(
-	`(?:${TERMS})${SAME_SENTENCE}(?:${OTHERS})|(?:${OTHERS})${SAME_SENTENCE}(?:${TERMS})|${DELETION_EXCEPTION}`,
+const TWO_RECORDS = new RegExp(
+	`(?:${TERMS})${SAME_SENTENCE}(?:${OTHERS})|(?:${OTHERS})${SAME_SENTENCE}(?:${TERMS})`,
 	'gi'
 );
+/** Why a record is kept after a deletion request is its `onDeletionRequest`, which pages render. */
+const DELETION_EXCEPTION = /after a deletion request/gi;
+
+/** The numbers (from 1, ascending) of the lines of `text` where a match of `pattern` (global) starts. */
+function linesMatching(text, pattern) {
+	const lines = new Set();
+	for (const match of text.matchAll(pattern)) lines.add(text.slice(0, match.index).split('\n').length);
+	return [...lines].sort((a, b) => a - b);
+}
+
+/** The numbers (from 1, ascending) of the lines of `text` where a sentence naming two durable records starts. */
+export function handWrittenSummaries(text) {
+	return linesMatching(text, TWO_RECORDS);
+}
 
 /**
- * The numbers (from 1, ascending) of the lines of `text` where a sentence naming two durable records starts, or where
- * one says by hand why a record is kept after a deletion request.
+ * The numbers (from 1, ascending) of the lines of `text` that say by hand why a record is kept after a deletion
+ * request.
  */
-export function handWrittenSummaries(text) {
-	const lines = new Set();
-	for (const match of text.matchAll(HAND_WRITTEN)) lines.add(text.slice(0, match.index).split('\n').length);
-	return [...lines].sort((a, b) => a - b);
+export function handWrittenExceptions(text) {
+	return linesMatching(text, DELETION_EXCEPTION);
 }
 
 /**
@@ -220,10 +230,21 @@ export function readSummarySources() {
 const SUMMARY_FIX =
 	'names durable records by hand; render them from src/lib/durable-records.json (or point at SPEC §10.1)';
 
-/** One message for each hand-written summary in `sources` (`{ name, text }`), in the order given. */
+const EXCEPTION_FIX =
+	'says by hand why a durable record is kept after a deletion request; render the record’s onDeletionRequest from src/lib/durable-records.json';
+
+/**
+ * One message for each hand-written summary or deletion exception in `sources` (`{ name, text }`), in the order given,
+ * and by line within each.
+ */
 export function summaryProblems(sources) {
 	return sources.flatMap(({ name, text }) =>
-		handWrittenSummaries(text).map((line) => `durable-records: ${name}:${line} ${SUMMARY_FIX}`)
+		[
+			...handWrittenSummaries(text).map((line) => ({ line, fix: SUMMARY_FIX })),
+			...handWrittenExceptions(text).map((line) => ({ line, fix: EXCEPTION_FIX }))
+		]
+			.sort((a, b) => a.line - b.line)
+			.map(({ line, fix }) => `durable-records: ${name}:${line} ${fix}`)
 	);
 }
 
