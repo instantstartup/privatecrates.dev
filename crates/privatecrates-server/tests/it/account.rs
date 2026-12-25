@@ -889,7 +889,6 @@ async fn initech_admin_while_globex_holds_its_login(h: &Harness) -> String {
         .write_file(globex.storage_repo, "privatecrates.toml", "slug = \n");
     h.state.discover().await.unwrap();
     assert!(h.state.tenants.get("initech").unwrap().is_none());
-    assert_eq!(h.state.tenants.holder("initech").unwrap(), Some(globex.id));
     let initech = h.fake.add_org_without_apps("initech");
     let token = h.fake.add_user("alice", "ghu_", &[]);
     h.fake.add_member(&token, &initech, "admin");
@@ -930,7 +929,6 @@ async fn an_organisation_is_not_told_its_own_unserved_name_is_taken() {
         .write_file(h.org.storage_repo, "privatecrates.toml", "slug = \n");
     h.state.discover().await.unwrap();
     assert!(h.state.tenants.get("acme").unwrap().is_none());
-    assert_eq!(h.state.tenants.holder("acme").unwrap(), Some(h.org.id));
     let (_, session) = admin(&h).await;
     let doc: Value = h
         .api_get("/api/orgs/acme/onboarding", &session)

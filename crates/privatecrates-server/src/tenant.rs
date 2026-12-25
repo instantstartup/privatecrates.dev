@@ -640,11 +640,6 @@ impl Tenants {
         self.read(|known| known.served.get(slug).cloned())
     }
 
-    /// The ID of the organisation holding `slug`, whether or not it is served.
-    pub fn holder(&self, slug: &str) -> Result<Option<u64>, NotDiscovered> {
-        self.read(|known| known.holders.get(slug).copied())
-    }
-
     /// Whether `slug` is taken for the organisation `org_id`: another organisation serves it, or holds it while nobody
     /// serves it. An organisation's own name is never taken for it.
     pub fn taken_for(&self, slug: &str, org_id: u64) -> Result<bool, NotDiscovered> {
@@ -1138,8 +1133,8 @@ pub(crate) mod tests {
             holders: held.holders,
         }));
         assert!(tenants.get("acme").unwrap().is_none());
-        assert_eq!(tenants.holder("acme"), Ok(Some(100)));
-        assert_eq!(tenants.holder("globex"), Ok(None));
+        assert_eq!(tenants.taken_for("acme", 200), Ok(true));
+        assert_eq!(tenants.taken_for("acme", 100), Ok(false));
     }
 
     #[test]
