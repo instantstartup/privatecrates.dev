@@ -27,7 +27,7 @@ impl StorageReaders {
             Err(e) => Err(e),
         };
         if let Err(e) = &listed {
-            tracing::warn!(error = %LogChain(e), "could not list the storage repository's collaborators");
+            log::warn!(error:% = LogChain(e); "could not list the storage repository's collaborators");
         }
         Self::Read(listed)
     }
