@@ -177,6 +177,28 @@ async fn private_results_are_returned_alone_when_crates_io_is_down() {
 }
 
 #[tokio::test]
+async fn a_crate_file_past_the_size_limit_is_not_read_for_its_description() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    let krate = Crate::new("story_engine", "0.1.0", "acme/story-engine").described("Tales", &[]);
+    h.publish_from_ci("acme/story-engine", repo, &krate).await;
+    // A valid `.crate` with the same description, stored past the size limit.
+    let mut oversized = krate.stored();
+    oversized.extra = "x".repeat(h.state.config.max_crate_bytes);
+    h.fake.replace_asset(
+        h.org.storage_repo,
+        "story_engine-0.1.0",
+        "story_engine-0.1.0.crate",
+        &oversized.bytes(),
+    );
+    let alice = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
+    assert_eq!(
+        results(&search(&h, "story", &alice).await),
+        vec![("story_engine".into(), "0.1.0".into(), "[acme]".into())]
+    );
+}
+
+#[tokio::test]
 async fn the_index_is_built_with_the_storage_app_and_cached() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");

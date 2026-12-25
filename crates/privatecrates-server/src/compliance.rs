@@ -775,7 +775,9 @@ async fn asset_bytes(
         .gh
         .asset_download_url(token, &tenant.storage_repo, asset_id)
         .await?;
-    Ok(state.gh.download(&url).await?)
+    // The provenance file is far smaller than a `.crate`, so this one cap bounds both.
+    let max_bytes = u64::try_from(state.config.max_crate_bytes).unwrap_or(u64::MAX);
+    Ok(state.gh.download(&url, max_bytes).await?)
 }
 
 /// Whether a workflow in the storage repository runs the verifier.
