@@ -196,7 +196,7 @@ jobs:
     needs: [check, release]
     runs-on: ubuntu-24.04
     # Configure this environment (Settings -> Environments) and name it in each crate's trusted publisher on
-    # crates.io. Add required reviewers to it for a manual approval before publishing.
+    # crates.io. It requires a reviewer's approval before anything is published (docs/deploy.md §13).
     environment: crates-io
     permissions:
       contents: read

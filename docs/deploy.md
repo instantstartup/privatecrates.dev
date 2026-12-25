@@ -817,8 +817,8 @@ One-time setup:
    Then push the tag `v0.1.0`; the workflow builds the binaries and release and skips the crates already on crates.io.
 2. On crates.io, for **each** of the five crates, *Settings → Trusted Publishing → Add*: GitHub, repository owner
    `instantstartup`, repository `privatecrates.dev`, workflow `release.yml`, environment `crates-io` [C1].
-3. In GitHub → repository *Settings → Environments*, create `crates-io`; optionally add required reviewers (a manual
-   approval before anything is published) and restrict it to tags `v*`.
+3. In GitHub → repository *Settings → Environments*, create `crates-io` with the repository owner's account as its
+   required reviewer, so every publish waits for that approval, and restrict it to tags `v*`.
 4. In *GitHub → Settings → Rules*, add a **tag** ruleset ("release tags", id 30435071) targeting `v*`: restrict
    creations, updates and deletions, with maintainers and admins allowed to bypass. Pushing a tag publishes to
    crates.io, so tagging is the step that needs a maintainer, and with `dev`'s ruleset (§10) only a commit that came
