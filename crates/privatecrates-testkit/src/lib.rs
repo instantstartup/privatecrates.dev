@@ -192,7 +192,7 @@ struct World {
     /// Installation ID → (App ID, its account's place in `orgs`).
     installations: HashMap<u64, (u64, usize)>,
     /// Written by [`World::insert_repo`], [`World::rename_repo`] and [`World::remove_repo`] alone, which keep the
-    /// keys below with it.
+    /// keys below with it; a transfer is a removal and an insertion.
     repos: HashMap<u64, Repo>,
     /// (owner login, name) → repository ID.
     repo_by_name: HashMap<(String, String), u64>,
@@ -392,17 +392,16 @@ impl World {
         self.repo_by_name.insert(new, id);
     }
 
-    fn remove_repo(&mut self, id: u64) {
-        let Some(repo) = self.repos.remove(&id) else {
-            return;
-        };
-        let key = (repo.owner, repo.name);
+    fn remove_repo(&mut self, id: u64) -> Option<Repo> {
+        let repo = self.repos.remove(&id)?;
+        let key = (repo.owner.clone(), repo.name.clone());
         if self.repo_by_name.get(&key) == Some(&id) {
             self.repo_by_name.remove(&key);
         }
         if let Some(owned) = self.repos_by_owner.get_mut(&repo.owner_id) {
             owned.remove(&id);
         }
+        Some(repo)
     }
 
     /// The repositories an account owns, in ID order.
@@ -2848,6 +2847,18 @@ impl FakeGitHub {
     /// Deletes a repository, as its administrator could on GitHub.
     pub fn delete_repo(&self, repo: u64) {
         self.world().remove_repo(repo);
+    }
+
+    /// Moves a repository to another account, as its administrator could on GitHub: it keeps its ID and its
+    /// collaborators' access, and leaves the old account's installations for the new one's.
+    pub fn transfer_repo(&self, repo: u64, new_owner: &Org) {
+        let mut w = self.world();
+        let moved = w.remove_repo(repo).expect("known repository");
+        w.insert_repo(Repo {
+            owner_id: new_owner.id,
+            owner: new_owner.login.clone(),
+            ..moved
+        });
     }
 }
 
