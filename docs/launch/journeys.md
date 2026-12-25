@@ -184,12 +184,12 @@ email** field and **Start 3-month free trial** (`TrialForm.svelte`), and the per
 one of them" (test `cli_setup::members_see_the_checklist_but_cannot_act`). The storage App on the wrong repositories
 is a warning with the fix and a link to the installation's settings (`storage_step.rs`, test
 `the_step_names_what_the_app_sees_and_the_fix`). The name form checks the format and reserved names before sending
-(`SlugForm.svelte`), then shows the server's `account::slug_taken` (also for a name another organisation holds but
-is not serving: `taken_for` in `tenant.rs`), `account::slug_reserved`, `account::settings_exist`,
-`account::storage_not_ready` or `account::terms_not_accepted` under "The name was not saved". A
-`privatecrates.toml` already in the storage repository that made no registry turns the name step into a warning that
-says why: the file's parse error with its line or rule and the repository to fix it in, the name already taken, or
-that the registry couldn't be set up from it, with support@privatecrates.dev to write to (`settings_problem` in
+(`SlugForm.svelte`), then shows the server's `account::slug_reserved`, `account::settings_exist`,
+`account::storage_not_ready` or `account::terms_not_accepted` under "The name was not saved". A name another
+organisation holds is not refused there: the settings are written, and the name step then shows the warning below. A
+`privatecrates.toml` in the storage repository that made no registry turns the name step into a warning that says why:
+the file's parse error with its line or rule and the repository to fix it in, or, for any other reason, one text that
+the registry couldn't be set up from it, with contact@privatecrates.dev to write to (`settings_problem` in
 `account.rs`). A checklist that cannot load shows "The set-up checklist could not be loaded" with **Try again**. A
 sign-in that expired mid-way adds "Your sign-in may have expired. Reload the page" to any error (`ErrorNotice.svelte`).
 

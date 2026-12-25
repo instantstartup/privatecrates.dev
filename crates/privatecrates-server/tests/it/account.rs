@@ -3,7 +3,7 @@
 use crate::common::{Crate, DiscoverAll, Harness, Options, cookie, error_code};
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::{github::AppKind, records::Accepted};
-use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID, StorageSelection};
+use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID, StorageSelection};
 use serde_json::{Value, json};
 
 /// A signed-in admin of the harness's `acme` organisation.
@@ -800,7 +800,6 @@ async fn settings_create_the_registry() {
         ("", 400, "account::slug_invalid"),
         ("www", 400, "account::slug_reserved"),
         ("billing", 400, "account::slug_reserved"),
-        ("acme", 409, "account::slug_taken"),
     ] {
         let response = settings(&admin, slug).await.unwrap();
         assert_eq!(response.status(), status, "{slug}");
@@ -943,23 +942,32 @@ async fn an_onboarding_read_loads_its_own_organisation_and_no_other() {
     );
 }
 
+/// The settings step's warning for settings in `repo` that parse but made no registry under `slug`, whatever the
+/// reason; the unit test of `settings_problem` pins its words.
+fn couldnt_be_set_up(slug: &str, repo: &str) -> String {
+    format!(
+        "The registry name {slug} in privatecrates.toml couldn't be set up for this organisation. Choose another \
+         registry name with a pull request to {repo}, or write to contact@privatecrates.dev to keep this one."
+    )
+}
+
 #[tokio::test]
 async fn onboarding_says_why_existing_settings_make_no_registry() {
     for (content, warning) in [
         (
             "slug = \"globex\"\nunknown = 1\n",
-            "privatecrates.toml is invalid at line 2. Fix it with a pull request to globex/crates-store.",
+            "privatecrates.toml is invalid at line 2. Fix it with a pull request to globex/crates-store.".to_owned(),
         ),
         (
             "slug = \"www\"\n",
             "privatecrates.toml is invalid: the slug is reserved. Fix it with a pull request to \
-             globex/crates-store.",
+             globex/crates-store."
+                .to_owned(),
         ),
         // The harness's own organisation serves `acme`.
         (
             "slug = \"acme\"\n",
-            "The registry name acme in privatecrates.toml is already taken. Choose another with a pull request \
-             to globex/crates-store.",
+            couldnt_be_set_up("acme", "globex/crates-store"),
         ),
     ] {
         let h = Harness::start().await;
@@ -977,7 +985,7 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
         let step = &doc["steps"][4];
         assert_eq!(step["id"], "settings", "{content}");
         assert_eq!(step["status"], "todo", "{content}");
-        assert_eq!(step["warning"], warning, "{content}");
+        assert_eq!(step["warning"], warning.as_str(), "{content}");
         // It says so again on the next load, and the registry already serving the name keeps it.
         let doc: Value = h
             .api_get("/api/orgs/globex/onboarding", &session)
@@ -985,7 +993,7 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
             .json()
             .await
             .unwrap();
-        assert_eq!(doc["steps"][4]["warning"], warning, "{content}");
+        assert_eq!(doc["steps"][4]["warning"], warning.as_str(), "{content}");
         let acme = h.state.tenants.get("acme").unwrap().unwrap();
         assert_eq!(acme.org_id, h.org.id, "{content}");
     }
@@ -1009,8 +1017,7 @@ async fn onboarding_names_settings_that_made_no_registry() {
     let token = h.fake.add_user("alice", "ghu_", &[]);
     h.fake.add_member(&token, &initech, "admin");
     let session = h.sign_in(&token).await;
-    let taken = "The registry name shared in privatecrates.toml is already taken. Choose another with a pull \
-                 request to initech/crates-store.";
+    let taken = couldnt_be_set_up("shared", "initech/crates-store");
     // Once globex is gone the name stays recorded as its: served to nobody, and still taken.
     for served in [Some(globex.id), None] {
         if served.is_none() {
@@ -1027,7 +1034,7 @@ async fn onboarding_names_settings_that_made_no_registry() {
             let step = &doc["steps"][4];
             assert_eq!(step["id"], "settings");
             assert_eq!(step["status"], "todo");
-            assert_eq!(step["warning"], taken);
+            assert_eq!(step["warning"], taken.as_str());
         }
         let tenant = h.state.tenants.get("shared").unwrap();
         assert_eq!(tenant.map(|t| t.org_id), served);
@@ -1035,8 +1042,8 @@ async fn onboarding_names_settings_that_made_no_registry() {
 }
 
 /// globex holds the name `initech`, then its settings turn invalid: the name is served to nobody and stays globex's.
-/// Answers a signed-in admin of a new organisation `initech`, with no App installed.
-async fn initech_admin_while_globex_holds_its_login(h: &Harness) -> String {
+/// Answers a new organisation `initech`, with no App installed, and a signed-in admin of it.
+async fn initech_admin_while_globex_holds_its_login(h: &Harness) -> (Org, String) {
     let globex = h.fake.add_org("globex", "initech");
     h.state.discover().await.unwrap();
     h.fake
@@ -1046,27 +1053,106 @@ async fn initech_admin_while_globex_holds_its_login(h: &Harness) -> String {
     let initech = h.fake.add_org_without_apps("initech");
     let token = h.fake.add_user("alice", "ghu_", &[]);
     h.fake.add_member(&token, &initech, "admin");
-    h.sign_in(&token).await
+    let session = h.sign_in(&token).await;
+    (initech, session)
 }
 
 #[tokio::test]
-async fn settings_refuse_a_name_another_organisation_holds_while_nobody_serves_it() {
-    let h = Harness::start().await;
-    let session = initech_admin_while_globex_holds_its_login(&h).await;
-    let response = h
-        .api_post("/api/orgs/initech/settings", &session)
-        .body(json!({ "slug": "initech", "accept_terms": TERMS_VERSION }).to_string())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 409);
-    assert_eq!(error_code(response).await, "account::slug_taken");
+async fn before_the_settings_are_written_a_held_name_and_a_free_one_are_answered_alike() {
+    // The harness's acme serves `acme`; nobody holds `unheld`.
+    for (case, storage_app, request) in [
+        (
+            "storage App not installed",
+            false,
+            json!({ "accept_terms": TERMS_VERSION }),
+        ),
+        (
+            "terms not accepted",
+            true,
+            json!({ "accept_terms": "an older version" }),
+        ),
+        (
+            "billing email invalid",
+            true,
+            json!({ "accept_terms": TERMS_VERSION, "billing_email": "not an email" }),
+        ),
+    ] {
+        let h = Harness::start().await;
+        let globex = h.fake.add_org_without_apps("globex");
+        h.fake.install_app(&globex, READER_APP_ID);
+        if storage_app {
+            h.fake.install_app(&globex, STORAGE_APP_ID);
+        }
+        let token = h.fake.add_user("alice", "ghu_", &[]);
+        h.fake.add_member(&token, &globex, "admin");
+        let session = h.sign_in(&token).await;
+        let mut answers = Vec::new();
+        for slug in ["acme", "unheld"] {
+            let mut body = request.clone();
+            body["slug"] = slug.into();
+            let response = h
+                .api_post("/api/orgs/globex/settings", &session)
+                .body(body.to_string())
+                .send()
+                .await
+                .unwrap();
+            assert!(response.status().is_client_error(), "{case}: {slug}");
+            answers.push((response.status(), response.bytes().await.unwrap()));
+        }
+        assert_eq!(answers[0], answers[1], "{case}");
+        assert!(
+            h.fake
+                .file(globex.storage_repo, "privatecrates.toml")
+                .is_none(),
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn settings_naming_a_held_name_are_written_and_serve_nothing() {
+    // A name served to another organisation, then one held by another while nobody serves it.
+    for served in [true, false] {
+        let h = Harness::start().await;
+        let (org, slug, session) = if served {
+            let globex = h.fake.add_org_without_apps("globex");
+            let token = h.fake.add_user("alice", "ghu_", &[]);
+            h.fake.add_member(&token, &globex, "admin");
+            let session = h.sign_in(&token).await;
+            (globex, "acme", session)
+        } else {
+            let (initech, session) = initech_admin_while_globex_holds_its_login(&h).await;
+            (initech, "initech", session)
+        };
+        h.fake.install_app(&org, READER_APP_ID);
+        h.fake.install_app(&org, STORAGE_APP_ID);
+        let response = h
+            .api_post(&format!("/api/orgs/{}/settings", org.login), &session)
+            .body(json!({ "slug": slug, "accept_terms": TERMS_VERSION }).to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{slug}");
+        let doc: Value = response.json().await.unwrap();
+        let file = h.fake.file(org.storage_repo, "privatecrates.toml").unwrap();
+        assert!(file.contains(&format!("\nslug = \"{slug}\"\n")), "{file}");
+        assert_eq!(
+            h.state.tenants.get(slug).unwrap().map(|t| t.org_id),
+            served.then_some(h.org.id),
+            "{slug}"
+        );
+        assert!(h.state.tenants.by_org(org.id).unwrap().is_none(), "{slug}");
+        assert_eq!(
+            doc["steps"][4]["warning"],
+            couldnt_be_set_up(slug, &format!("{}/crates-store", org.login)).as_str()
+        );
+    }
 }
 
 #[tokio::test]
 async fn onboarding_suggests_another_name_when_the_login_is_held_while_nobody_serves_it() {
     let h = Harness::start().await;
-    let session = initech_admin_while_globex_holds_its_login(&h).await;
+    let (_, session) = initech_admin_while_globex_holds_its_login(&h).await;
     let doc: Value = h
         .api_get("/api/orgs/initech/onboarding", &session)
         .await

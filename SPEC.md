@@ -122,9 +122,10 @@ App's web flow; the session is an encrypted cookie holding the user's token, so 
 Onboarding (`/account`) walks an organisation administrator through installing the Apps, creating the storage
 repository, turning on its immutable releases, choosing a slug (the storage App then *creates* `privatecrates.toml`;
 it may never change it afterwards) and starting the subscription. A slug is free to choose only when no other
-organisation holds it, whether or not it is served. Neither App can read the immutable-releases setting (it needs
-repository administration, §6.1), so the checklist marks that step `unchecked`, links to the repository's settings,
-and ticks it once the index holds a version: a version's index line is written only after its release was
+organisation holds it, whether or not it is served. Whether another holds it is answered only once the settings naming
+it are written, by the registry being set up from them or not. Neither App can read the immutable-releases setting
+(it needs repository administration, §6.1), so the checklist marks that step `unchecked`, links to the repository's
+settings, and ticks it once the index holds a version: a version's index line is written only after its release was
 confirmed immutable (§6). An `unchecked` step holds nothing back. `cargo privatecrates setup` checks the setting with
 the admin's own `gh` login whenever that login can read it, after the first publish too, so a setting turned off later
 shows as a step to do before the next publish is refused.
@@ -681,6 +682,10 @@ organisations use PrivateCrates, or which organisation a registry belongs to, to
 - The subscription is checked only once the caller is known to be able to use the registry (§2.2); anyone else gets
   `auth::no_access`. A manual publish checks that the caller can use the registry before anything about its settings.
 - Certificates are a single wildcard, so certificate transparency logs list no registry names.
+- Choosing a registry name answers the same for a held name and a free one until `privatecrates.toml` naming it is
+  written to the organisation's own storage repository. After that the name is either given to the organisation for
+  good or not given, so each name tried past that point costs an organisation with both Apps installed and a storage
+  repository.
 
 Response times still differ slightly (a real registry makes more GitHub lookups for some callers); this reveals less
 than the above did, and is accepted.
