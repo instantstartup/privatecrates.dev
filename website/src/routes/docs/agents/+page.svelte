@@ -178,7 +178,8 @@
 <h3 id="cli-login">login and logout</h3>
 <p>
 	Signs in with GitHub’s device flow for the reader App, the same sign-in and token store as the credential
-	provider. The token can read repository metadata and nothing else.
+	provider. On GitHub the token reads repository metadata only; on the registry it is the developer’s
+	credential for up to 8 hours: it reads their crates, and yanks or publishes where they’re allowed.
 </p>
 <CodeBlock caption="shell" code={loginCli()} />
 
@@ -234,7 +235,8 @@
 	</li>
 	<li>
 		<strong>The agent’s own token is narrow.</strong> <code>cargo privatecrates login</code> gets a reader App
-		token that can read repository metadata and nothing else, valid for 8 hours.
+		token. On GitHub it reads repository metadata only; on the registry it is the developer’s credential for up
+		to 8 hours: it reads their crates, and yanks or publishes where they’re allowed.
 		<code>cargo privatecrates logout</code> deletes it from the machine, and you can revoke it at once on GitHub
 		under Settings → Applications → Authorized GitHub Apps.
 	</li>
