@@ -70,6 +70,9 @@ which organisation holds each slug (§10.1):
 A name, once served, stays with its organisation: no other organisation whose settings name it is served under it,
 across restarts and while the holder's repository can't be read. A name nobody holds goes to the organisation that
 installed the storage App first, and an organisation gives up its name only by naming another that it then gets.
+An organisation whose storage repository GitHub can't read for a moment keeps serving what it last served; one whose
+`privatecrates.toml` is missing or invalid, or whose storage App covers other than one repository, is not served until
+it fixes that, and its name stays held for it meanwhile.
 
 ### 2.2 Pricing and billing
 

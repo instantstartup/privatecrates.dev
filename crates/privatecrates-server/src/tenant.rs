@@ -174,6 +174,21 @@ pub enum TenantError {
     },
 }
 
+impl TenantError {
+    /// Whether GitHub could not be read, which passes, rather than the organisation's own configuration being wrong,
+    /// which stays until the organisation changes it.
+    fn is_passing(&self) -> bool {
+        match self {
+            Self::GitHub { .. } | Self::Refresh { .. } => true,
+            Self::StorageRepositories { .. }
+            | Self::NoSettings
+            | Self::Invalid { .. }
+            | Self::NotUtf8 { .. }
+            | Self::InvalidSettings { .. } => false,
+        }
+    }
+}
+
 /// Why a storage repository's tree could not be read again. A file that doesn't parse is never one: a bad owners
 /// file is skipped, and settings are read only when a tenant is loaded.
 #[derive(Debug, Error, Diagnostic)]
@@ -772,10 +787,10 @@ impl Tenants {
                 }
                 Err(e) => e,
             };
-            // A load can fail for a moment (GitHub, a rate limit, a settings file mid-edit): the organisation keeps
-            // serving what it served, as long as GitHub still lists the same installation. Only an organisation
-            // GitHub no longer lists stops being a tenant.
-            match existing.filter(|t| t.storage_installation == storage.id) {
+            // When GitHub can't be read for a moment, the organisation keeps serving what it served, as long as GitHub
+            // still lists the same installation. A configuration error (its settings, or its storage App on other than
+            // one repository) stops it being served until it is fixed: its last settings no longer decide anything.
+            match existing.filter(|t| t.storage_installation == storage.id && error.is_passing()) {
                 Some(tenant) => {
                     log::warn!(org_id = storage.account.id, error:% = crate::log_chain::LogChain(&error); "organisation's load failed; it keeps serving its last known state");
                     claimants.push(Claimant {

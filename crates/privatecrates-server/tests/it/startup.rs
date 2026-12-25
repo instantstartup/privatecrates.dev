@@ -92,6 +92,23 @@ async fn an_organisation_whose_load_fails_keeps_serving_its_last_known_state() {
     assert!(h.state.tenants.by_org(h.org.id).unwrap().is_none());
 }
 
+#[tokio::test]
+async fn an_organisation_whose_settings_turn_invalid_stops_serving_and_keeps_its_name() {
+    let h = Harness::start().await;
+    let globex = h.fake.add_org("globex", "acme");
+    h.state.discover().await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(h.org.id));
+
+    h.fake
+        .write_file(h.org.storage_repo, "privatecrates.toml", "slug = \n");
+    h.state.discover().await.unwrap();
+    assert!(h.state.tenants.by_org(h.org.id).unwrap().is_none());
+    assert_eq!(serving(&h.state.tenants, "acme"), None);
+    assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
+    let holders = h.state.terms.records().slug_holders().await.unwrap();
+    assert_eq!(holders.get("acme"), Some(&h.org.id));
+}
+
 /// The organisation `tenants` serve under `slug`.
 fn serving(tenants: &Tenants, slug: &str) -> Option<u64> {
     tenants.get(slug).unwrap().map(|t| t.org_id)
