@@ -294,9 +294,10 @@ push never cancels an older push's run. Only pull-request, manual and scheduled 
 pending one of those is replaced when a newer one overtakes it. On `main`, the repository's required status checks
 accept only a passing check (success, neutral, or a skipped job), so a cancelled or missing check refuses the update.
 
-Each push to `dev`, once every other job of `ci.yml` has passed, builds the server image, pushes it to
-`ghcr.io/instantstartup/privatecrates.dev` tagged with the commit's sha, and attests its build provenance in the
-registry. Verify one with
+Each push to `dev`, once every job of `ci.yml` that `main` requires has passed, builds the server image, pushes it
+to `ghcr.io/instantstartup/privatecrates.dev` tagged with the commit's sha, and attests its build provenance in the
+registry. It does not wait for `Repository rules (main requires every CI job)` (§10), so a ruleset edited by hand
+does not hold the image back. Verify one with
 `gh attestation verify oci://ghcr.io/instantstartup/privatecrates.dev@<digest> --repo instantstartup/privatecrates.dev`;
 the job's summary names the digest. Railway still builds the service from the branch, not from this image. The job is
 part of the commit's check suite, so Wait for CI holds the `dev` deploy until it finishes and skips the commit if it
@@ -699,10 +700,14 @@ named:
   - `Status page (test, type-check, dry-run deploy)`
   - `Docker image builds`
   - `Workflow files (actionlint)`
+  - `Dependencies (RustSec advisories, licences, sources, notices)`
 
-  The dependency job is left out, as a new advisory can turn it red with no change. A second ruleset, "main
-  updaters" (id 30435068), lets only maintainers and admins update `main`. The promotion above passes both: it is a
-  fast-forward to a `dev` commit whose checks already passed on `dev`.
+  The dependency check is required too, so a commit is promoted only if no advisory was known against its
+  dependencies when its checks ran. An advisory with no fixed release is handled by a reviewed change to `deny.toml`
+  naming it and why. The CI job `Repository rules (main requires every CI job)` fails when `main` does not require
+  one of `ci.yml`'s jobs that runs on every event (one with no job-level `if`); it is not itself required. A second
+  ruleset, "main updaters" (id 30435068), lets only maintainers and admins update `main`. The promotion above passes
+  both: it is a fast-forward to a `dev` commit whose checks already passed on `dev`.
 
 Railway deploys production once CI has passed on the commit (Wait for CI). Then run §9 against
 `https://privatecrates.dev`.
@@ -813,8 +818,8 @@ One-time setup:
    Then push the tag `v0.1.0`; the workflow builds the binaries and release and skips the crates already on crates.io.
 2. On crates.io, for **each** of the five crates, *Settings → Trusted Publishing → Add*: GitHub, repository owner
    `instantstartup`, repository `privatecrates.dev`, workflow `release.yml`, environment `crates-io` [C1].
-3. In GitHub → repository *Settings → Environments*, create `crates-io`; optionally add required reviewers (a manual
-   approval before anything is published) and restrict it to tags `v*`.
+3. In GitHub → repository *Settings → Environments*, create `crates-io` with the repository owner's account as its
+   required reviewer, so every publish waits for that approval, and restrict it to tags `v*`.
 4. In *GitHub → Settings → Rules*, add a **tag** ruleset ("release tags", id 30435071) targeting `v*`: restrict
    creations, updates and deletions, with maintainers and admins allowed to bypass. Pushing a tag publishes to
    crates.io, so tagging is the step that needs a maintainer, and with `dev`'s ruleset (§10) only a commit that came
