@@ -267,8 +267,8 @@
 				<li>
 					<strong>Permissions are GitHub’s.</strong> A caller may read a crate if they can read the repository that
 					owns it, and publish if they can push to it. Removing someone on GitHub cuts off their access by webhook,
-					usually within seconds; a developer’s access ends within 5 minutes at most, and a CI token already
-					issued ends within the hour.
+					usually within seconds; a developer’s access ends within 5 minutes at most, and a CI token already issued
+					ends within the hour.
 				</li>
 				<li>
 					<strong>Two least-privilege GitHub Apps.</strong> The reader App has metadata read and members read. The
