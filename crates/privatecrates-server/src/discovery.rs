@@ -219,11 +219,13 @@ impl Schedule {
             .fold(wanted.max(now), Instant::max)
     }
 
-    fn succeeded(&mut self, started: Instant, ended: Instant, every: Duration) {
+    /// Only a run of every organisation moves the timer on: a run of a few leaves the others as the last full run
+    /// read them, so requests, however frequent, never put the full run off.
+    fn succeeded(&mut self, started: Instant, ended: Instant, full: bool, every: Duration) {
         *self = Self {
             last_start: Some(started),
             limited_until: None,
-            timer_due: ended + every,
+            timer_due: if full { ended + every } else { self.timer_due },
             failures: 0,
         };
     }
@@ -249,10 +251,10 @@ impl Schedule {
 }
 
 /// Runs every discovery, one at a time, for as long as the server runs: when `demand` holds a request, and `every`
-/// after a success, or after a failure [`wait_after_failure`], which grows with each failure in a row, also after an
-/// earlier success. When each starts is [`Schedule::next_start`]'s. Nothing runs until a request or the timer asks.
-/// `attempt` runs one discovery of the scope given; `on_failure` is told each failure and the wait that follows it,
-/// for the log.
+/// after a success of every organisation, or after a failure [`wait_after_failure`], which grows with each failure in a
+/// row, also after an earlier success. When each starts is [`Schedule::next_start`]'s. Nothing runs until a request or
+/// the timer asks. `attempt` runs one discovery of the scope given; `on_failure` is told each failure and the wait that
+/// follows it, for the log.
 pub async fn keep_discovering<F, Fut>(
     demand: &Demand,
     mut attempt: F,
@@ -277,10 +279,11 @@ pub async fn keep_discovering<F, Fut>(
         let Some((run, scope)) = demand.take(started >= schedule.timer_due) else {
             continue;
         };
+        let full = scope == Scope::All;
         let outcome = attempt(scope).await;
         let ended = Instant::now();
         match &outcome {
-            Ok(()) => schedule.succeeded(started, ended, every),
+            Ok(()) => schedule.succeeded(started, ended, full, every),
             Err(error) => {
                 let wait = schedule.failed(started, ended, error, every);
                 on_failure(error, wait);
@@ -397,7 +400,9 @@ mod tests {
         }
     }
 
-    /// A `keep_discovering` running on its own task, `every` 600 s.
+    const EVERY: Duration = Duration::from_secs(600);
+
+    /// A `keep_discovering` running on its own task.
     struct Runner {
         demand: Arc<Demand>,
         /// Each run's start and what it loaded, in order.
@@ -413,6 +418,7 @@ mod tests {
         /// Run `i` ends with `outcomes[i]`, a success once they run out, after `lengths[i % len]`, at once when there
         /// are none.
         fn start(
+            every: Duration,
             interval: Duration,
             outcomes: Vec<Option<DiscoveryError>>,
             lengths: Vec<Duration>,
@@ -439,7 +445,6 @@ mod tests {
                 let report = move |_: &DiscoveryError, wait: Duration| {
                     reported.lock().unwrap().push(wait.as_secs())
                 };
-                let every = Duration::from_secs(600);
                 keep_discovering(&ran, attempt, report, every, interval).await
             });
             Self {
@@ -463,7 +468,7 @@ mod tests {
     async fn schedule(outcomes: Vec<Option<DiscoveryError>>) -> (Vec<u64>, Vec<u64>) {
         let start = Instant::now();
         let count = outcomes.len();
-        let mut runner = Runner::start(Duration::ZERO, outcomes, Vec::new());
+        let mut runner = Runner::start(EVERY, Duration::ZERO, outcomes, Vec::new());
         runner.demand.request(Scope::All);
         for _ in 0..count {
             runner.started.recv().await.unwrap();
@@ -547,7 +552,9 @@ mod tests {
     }
 
     /// Runs start at least the interval apart, and each request is carried by the first run that starts at or after
-    /// it, within the interval and one run's length of it, and that run loads what its requests asked for, no more.
+    /// it, within the interval and one run's length of it; that run loads what its requests asked for, no more, unless
+    /// it is the timer's run of every organisation, which starts at most `every`, the interval and one run's length
+    /// after the last, however many requests come between.
     #[tokio::test(start_paused = true)]
     async fn requests_are_carried_by_the_next_run_and_runs_are_spaced() {
         let interval = crate::config::DISCOVERY_INTERVAL;
@@ -557,9 +564,11 @@ mod tests {
                 .map(|_| Duration::from_millis(rng.below(5_001)))
                 .collect();
             let longest = lengths.iter().copied().max().unwrap();
+            // Inside the requests' window, so the timer comes due among them.
+            let every = Duration::from_secs(20 + rng.below(41));
             let mut offsets: Vec<u64> = (0..=rng.below(50)).map(|_| rng.below(120_001)).collect();
             offsets.sort_unstable();
-            let runner = Runner::start(interval, Vec::new(), lengths);
+            let runner = Runner::start(every, interval, Vec::new(), lengths);
             let start = Instant::now();
             let mut requests = Vec::new();
             for offset in offsets {
@@ -570,8 +579,25 @@ mod tests {
             }
             let last = requests.last().unwrap().1;
             runner.demand.ended(last).await.unwrap();
+            tokio::time::sleep_until(start + Duration::from_secs(240)).await;
+            let end = Instant::now();
             runner.task.abort();
             let runs = runner.runs.lock().unwrap().clone();
+            let full = runs
+                .iter()
+                .filter(|(_, scope)| *scope == Scope::All)
+                .map(|(at, _)| *at);
+            let full: Vec<Instant> = std::iter::once(start)
+                .chain(full)
+                .chain(std::iter::once(end))
+                .collect();
+            for pair in full.windows(2) {
+                let apart = pair[1] - pair[0];
+                assert!(
+                    apart <= every + interval + longest,
+                    "seed {seed}: runs of every organisation {apart:?} apart, every {every:?}"
+                );
+            }
             for pair in runs.windows(2) {
                 let apart = pair[1].0 - pair[0].0;
                 assert!(apart >= interval, "seed {seed}: runs {apart:?} apart");
@@ -601,7 +627,9 @@ mod tests {
                 });
             }
             for (i, ((_, loaded), asked)) in runs.iter().zip(asked).enumerate() {
-                assert_eq!(Some(loaded), asked.as_ref(), "seed {seed}: run {}", i + 1);
+                if *loaded != Scope::All {
+                    assert_eq!(Some(loaded), asked.as_ref(), "seed {seed}: run {}", i + 1);
+                }
             }
         }
     }
@@ -609,7 +637,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_request_waits_out_a_rate_limit() {
         let limited = GitHubError::RateLimited { retry_after: 60 }.into();
-        let runner = Runner::start(Duration::from_secs(10), vec![Some(limited)], Vec::new());
+        let runner = Runner::start(
+            EVERY,
+            Duration::from_secs(10),
+            vec![Some(limited)],
+            Vec::new(),
+        );
         let start = Instant::now();
         let first = runner.demand.request(Scope::All);
         assert!(matches!(
@@ -625,7 +658,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_dropped_waiter_keeps_its_request() {
-        let mut runner = Runner::start(Duration::from_secs(10), Vec::new(), Vec::new());
+        let mut runner = Runner::start(EVERY, Duration::from_secs(10), Vec::new(), Vec::new());
         let start = Instant::now();
         let first = runner.demand.request(Scope::All);
         runner.demand.ended(first).await.unwrap();
