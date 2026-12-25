@@ -314,11 +314,11 @@ the registry block committed in each repository.
 
 **The workflow `init` writes:** on `push` of tags `v*` (and `*-v*` in a workspace); `permissions: id-token: write,
 contents: read`; `runs-on: ubuntu-24.04`; checkout; one install step, PrivateCrates' install action
-(`actions/install`) pinned to a full commit, that puts the provider's pinned release (0.3.0) into `~/.cargo/bin` in
-seconds (`privatecrates_common::install::ci_action_step`); then `cargo publish --registry acme`. The action names
-what is wrong when its `tool` or `version` input is not one it knows. For organisations that allow no third-party
-actions, `/docs/ci` gives the same install as a plain shell step (`ciInstall` in `snippets.ts`). The workspace version
-skips crates already published, so a failed run can be re-run. No secrets.
+(`actions/install`) pinned to a full commit, that puts the provider's pinned release (`install::RELEASE_VERSION`) into
+`~/.cargo/bin` in seconds (`privatecrates_common::install::ci_action_step`); then `cargo publish --registry acme`. The
+action names what is wrong when its `tool` or `version` input is not one it knows. For organisations that allow no
+third-party actions, `/docs/ci` gives the same install as a plain shell step (`ciInstall` in `snippets.ts`). The
+workspace version skips crates already published, so a failed run can be re-run. No secrets.
 
 **What the registry checks on the first publish** (SPEC §3.4, §6.2, §6.4; `publish.rs`): the OIDC token's audience
 names this crate, version and checksum; `package.repository` names a repository in the organisation and the token's
