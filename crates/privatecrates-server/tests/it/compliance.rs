@@ -335,22 +335,39 @@ async fn forged_provenance() {
 }
 
 #[tokio::test]
-async fn an_oversized_release_asset_is_refused_not_read() {
+async fn an_oversized_release_asset_is_its_versions_problem() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");
     publish(&h, repo, "0.1.0").await;
-    let oversized = vec![b'x'; h.state.config.max_crate_bytes + 1];
+    publish(&h, repo, "0.2.0").await;
+    let max_bytes = h.state.config.max_crate_bytes;
     h.fake.replace_asset(
         h.org.storage_repo,
         "story_engine-0.1.0",
         "story_engine-0.1.0.provenance.jwt",
-        &oversized,
+        &vec![b'x'; max_bytes + 1],
     );
     let session = member(&h, "carol", "member").await;
-    // Read whole it would be checked and found invalid; past the cap it is not read at all, and the report fails.
-    let response = h.api_get("/api/orgs/acme/compliance", &session).await;
-    assert_eq!(response.status(), 502);
-    assert_eq!(error_code(response).await, "github::request_failed");
+    // Read whole it would be checked and found invalid; past the cap it is not read, and only its version says so.
+    let report = report(&h, &session).await;
+    assert_eq!(report["integrity"]["versions"], 2);
+    assert_eq!(report["integrity"]["immutable"], 1);
+    assert_eq!(report["integrity"]["digest_matches"], 1);
+    assert_eq!(report["integrity"]["provenance"], 1);
+    assert_eq!(
+        problems(&report),
+        [format!(
+            "asset_too_large story_engine 0.1.0: the release file story_engine-0.1.0.provenance.jwt is larger than \
+             the {max_bytes} bytes PrivateCrates reads, so this version was not checked; the registry's .crate \
+             limit is set by max_crate_bytes"
+        )]
+    );
+    // Its release still has a provenance file, unread.
+    let published = audit(&report)
+        .into_iter()
+        .find(|e| e[0] == "publish" && e[2] == "0.1.0")
+        .unwrap();
+    assert_eq!(published[4], true);
 }
 
 #[tokio::test]

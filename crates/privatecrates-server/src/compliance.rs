@@ -38,7 +38,7 @@ use crate::{
     AppState,
     account::member,
     error::ApiError,
-    github::{self, Commit},
+    github::{self, Commit, GitHubError},
     session::Session,
     tenant::Tenant,
 };
@@ -385,6 +385,23 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
     for (v, check) in versions.iter().zip(&checks) {
         names.insert(v.name.to_ascii_lowercase(), v.name.clone());
         integrity.versions += 1;
+        let check = match &**check {
+            Checked::Version(check) => check,
+            Checked::TooLarge {
+                asset, max_bytes, ..
+            } => {
+                integrity.problems.push(Problem {
+                    code: "asset_too_large",
+                    krate: v.name.clone(),
+                    version: Some(v.version.clone()),
+                    detail: format!(
+                        "the release file {asset} is larger than the {max_bytes} bytes PrivateCrates reads, so this \
+                         version was not checked; the registry's .crate limit is set by max_crate_bytes"
+                    ),
+                });
+                continue;
+            }
+        };
         integrity.immutable += usize::from(check.release && check.immutable);
         integrity.digest_matches += usize::from(check.digest == Digest::Matches);
         integrity.provenance += usize::from(check.provenance == Provenance::Valid);
@@ -613,7 +630,7 @@ async fn checks(
     tenant: &Arc<Tenant>,
     token: &str,
     versions: &[Version],
-) -> Result<Vec<Arc<VersionCheck>>, ApiError> {
+) -> Result<Vec<Arc<Checked>>, ApiError> {
     let releases: Arc<HashMap<String, github::Release>> = Arc::new(
         state
             .gh
@@ -643,7 +660,7 @@ async fn checks(
             Ok::<_, ApiError>((i, check))
         });
     }
-    let mut results: Vec<Option<Arc<VersionCheck>>> = vec![None; versions.len()];
+    let mut results: Vec<Option<Arc<Checked>>> = vec![None; versions.len()];
     while let Some(joined) = tasks.join_next().await {
         let (i, check) = joined.map_err(|_| ApiError::internal("a lookup task failed"))??;
         results[i] = Some(Arc::new(check));
@@ -677,6 +694,29 @@ fn provenance_fingerprint(
     hash.finalize().into()
 }
 
+/// What checking one version found.
+enum Checked {
+    Version(VersionCheck),
+    /// A release file larger than the server reads: the version is not checked, as the verifier leaves it.
+    TooLarge {
+        asset: String,
+        max_bytes: u64,
+        provenance_asset: bool,
+    },
+}
+
+impl Checked {
+    /// Whether the release has a provenance file, valid or not.
+    fn has_provenance(&self) -> bool {
+        match self {
+            Self::Version(check) => check.has_provenance(),
+            Self::TooLarge {
+                provenance_asset, ..
+            } => *provenance_asset,
+        }
+    }
+}
+
 /// Runs the verifier's checks on what GitHub holds for one version. The owners in force are the crate's current
 /// ones: owners files are created at a crate's first publish and changed only by people.
 async fn check(
@@ -687,7 +727,7 @@ async fn check(
     jwks: &JwkSet,
     options: &Options,
     v: &Version,
-) -> Result<VersionCheck, ApiError> {
+) -> Result<Checked, ApiError> {
     let release = releases
         .get(&release_tag(&v.name, &v.version))
         .map(|r| remote::Release {
@@ -719,7 +759,10 @@ async fn check(
                 false
             });
             if !verified_before {
-                provenance = Some(asset_bytes(state, tenant, token, asset.id).await?);
+                provenance = match asset_bytes(state, tenant, token, release, v, asset).await? {
+                    Ok(bytes) => Some(bytes),
+                    Err(unchecked) => return Ok(unchecked),
+                };
                 fingerprint = Some(fp);
             }
         }
@@ -727,7 +770,10 @@ async fn check(
             .crate_asset(&v.name, &v.version)
             .filter(|a| a.digest.is_none())
         {
-            crate_bytes = Some(asset_bytes(state, tenant, token, asset.id).await?);
+            crate_bytes = match asset_bytes(state, tenant, token, release, v, asset).await? {
+                Ok(bytes) => Some(bytes),
+                Err(unchecked) => return Ok(unchecked),
+            };
         }
     }
     let owner = tenant.owner(&v.name);
@@ -762,22 +808,33 @@ async fn check(
     {
         log::warn!(error:% = crate::log_chain::LogChain(&e); "remembering verified provenance failed");
     }
-    Ok(result)
+    Ok(Checked::Version(result))
 }
 
+/// A file of `v`'s release, or, when it is larger than the server reads, the version's outcome: not checked.
 async fn asset_bytes(
     state: &AppState,
     tenant: &Tenant,
     token: &str,
-    asset_id: u64,
-) -> Result<Bytes, ApiError> {
+    release: &remote::Release,
+    v: &Version,
+    asset: &remote::Asset,
+) -> Result<Result<Bytes, Checked>, ApiError> {
     let url = state
         .gh
-        .asset_download_url(token, &tenant.storage_repo, asset_id)
+        .asset_download_url(token, &tenant.storage_repo, asset.id)
         .await?;
     // The provenance file is far smaller than a `.crate`, so this one cap bounds both.
     let max_bytes = u64::try_from(state.config.max_crate_bytes).unwrap_or(u64::MAX);
-    Ok(state.gh.download(&url, max_bytes).await?)
+    match state.gh.download(&url, max_bytes).await {
+        Ok(bytes) => Ok(Ok(bytes)),
+        Err(GitHubError::TooLarge { max_bytes }) => Ok(Err(Checked::TooLarge {
+            asset: asset.name.clone(),
+            max_bytes,
+            provenance_asset: release.provenance_asset(&v.name, &v.version).is_some(),
+        })),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Whether a workflow in the storage repository runs the verifier.
