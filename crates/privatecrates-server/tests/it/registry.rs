@@ -996,6 +996,33 @@ async fn other_github_tokens_are_checked_per_repository() {
 }
 
 #[tokio::test]
+async fn reading_the_storage_repository_alone_does_not_make_a_registry_user() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    h.publish_from_ci(
+        "acme/story-engine",
+        repo,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
+    let nothing = h.fake.add_user("bob", "ghp_", &[]);
+    let storage = h
+        .fake
+        .add_user("carol", "ghp_", &[(h.org.storage_repo, false)]);
+    let owning = h.fake.add_user("alice", "ghp_", &[(repo, false)]);
+    let refused = h.get("/index/config.json", Some(&nothing)).await.status();
+    assert_ne!(refused, 200);
+    assert_eq!(
+        h.get("/index/config.json", Some(&storage)).await.status(),
+        refused
+    );
+    assert_eq!(
+        h.get("/index/config.json", Some(&owning)).await.status(),
+        200
+    );
+}
+
+#[tokio::test]
 async fn concurrent_publishes_of_different_crates() {
     let h = Harness::start().await;
     let a = h.repo("a-crate");
