@@ -42,9 +42,9 @@
 </p>
 <p>
 	It also runs, with <code>--settings-only</code>, on a pull request that changes
-	<code>privatecrates.toml</code> and checks only that file, so a settings file the registry can’t be served
-	from is caught before it is merged. That is one good reason to add the verifier, though the registry does
-	not require it.
+	<code>privatecrates.toml</code> and checks only that file, so a settings file the registry can’t be served from
+	is caught before it is merged. That is one good reason to add the verifier, though the registry does not require
+	it.
 </p>
 
 <h2 id="checks">What it reports</h2>
