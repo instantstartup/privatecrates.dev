@@ -1,6 +1,6 @@
-//! Google Cloud KMS, which signs with keys the server never holds: a service account's access token from Google's
-//! OAuth token endpoint, then `asymmetricSign` on a SHA-256 digest. Three REST calls, made over the server's own
-//! HTTP client.
+//! Google Cloud KMS, which signs and decrypts with keys the server never holds: a service account's access token from
+//! Google's OAuth token endpoint, then `asymmetricSign` on a SHA-256 digest or `decrypt` on a ciphertext. REST calls,
+//! made over the server's own HTTP client.
 
 use std::sync::Arc;
 
@@ -124,6 +124,9 @@ pub enum KmsError {
     #[error("Cloud KMS answered {status} to a signing request")]
     #[diagnostic(code(kms::sign))]
     Sign { status: StatusCode },
+    #[error("Cloud KMS answered {status} to a decrypt request")]
+    #[diagnostic(code(kms::decrypt))]
+    Decrypt { status: StatusCode },
     #[error("a request to Google failed")]
     #[diagnostic(code(kms::http))]
     Http {
@@ -146,7 +149,9 @@ impl KmsError {
     /// it can be tried again later.
     pub fn is_unavailable(&self) -> bool {
         match self {
-            Self::Token { status } | Self::Sign { status } => status.is_server_error(),
+            Self::Token { status } | Self::Sign { status } | Self::Decrypt { status } => {
+                status.is_server_error()
+            }
             Self::Http { source } => source.is_unreachable(),
             Self::Malformed { .. } | Self::Assertion { .. } => false,
         }
@@ -161,7 +166,7 @@ impl From<reqwest::Error> for KmsError {
     }
 }
 
-/// Signs with Cloud KMS keys as one service account.
+/// Signs and decrypts with Cloud KMS keys as one service account.
 pub struct Kms {
     http: reqwest::Client,
     /// `https://cloudkms.googleapis.com`.
@@ -195,29 +200,78 @@ impl Kms {
         struct Signed {
             signature: String,
         }
-        let token = self.access_token(now).await?;
-        let url = self
-            .api
-            .join(&format!("v1/{}:asymmetricSign", key.as_str()))
-            .expect("a checked key version name is a URL path");
         let base64 = base64::engine::general_purpose::STANDARD;
-        let response = self
-            .http
-            .post(url)
-            .bearer_auth(token)
-            .json(&serde_json::json!({ "digest": { "sha256": base64.encode(sha256) } }))
-            .send()
+        let signed: Signed = self
+            .call(
+                &format!("{}:asymmetricSign", key.as_str()),
+                serde_json::json!({ "digest": { "sha256": base64.encode(sha256) } }),
+                now,
+                |status| KmsError::Sign { status },
+                "the signing answer has no signature",
+            )
             .await?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(KmsError::Sign { status });
-        }
-        let signed: Signed = answer(response, "the signing answer has no signature").await?;
         base64
             .decode(signed.signature)
             .map_err(|_| KmsError::Malformed {
                 reason: "the signature is not base64",
             })
+    }
+
+    /// Decrypts `ciphertext`, which `key` encrypted: the plaintext as KMS gives it. `now` is Unix seconds.
+    pub async fn decrypt(
+        &self,
+        key: &KmsKey,
+        ciphertext: &[u8],
+        now: u64,
+    ) -> Result<Vec<u8>, KmsError> {
+        #[derive(Deserialize)]
+        struct Decrypted {
+            plaintext: String,
+        }
+        let base64 = base64::engine::general_purpose::STANDARD;
+        let decrypted: Decrypted = self
+            .call(
+                &format!("{}:decrypt", key.as_str()),
+                serde_json::json!({ "ciphertext": base64.encode(ciphertext) }),
+                now,
+                |status| KmsError::Decrypt { status },
+                "the decrypt answer has no plaintext",
+            )
+            .await?;
+        base64
+            .decode(decrypted.plaintext)
+            .map_err(|_| KmsError::Malformed {
+                reason: "the plaintext is not base64",
+            })
+    }
+
+    /// POSTs `body` to `v1/{method}` with an access token: the answer read as `T`, `refused` the error for a status
+    /// other than success and `reason` for an answer that is not a `T`.
+    async fn call<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        body: serde_json::Value,
+        now: u64,
+        refused: fn(StatusCode) -> KmsError,
+        reason: &'static str,
+    ) -> Result<T, KmsError> {
+        let token = self.access_token(now).await?;
+        let url = self
+            .api
+            .join(&format!("v1/{method}"))
+            .expect("a checked key name is a URL path");
+        let response = self
+            .http
+            .post(url)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(refused(status));
+        }
+        answer(response, reason).await
     }
 
     /// An access token with more than [`TOKEN_MARGIN_SECS`] left, from the token endpoint when the last has less.
