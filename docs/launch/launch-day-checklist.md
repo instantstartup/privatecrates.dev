@@ -153,10 +153,11 @@ today, so the exit plan is your repository, not running our server.
 **What can you see, and what permissions do the GitHub Apps have?**
 Two Apps. The reader App has read access to metadata and members. The storage App has read and write access to
 contents of the storage repository only. Neither has administration, so neither can turn off immutable releases.
-We store no registry data and no code, only caches keyed by hashes of tokens. Developer tokens can list
-repository metadata only; CI tokens are read-only and last an hour. Every write to the index is a commit by the storage App, which GitHub marks verified,
-and `privatecrates-verify`, which is open source, checks the storage repository from your own CI on each publish
-and daily. Details: https://privatecrates.dev/docs/security
+We store no registry data and no code, only caches keyed by hashes of tokens. On GitHub, developer
+tokens can list repository metadata only; through us they do what that developer may do. CI tokens are read-only and
+last an hour. Every write to the index is a commit by the storage App, which GitHub marks verified, and
+`privatecrates-verify`, which is open source, checks the storage repository from your own CI on each publish and daily.
+Details: https://privatecrates.dev/docs/security
 
 **What if a developer's laptop is stolen?**
 On GitHub the token lets the thief list repository metadata, nothing else. Through us it reads the crates that
