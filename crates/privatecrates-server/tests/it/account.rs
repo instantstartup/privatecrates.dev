@@ -1244,7 +1244,60 @@ async fn the_account_api_refuses_other_tokens() {
 }
 
 #[tokio::test]
-async fn an_expired_bearer_token_must_sign_in_again() {
+async fn the_account_api_refuses_a_user_token_of_another_app() {
+    let h = Harness::start().await;
+    let token = h.fake.add_user_for_client("dana", "Iv1.other", &[]);
+    h.fake.add_member(&token, &h.org, "admin");
+    let bearer = format!("Bearer {token}");
+    let accept = json!({ "accept_terms": TERMS_VERSION }).to_string();
+    for request in [
+        h.client.get(h.apex("/api/session")),
+        h.client.get(h.apex("/api/orgs/acme/onboarding")),
+        h.client.post(h.apex("/api/orgs/acme/terms")).body(accept),
+    ] {
+        let response = request
+            .header("Authorization", &bearer)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(error_code(response).await, "account::token_not_accepted");
+    }
+    assert!(acceptance(&h, h.org.id).await.is_none());
+}
+
+#[tokio::test]
+async fn a_reader_app_bearer_token_is_checked_once() {
+    let h = Harness::start().await;
+    let token = h.fake.add_user("dana", "ghu_", &[]);
+    h.fake.add_member(&token, &h.org, "admin");
+    for path in ["/api/session", "/api/orgs/acme/onboarding", "/api/session"] {
+        let response = h
+            .client
+            .get(h.apex(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{path}");
+    }
+    assert_eq!(h.fake.check_token_calls(), 1);
+
+    // A cookie session's token came from the server's own sign-in, and is not checked.
+    let (_, session) = admin(&h).await;
+    let response = h
+        .client
+        .get(h.apex("/api/session"))
+        .header("Cookie", &session)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(h.fake.check_token_calls(), 1);
+}
+
+#[tokio::test]
+async fn an_expired_bearer_token_is_not_accepted() {
     let h = Harness::start().await;
     for path in ["/api/session", "/api/orgs/acme/onboarding"] {
         let response = h
@@ -1255,8 +1308,31 @@ async fn an_expired_bearer_token_must_sign_in_again() {
             .await
             .unwrap();
         assert_eq!(response.status(), 401, "{path}");
-        assert_eq!(error_code(response).await, "account::sign_in_required");
+        assert_eq!(error_code(response).await, "account::token_not_accepted");
     }
+    // GitHub refused the token on its own credentials, so the reader App's were never spent on it.
+    assert_eq!(h.fake.check_token_calls(), 0);
+
+    // A token that ends after it was checked: the tool is told to sign in again.
+    let laptop = h.fake.add_user("erin", "ghu_", &[]);
+    let browser = h.fake.another_token(&laptop);
+    let session = h.sign_in(&browser).await;
+    let get_session = || {
+        h.client
+            .get(h.apex("/api/session"))
+            .header("Authorization", format!("Bearer {laptop}"))
+            .send()
+    };
+    assert_eq!(get_session().await.unwrap().status(), 200);
+    let response = h
+        .api_post("/auth/logout-everywhere", &session)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 204);
+    let response = get_session().await.unwrap();
+    assert_eq!(response.status(), 401);
+    assert_eq!(error_code(response).await, "account::sign_in_required");
 }
 
 #[tokio::test]

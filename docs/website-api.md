@@ -107,10 +107,13 @@ website nor the CLI fills it in on the admin's behalf.
   - When an `Authorization` header is present it alone authenticates the request; the cookie is ignored.
   - Bearer requests skip the CSRF check above: a bearer token is not an ambient credential (a browser never attaches
     it by itself, and another site cannot set the header without a CORS preflight, which the server never grants).
-  - Only reader App user tokens (`ghu_…`) are accepted. Any other token (`gho_`, `ghp_`, `github_pat_`, `ghs_`,
-    registry or OIDC tokens) is refused with `account::token_not_accepted` (401), to keep broad tokens out.
-  - An expired or revoked bearer token gets `account::sign_in_required` (401) from `GET /api/session` too, rather
-    than the signed-out document.
+  - Only reader App user tokens (`ghu_…`) issued to PrivateCrates's reader App are accepted; the server checks this
+    with GitHub once and remembers the answer for a while. Any other token (`gho_`, `ghp_`, `github_pat_`, `ghs_`,
+    another App's `ghu_`, registry or OIDC tokens) is refused with `account::token_not_accepted` (401), to keep broad
+    tokens out.
+  - An expired or revoked bearer token is refused with `account::token_not_accepted` (401) too: GitHub no longer
+    accepts it. One that expires after it was checked gets `account::sign_in_required` (401) from `GET /api/session`,
+    rather than the signed-out document.
   - Tokens are never logged.
 - `GET /api/v1/auth` on the apex host returns `{"github_client_id": …, "github_url": …}`, the reader App's client ID
   for the device flow, as each registry host does (SPEC §3.1).

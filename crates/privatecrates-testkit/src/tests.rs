@@ -4,7 +4,10 @@ use std::{collections::BTreeMap, io::Read, time::Duration};
 
 use serde_json::{Value, json};
 
-use crate::{FakeGitHub, Org, STORAGE_APP_ID, StorageSelection, ratelimit::Principal};
+use crate::{
+    FakeGitHub, Org, READER_CLIENT_ID, READER_CLIENT_SECRET, STORAGE_APP_ID, StorageSelection,
+    ratelimit::Principal,
+};
 
 /// An App JWT for `app`, signed with the fake Apps' key.
 fn app_jwt(app: u64) -> String {
@@ -97,6 +100,38 @@ fn blob_shas_are_gits() {
     ] {
         assert_eq!(crate::blob_sha(content), sha, "{content:?}");
     }
+}
+
+#[tokio::test]
+async fn check_token_answers_only_tokens_issued_to_the_app_asking() {
+    let fake = FakeGitHub::start().await;
+    let reader = fake.add_user("alice", "ghu_", &[]);
+    let other = fake.add_user_for_client("bob", "Iv1.other", &[]);
+    let check = |token: &str, secret: &str| {
+        reqwest::Client::new()
+            .post(format!(
+                "{}/applications/{READER_CLIENT_ID}/token",
+                fake.url
+            ))
+            .basic_auth(READER_CLIENT_ID, Some(secret))
+            .json(&json!({ "access_token": token }))
+            .send()
+    };
+    let response = check(&reader, READER_CLIENT_SECRET).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["app"]["client_id"], READER_CLIENT_ID);
+    assert_eq!(body["user"]["login"], "alice");
+    let statuses = [
+        check(&other, READER_CLIENT_SECRET).await.unwrap().status(),
+        check("ghu_unknown", READER_CLIENT_SECRET)
+            .await
+            .unwrap()
+            .status(),
+        check(&reader, "wrong-secret").await.unwrap().status(),
+    ];
+    assert_eq!(statuses, [404, 404, 401]);
+    assert_eq!(fake.check_token_calls(), 4);
 }
 
 #[tokio::test]

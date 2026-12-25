@@ -178,8 +178,9 @@ struct User {
     roles: HashMap<u64, String>,
     /// The organisation enforces SSO and this token has not been authorised.
     sso_blocked: bool,
-    /// Whether this is a GitHub App user token (`ghu_`), which can list installation repositories.
-    app_user: bool,
+    /// The client ID of the GitHub App this user token (`ghu_`) was issued to; `None` for other tokens. An App user
+    /// token can list installation repositories.
+    app: Option<String>,
 }
 
 #[derive(Default)]
@@ -525,6 +526,27 @@ impl FakeGitHub {
 
     /// Adds a user and returns a token of the given kind (`ghu_` for an App user token, `gho_` for OAuth).
     pub fn add_user(&self, login: &str, prefix: &str, repos: &[(u64, bool)]) -> String {
+        let app = (prefix == "ghu_").then_some(READER_CLIENT_ID);
+        self.issue_token(login, prefix, app, repos)
+    }
+
+    /// Adds a user and returns an App user token (`ghu_`) issued to the App with OAuth client ID `client_id`.
+    pub fn add_user_for_client(
+        &self,
+        login: &str,
+        client_id: &str,
+        repos: &[(u64, bool)],
+    ) -> String {
+        self.issue_token(login, "ghu_", Some(client_id), repos)
+    }
+
+    fn issue_token(
+        &self,
+        login: &str,
+        prefix: &str,
+        app: Option<&str>,
+        repos: &[(u64, bool)],
+    ) -> String {
         let mut w = self.world();
         let id = w.id();
         let token = format!("{prefix}{login}{id}");
@@ -536,7 +558,7 @@ impl FakeGitHub {
                 repos: repos.iter().copied().collect(),
                 roles: HashMap::new(),
                 sso_blocked: false,
-                app_user: prefix == "ghu_",
+                app: app.map(Into::into),
             },
         );
         token
@@ -792,6 +814,15 @@ impl FakeGitHub {
     /// The API calls made so far, as `METHOD path`.
     pub fn calls(&self) -> Vec<String> {
         self.world().calls.clone()
+    }
+
+    /// How many check-token calls (`POST /applications/{client_id}/token`) were made since the calls were cleared.
+    pub fn check_token_calls(&self) -> usize {
+        self.world()
+            .calls
+            .iter()
+            .filter(|c| c.starts_with("POST /applications/") && c.ends_with("/token"))
+            .count()
     }
 
     /// Forgets the calls made so far, for [`Self::calls`] and [`Self::peak_in_flight`] alike; a request still in
@@ -1252,7 +1283,7 @@ impl FakeGitHub {
     pub fn another_token(&self, token: &str) -> String {
         let mut w = self.world();
         let user = w.users[token].clone();
-        let prefix = if user.app_user { "ghu_" } else { "gho_" };
+        let prefix = if user.app.is_some() { "ghu_" } else { "gho_" };
         let another = format!("{prefix}{}{}", user.login, w.id());
         w.users.insert(another.clone(), user);
         another
@@ -1494,17 +1525,7 @@ async fn revoke_grant(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let expected = format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD
-            .encode(format!("{READER_CLIENT_ID}:{READER_CLIENT_SECRET}"))
-    );
-    if client_id != READER_CLIENT_ID
-        || headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            != Some(&expected)
-    {
+    if !reader_client_credentials(&client_id, &headers) {
         return error(StatusCode::UNAUTHORIZED, "Bad credentials");
     }
     let mut w = fake.world();
@@ -1513,16 +1534,57 @@ async fn revoke_grant(
     let Some(user_id) = body["access_token"]
         .as_str()
         .and_then(|t| w.users.get(t))
-        .filter(|u| u.app_user)
+        .filter(|u| u.app.is_some())
         .map(|u| u.id)
     else {
         return error(StatusCode::NOT_FOUND, "Not Found");
     };
-    w.users.retain(|_, u| !(u.app_user && u.id == user_id));
+    w.users.retain(|_, u| !(u.app.is_some() && u.id == user_id));
     let users = &w.users;
     let live: HashSet<String> = users.keys().cloned().collect();
     w.refresh_tokens.retain(|_, token| live.contains(token));
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// `POST /applications/{client_id}/token`, with the App's client credentials: answers the token when it was issued to
+/// that App, and 404 when it was not, or is not known.
+async fn check_token(
+    State(fake): State<FakeGitHub>,
+    Path(client_id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if !reader_client_credentials(&client_id, &headers) {
+        return error(StatusCode::UNAUTHORIZED, "Bad credentials");
+    }
+    let w = fake.world();
+    let Some(user) = body["access_token"]
+        .as_str()
+        .and_then(|t| w.users.get(t))
+        .filter(|u| u.app.as_deref() == Some(client_id.as_str()))
+    else {
+        return error(StatusCode::NOT_FOUND, "Not Found");
+    };
+    Json(json!({
+        "token": body["access_token"],
+        "app": { "client_id": client_id },
+        "user": { "id": user.id, "login": user.login },
+    }))
+    .into_response()
+}
+
+/// Whether a request to `/applications/{client_id}/…` carries the reader App's client credentials, as basic auth.
+fn reader_client_credentials(client_id: &str, headers: &HeaderMap) -> bool {
+    let expected = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD
+            .encode(format!("{READER_CLIENT_ID}:{READER_CLIENT_SECRET}"))
+    );
+    client_id == READER_CLIENT_ID
+        && headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            == Some(&expected)
 }
 
 // --- The HTTP side ---
@@ -1893,6 +1955,7 @@ fn router(fake: FakeGitHub) -> Router {
         .route("/login/device/code", post(device_code))
         .route("/login/oauth/access_token", post(oauth_access_token))
         .route("/applications/{client_id}/grant", delete(revoke_grant))
+        .route("/applications/{client_id}/token", post(check_token))
         .merge(web_routes())
         .layer(axum::middleware::from_fn_with_state(
             fake.clone(),
@@ -2094,7 +2157,7 @@ async fn user_installation_repositories(
 ) -> Response {
     let w = fake.world();
     let user = match principal(&w, &headers) {
-        Ok(Principal::User(u)) if u.app_user => u,
+        Ok(Principal::User(u)) if u.app.is_some() => u,
         Ok(_) => return error(StatusCode::FORBIDDEN, "needs a GitHub App user token"),
         Err(e) => return e,
     };

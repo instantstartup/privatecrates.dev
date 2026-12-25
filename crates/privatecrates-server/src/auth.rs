@@ -11,6 +11,7 @@ use privatecrates_common::settings::CiRead;
 use sha2::{Digest, Sha256};
 
 use crate::{
+    config::Config,
     error::ApiError,
     github::{AppKind, CollaboratorPermission, GitHub, GitHubError, RepoRef},
     new_tokens::{Answer, NewTokens},
@@ -122,6 +123,8 @@ pub struct PermissionCache {
     repos: moka::future::Cache<([u8; 32], u64, u64), Cached<Option<bool>>>,
     /// token hash → the user's ID and login, for other GitHub tokens.
     logins: moka::future::Cache<[u8; 32], Cached<(u64, String)>>,
+    /// token hash → whether GitHub issued the token to the reader App, for the account API's bearer tokens.
+    app_tokens: moka::future::Cache<[u8; 32], bool>,
     /// (token hash, reader installation) → whether the user is an owner of the organisation (SPEC §6.2).
     org_admins: moka::future::Cache<UserKey, Cached<bool>>,
     /// Reader installation → the repositories in it: an owning repository counts only while it is among them, so
@@ -180,6 +183,10 @@ impl PermissionCache {
                 .time_to_live(ttl)
                 .expire_after(Expiry)
                 .build(),
+            app_tokens: moka::future::Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(ttl)
+                .build(),
             org_admins: moka::future::Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(ttl)
@@ -199,6 +206,40 @@ impl PermissionCache {
                 .time_to_live(ttl.min(ACTOR_TTL))
                 .build(),
         }
+    }
+
+    /// Whether GitHub issued `token` to the reader App ([`GitHub::token_is_for_app`]), asked once per token for the
+    /// cache's lifetime; requests waiting on the same token share one call. Both answers are kept; a failure is not.
+    ///
+    /// The check spends the reader App's client credentials, so GitHub first has to accept the token on its own
+    /// credentials: a made-up or expired token is `false` without the check, and is not kept, so that such tokens
+    /// cannot crowd real answers out of the cache.
+    pub async fn reader_app_token(
+        &self,
+        gh: &GitHub,
+        config: &Config,
+        token: &str,
+    ) -> Result<bool, GitHubError> {
+        let hash = token_hash(token);
+        if let Some(known) = self.app_tokens.get(&hash).await {
+            return Ok(known);
+        }
+        match gh.user(token).await {
+            Ok(_) => {}
+            Err(GitHubError::Unauthorized) => return Ok(false),
+            Err(e) => return Err(e),
+        }
+        self.app_tokens
+            .try_get_with(
+                hash,
+                gh.token_is_for_app(
+                    &config.reader_client_id,
+                    &config.reader_client_secret,
+                    token,
+                ),
+            )
+            .await
+            .map_err(Arc::unwrap_or_clone)
     }
 
     /// Lists a repository set just cached under its user, so that a webhook about them can drop it.

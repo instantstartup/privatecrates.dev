@@ -167,12 +167,12 @@ async fn session_info(
         "user": null, "orgs": [], "install_url": install_url, "preview": preview,
         "stripe_test_mode": stripe_test_mode, "terms": terms,
     }));
-    let Some(session) = Session::from_headers(&state, &headers)? else {
+    let Some(session) = Session::from_headers(&state, &headers).await? else {
         return Ok(signed_out.into_response());
     };
     let user = match state.gh.user(&session.token).await {
         Ok(user) => user,
-        // An expired or revoked bearer token: the tool signs in again.
+        // A bearer token that expired or was revoked since it was checked: the tool signs in again.
         Err(GitHubError::Unauthorized) if session.bearer => return Err(ApiError::SignInRequired),
         // Revoked on GitHub: the session is over.
         Err(GitHubError::Unauthorized) => {
