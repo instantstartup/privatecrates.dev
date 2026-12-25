@@ -48,6 +48,7 @@
 
 import { monthlyPriceUsd, TERMS_VERSION } from '$lib/site';
 import { verifyWorkflow } from '$lib/snippets';
+import { CONTACT_EMAIL } from '$lib/trust';
 import type {
 	AuditEntry,
 	CatalogEntry,
@@ -849,7 +850,7 @@ export const mockFetch: typeof fetch = async (input, init) => {
 			return delay(
 				error(
 					403,
-					'new registries are paused for now; existing registries are unaffected. Write to support@privatecrates.dev to be told when they open',
+					`new registries are paused for now; existing registries are unaffected. Write to ${CONTACT_EMAIL} to be told when they open`,
 					'account::new_registries_paused'
 				)
 			);

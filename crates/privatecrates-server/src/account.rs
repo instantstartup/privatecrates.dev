@@ -28,7 +28,7 @@ use crate::{
     AppState,
     billing::{self, OrgPlan, Plan, Standing, Subscription, trial_length},
     compliance,
-    error::ApiError,
+    error::{ApiError, CONTACT_EMAIL},
     github::{
         Account, AppKind, FileWrite, GitHubError, Membership, Organization, Repo, TreeEntry, User,
     },
@@ -460,7 +460,7 @@ fn settings_problem(
     } else {
         format!(
             "The registry {slug} named in privatecrates.toml couldn't be set up. Choose another registry name \
-             with a pull request to {repo}, or write to support@privatecrates.dev to keep this one."
+             with a pull request to {repo}, or write to {CONTACT_EMAIL} to keep this one."
         )
     })
 }
