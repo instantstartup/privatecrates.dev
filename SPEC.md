@@ -817,7 +817,10 @@ Threats this design has to survive, and how:
 - **Limits:** request bodies capped at `MAX_CRATE_BYTES` + metadata, a publish rate limit per publisher (user, or
   repository for workflows), and timeouts on every GitHub call. Checks with GitHub of tokens not cached are
   limited, each organisation to its own share and then the server as a whole; a token GitHub accepted in the last
-  hours is checked again outside the limit, so its user is served while new tokens wait.
+  hours is checked again outside the limit, so its user is served while new tokens wait. Requests in flight are
+  limited for the server as a whole, and each organisation's registry, and the webhooks, have their own share of
+  that limit, so one registry's traffic leaves the others served; a request past either is answered 503 with
+  `Retry-After`.
 
 ### 10.3 Integrity and provenance
 

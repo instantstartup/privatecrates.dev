@@ -25,6 +25,7 @@ pub mod publish;
 mod publish_gate;
 pub mod records;
 mod request_limits;
+mod request_share;
 pub mod routes;
 pub mod search;
 pub mod session;
@@ -317,6 +318,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let tenant = tenant_router(state.clone());
     let https = state.config.public_scheme == "https";
     let max_body = publish_gate::body_limit(&state.config);
+    let limits = request_limits::layer(max_body, &state.config.base_domain);
     Router::new()
         .route("/healthz", get(routes::healthz))
         .with_state(state.clone())
@@ -334,8 +336,8 @@ pub fn router(state: Arc<AppState>) -> Router {
                 response
             }
         })
-        // Body limits, deadline, load shedding and compression.
-        .layer(request_limits::layer(max_body))
+        // Body limits, deadline, load shedding, each share of requests in flight, and compression.
+        .layer(limits)
         .layer(middleware::from_fn(move |request: Request, next: Next| {
             transport_headers(https, request, next)
         }))

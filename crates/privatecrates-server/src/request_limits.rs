@@ -1,5 +1,6 @@
 //! The limits every request passes, from the outside in: the body's limits, the whole request's deadline, load
-//! shedding, and response compression on the way out. Each refusal answers in [`ApiError`]'s shape.
+//! shedding, its registry's or the webhooks' share of requests in flight and the server's, and response compression
+//! on the way out. Each refusal answers in [`ApiError`]'s shape.
 
 use std::{
     convert::Infallible,
@@ -25,10 +26,20 @@ use tower::{
 };
 use tower_http::compression::{CompressionLayer, Predicate, predicate::DefaultPredicate};
 
-use crate::error::ApiError;
+use crate::{
+    error::ApiError,
+    request_share::{MAX_PER_REGISTRY, SHARE_IDLE, Shares},
+};
 
-/// Requests in flight at once; past this, more are answered 503 with `Retry-After` rather than queued.
-const MAX_CONCURRENT_REQUESTS: usize = 512;
+/// Requests in flight at once; past this, more are answered 503 with `Retry-After` rather than queued. A request
+/// holds at most its body in memory: axum's 2 MiB on most routes, and up to the publish body limit only on a publish,
+/// whose body is read after its publisher's credential is checked.
+const MAX_CONCURRENT_REQUESTS: usize = 1024;
+// Four registries at their share still leave the server's limit to the rest.
+const _: () = assert!(MAX_PER_REGISTRY * 4 <= MAX_CONCURRENT_REQUESTS);
+// A share with requests in flight is touched by each as it starts, and none runs past the deadline, so it is never
+// idle long enough to be forgotten.
+const _: () = assert!(SHARE_IDLE.as_secs() > REQUEST_TIMEOUT.as_secs());
 /// The longest a request may take, a publish's upload to GitHub and the reading of its body included.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// The longest wait for the next part of a request body: a client that stops sending is cut off.
@@ -38,6 +49,7 @@ const BODY_CHUNK_TIMEOUT: Duration = Duration::from_secs(20);
 /// route may accept less (axum's own limit is 2 MiB unless a route raises it).
 pub(crate) fn layer(
     max_body: u64,
+    base_domain: &str,
 ) -> impl Layer<
     Route,
     Service: Service<Request, Response = Response, Error = Infallible, Future: Send + 'static>
@@ -57,6 +69,7 @@ pub(crate) fn layer(
         .timeout(REQUEST_TIMEOUT)
         .layer(HandleErrorLayer::new(refused))
         .load_shed()
+        .layer(Shares::new(base_domain))
         // axum applies the layer to each route (and, without state, on each request); the global layer's one
         // semaphore makes the limit the server's, where `concurrency_limit` would make one per application.
         .layer(GlobalConcurrencyLimitLayer::new(MAX_CONCURRENT_REQUESTS))
@@ -176,16 +189,71 @@ fn limited(
 
 #[cfg(test)]
 mod tests {
-    use axum::{Router, routing::post};
+    use axum::{
+        Router,
+        routing::{get, post},
+    };
     use tokio::{
         sync::{Notify, mpsc},
+        task::JoinHandle,
         time::Instant,
     };
     use tower::ServiceExt;
 
     use super::*;
+    use crate::request_share::MAX_WEBHOOKS;
 
     const MAX_BODY: u64 = 1024;
+    const BASE: &str = "privatecrates.dev";
+
+    /// A router behind the stack whose `/hold` and `/webhooks/github` wait until their task is aborted, each telling
+    /// `entries` once it is in flight, and whose `/index/config.json` answers at once.
+    fn holding(entries: mpsc::UnboundedSender<()>) -> Router {
+        let hold = post(move || {
+            let entered = entries.clone();
+            async move {
+                entered.send(()).unwrap();
+                std::future::pending::<()>().await;
+            }
+        });
+        Router::new()
+            .route("/hold", hold.clone())
+            .route("/webhooks/github", hold)
+            .route("/index/config.json", get(|| async { "{}" }))
+            .layer(layer(MAX_BODY, BASE))
+    }
+
+    fn to(host: &str, method: &str, path: &str) -> Request {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    /// `n` requests to `host`'s `path`, each once in flight.
+    async fn hold(
+        app: &Router,
+        entries: &mut mpsc::UnboundedReceiver<()>,
+        n: usize,
+        host: &str,
+        path: &str,
+    ) -> Vec<JoinHandle<Result<Response, Infallible>>> {
+        let held = (0..n)
+            .map(|_| tokio::spawn(app.clone().oneshot(to(host, "POST", path))))
+            .collect();
+        for _ in 0..n {
+            entries.recv().await.unwrap();
+        }
+        held
+    }
+
+    async fn assert_overloaded(response: Response) {
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+        assert_eq!(code(response).await, "request::overloaded");
+    }
 
     /// A router whose one route reads the whole body, behind the stack.
     fn app() -> Router {
@@ -194,7 +262,7 @@ mod tests {
                 "/",
                 post(|body: Bytes| async move { body.len().to_string() }),
             )
-            .layer(layer(MAX_BODY))
+            .layer(layer(MAX_BODY, BASE))
     }
 
     fn post_body(body: Body) -> Request {
@@ -232,7 +300,7 @@ mod tests {
         let app = Router::new()
             .route("/", hold.clone())
             .route("/other", hold)
-            .layer(layer(MAX_BODY));
+            .layer(layer(MAX_BODY, BASE));
         let start = Instant::now();
         let held: Vec<_> = (0..MAX_CONCURRENT_REQUESTS)
             .map(|i| {
@@ -257,7 +325,7 @@ mod tests {
     async fn a_request_past_120s_times_out() {
         let app = Router::new()
             .route("/", post(|| tokio::time::sleep(Duration::from_secs(121))))
-            .layer(layer(MAX_BODY));
+            .layer(layer(MAX_BODY, BASE));
         let start = Instant::now();
         let response = app.oneshot(post_body(Body::empty())).await.unwrap();
         assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
@@ -327,6 +395,62 @@ mod tests {
 
         let response = app().oneshot(request("identity")).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_registry_at_its_share_leaves_another_served() {
+        let (entries, mut entered) = mpsc::unbounded_channel();
+        let app = holding(entries);
+        let a = "acme.privatecrates.dev";
+        let start = Instant::now();
+        let held = hold(&app, &mut entered, MAX_PER_REGISTRY, a, "/hold").await;
+
+        let config =
+            app.clone()
+                .oneshot(to("other.privatecrates.dev", "GET", "/index/config.json"));
+        assert_eq!(config.await.unwrap().status(), StatusCode::OK);
+        let site = app.clone().oneshot(to(BASE, "GET", "/index/config.json"));
+        assert_eq!(site.await.unwrap().status(), StatusCode::OK);
+        assert_overloaded(
+            app.oneshot(to(a, "GET", "/index/config.json"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(Instant::now(), start);
+        held.iter().for_each(JoinHandle::abort);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn webhooks_at_their_share_leave_registries_served() {
+        let (entries, mut entered) = mpsc::unbounded_channel();
+        let app = holding(entries);
+        let held = hold(&app, &mut entered, MAX_WEBHOOKS, BASE, "/webhooks/github").await;
+
+        let config = app
+            .clone()
+            .oneshot(to("acme.privatecrates.dev", "GET", "/index/config.json"));
+        assert_eq!(config.await.unwrap().status(), StatusCode::OK);
+        let webhook = app.oneshot(to(BASE, "POST", "/webhooks/github"));
+        assert_overloaded(webhook.await.unwrap()).await;
+        held.iter().for_each(JoinHandle::abort);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_share_frees_when_its_requests_end() {
+        let (entries, mut entered) = mpsc::unbounded_channel();
+        let app = holding(entries);
+        let a = "acme.privatecrates.dev";
+        let held = hold(&app, &mut entered, MAX_PER_REGISTRY, a, "/hold").await;
+        let config = || app.clone().oneshot(to(a, "GET", "/index/config.json"));
+        assert_overloaded(config().await.unwrap()).await;
+
+        // Cancelled, as a client that hangs up cancels its request: each permit is dropped with its future.
+        for request in held {
+            request.abort();
+            assert!(request.await.unwrap_err().is_cancelled());
+        }
+        assert_eq!(config().await.unwrap().status(), StatusCode::OK);
     }
 
     #[test]

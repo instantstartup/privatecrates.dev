@@ -31,7 +31,7 @@ http = "1.5.0"
 jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"] }
 log = { version = "0.4.34", features = ["kv"] }
 miette = "7"
-moka = { version = "0.12.16", features = ["future"] }
+moka = { version = "0.12.16", features = ["future", "sync"] }
 opentelemetry = "0.33.0"
 privatecrates-common = { version = "0.4.0", path = "../privatecrates-common" }
 privatecrates-verify = { version = "0.4.0", path = "../privatecrates-verify" }
