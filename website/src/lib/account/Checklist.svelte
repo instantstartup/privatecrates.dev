@@ -110,8 +110,7 @@
 	 * The settings step can't be done while new registries are paused: it says so, and offers no form, and no agent
 	 * prompt is offered, since the agent would stop at the same refusal.
 	 */
-	const PAUSED =
-		`New registries are paused for now. Registries already set up are unaffected. Write to ${CONTACT_EMAIL} and we’ll tell you when they open.`;
+	const PAUSED = `New registries are paused for now. Registries already set up are unaffected. Write to ${CONTACT_EMAIL} and we’ll tell you when they open.`;
 	const paused = $derived(doc.new_registries_paused);
 	const pausedStep = (step: Step) => step.id === 'settings' && paused;
 	/**
