@@ -158,7 +158,10 @@ async fn a_workflow_token_for_anything_but_these_bytes_is_refused() {
 async fn publish_with_a_registry_token_is_refused_before_its_body() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");
-    let (token, _) = h.state.registry_tokens.issue("acme", h.org.id, repo);
+    let (token, _) = h
+        .state
+        .registry_tokens
+        .issue("acme", h.org.id, repo, ("alice", 7));
     let answer = publish_watched(&h, Some(&token), MIB, None).await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
     assert_eq!(answer.code, "publish::registry_token_read_only");
