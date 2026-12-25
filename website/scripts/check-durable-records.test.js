@@ -175,7 +175,10 @@ const cellCases = [
 	[
 		'personal data without a reason it is kept after a deletion request',
 		rows(),
-		[{ ...record('a', 'an ID', 'ever'), onDeletionRequest: null }, { ...record('b', 'a login', 'ever'), onDeletionRequest: undefined }],
+		[
+			{ ...record('a', 'an ID', 'ever'), onDeletionRequest: null },
+			{ ...record('b', 'a login', 'ever'), onDeletionRequest: undefined }
+		],
 		[
 			'durable-records: `a` holds personal data but has no onDeletionRequest in src/lib/durable-records.json; say why it is kept after a deletion request',
 			'durable-records: `b` holds personal data but has no onDeletionRequest in src/lib/durable-records.json; say why it is kept after a deletion request'
@@ -223,11 +226,7 @@ const summaries = [
 	['one record alone', '<h3>Stored: terms acceptances</h3>\n<p>We record the admin’s login.</p>', []],
 	['two sentences', 'Terms acceptances. Provenance fingerprints.', []],
 	['a registry name beside the terms', 'Pick the registry name once an admin accepted the terms.', []],
-	[
-		'a deletion exception by hand',
-		'<p>\nOne is kept even after a deletion request, because it is the record.',
-		[2]
-	],
+	['a deletion exception by hand', '<p>\nIt is kept even after a deletion request.', [2]],
 	['a deletion request alone', 'We delete your data on a deletion request.', []]
 ];
 
