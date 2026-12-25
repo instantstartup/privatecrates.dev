@@ -65,10 +65,11 @@ use tower::ServiceExt;
 use crate::{
     auth::PermissionCache,
     billing::{Billing, BillingError, OrgPlan, Standing},
-    config::{Config, HostKind},
+    config::{Config, HostKind, SessionKey},
     crates_io::CratesIo,
     error::ApiError,
     github::{GitHub, GitHubError},
+    kms::{Kms, KmsError},
     oidc::{Oidc, RegistryTokens},
     records::{Memory, Postgres, Records, RecordsError, Terms},
     session::Sealer,
@@ -102,6 +103,15 @@ pub enum StartError {
         #[from]
         source: RecordsError,
     },
+    #[error("SESSION_KEY_WRAPPED could not be decrypted by SESSION_KEY_KMS")]
+    #[diagnostic(code(start::session_key))]
+    SessionKey {
+        #[source]
+        source: KmsError,
+    },
+    #[error("SESSION_KEY_WRAPPED decrypts to {len} bytes, not 32")]
+    #[diagnostic(code(start::session_key_length))]
+    SessionKeyLength { len: usize },
 }
 
 pub struct AppState {
@@ -140,7 +150,8 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(config: Config) -> Result<Self, StartError> {
+    /// Decrypts the session key first, when it is wrapped: a call to KMS failing stops the start.
+    pub async fn new(config: Config) -> Result<Self, StartError> {
         let records: Box<dyn Records> = match &config.database_url {
             Some(url) => Box::new(Postgres::connect_lazy(url)?),
             None => {
@@ -150,8 +161,10 @@ impl AppState {
                 Box::new(Memory::default())
             }
         };
+        let gh = GitHub::new(&config)?;
+        let sealer = session_sealer(&config.session_key, gh.http()).await?;
         Ok(Self {
-            gh: GitHub::new(&config)?,
+            gh,
             tenants: Tenants::default(),
             blobs: tenant::blob_cache(),
             permissions: PermissionCache::new(
@@ -179,7 +192,7 @@ impl AppState {
             search: search::Search::default(),
             webhook_deliveries: webhooks::deliveries(),
             webhook_refusals: webhooks::Refusals::default(),
-            sealer: Sealer::new(&config.session_secret),
+            sealer,
             billing: Billing::new(&config)?,
             members: members::Members::default(),
             website: Website::new(config.website_dir.as_deref()),
@@ -606,12 +619,56 @@ mod route_tests {
     }
 }
 
+/// The session cookie's sealer: `SESSION_SECRET`'s, or `SESSION_KEY_WRAPPED`'s once one decrypt by `SESSION_KEY_KMS`
+/// over `http` gives it.
+async fn session_sealer(key: &SessionKey, http: &reqwest::Client) -> Result<Sealer, StartError> {
+    match key {
+        SessionKey::Secret(secret) => Ok(Sealer::new(secret)),
+        SessionKey::Wrapped {
+            ciphertext,
+            key,
+            kms,
+        } => {
+            let kms = Kms::new(http.clone(), kms.api.clone(), kms.credentials.clone());
+            let plaintext = kms
+                .decrypt(key, ciphertext, github::now_secs())
+                .await
+                .map_err(|source| StartError::SessionKey { source })?;
+            unwrapped_sealer(&plaintext)
+        }
+    }
+}
+
+/// The sealer for `SESSION_KEY_WRAPPED`'s plaintext, which is a 32-byte key.
+fn unwrapped_sealer(plaintext: &[u8]) -> Result<Sealer, StartError> {
+    if plaintext.len() != 32 {
+        return Err(StartError::SessionKeyLength {
+            len: plaintext.len(),
+        });
+    }
+    Ok(Sealer::new(plaintext))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::{body::Body, routing::get};
     use tower::ServiceExt;
 
     use super::*;
+
+    #[test]
+    fn an_unwrapped_session_key_is_32_bytes() {
+        for (len, taken) in [(31, false), (32, true), (33, false)] {
+            match unwrapped_sealer(&vec![5; len]) {
+                Ok(_) => assert!(taken, "{len}"),
+                Err(StartError::SessionKeyLength { len: refused }) => {
+                    assert!(!taken, "{len}");
+                    assert_eq!(refused, len);
+                }
+                Err(other) => panic!("{other}"),
+            }
+        }
+    }
 
     async fn headers(https: bool) -> axum::http::HeaderMap {
         Router::new()

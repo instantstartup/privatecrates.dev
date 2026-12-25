@@ -3,11 +3,12 @@
 use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 
 use apollo_errors::Error;
+use base64::Engine;
 use miette::Diagnostic;
 use url::Url;
 
 use crate::{
-    kms::{KmsCredentials, KmsKeyVersion},
+    kms::{KmsCredentials, KmsKey, KmsKeyVersion},
     token_bucket::TokenBucketConfig,
 };
 use privatecrates_common::settings::is_reserved;
@@ -59,8 +60,8 @@ pub struct Config {
     pub registry_token_secret: Vec<u8>,
     /// Secrets for verifying GitHub webhooks, one per App: each App has its own. Empty if webhooks are off.
     pub webhook_secrets: Vec<Vec<u8>>,
-    /// Secret for the website's session cookie and sign-in state; at least 32 bytes.
-    pub session_secret: Vec<u8>,
+    /// Where the key for the website's session cookie and sign-in state comes from.
+    pub session_key: SessionKey,
     /// The website's static build, served on the apex host. Without it, the apex host serves only the account API.
     pub website_dir: Option<PathBuf>,
     /// The preview (docs/preview.md): PrivateCrates is free, and billing is off whatever Stripe configuration is
@@ -110,6 +111,20 @@ pub enum AppKey {
     /// A Cloud KMS key version that signs for us, and how to reach KMS; the server never holds the key.
     Kms {
         version: KmsKeyVersion,
+        kms: Box<KmsConfig>,
+    },
+}
+
+/// Where the session key comes from: exactly one of `SESSION_SECRET` and `SESSION_KEY_WRAPPED`. No `Debug`: a secret
+/// is held in the clear.
+#[derive(Clone)]
+pub enum SessionKey {
+    /// `SESSION_SECRET`, at least 32 bytes: for local development.
+    Secret(Vec<u8>),
+    /// `SESSION_KEY_WRAPPED`'s ciphertext, decrypted by `SESSION_KEY_KMS` at start.
+    Wrapped {
+        ciphertext: Vec<u8>,
+        key: KmsKey,
         kms: Box<KmsConfig>,
     },
 }
@@ -229,6 +244,12 @@ impl Config {
             optional(STORAGE_APP_KEY.kms),
             &kms,
         )?;
+        let session_key = session_key(
+            optional("SESSION_SECRET"),
+            optional("SESSION_KEY_WRAPPED"),
+            optional("SESSION_KEY_KMS"),
+            &kms,
+        )?;
         Ok(Self {
             bind: SocketAddr::from(([0, 0, 0, 0], port)),
             base_domain,
@@ -253,7 +274,7 @@ impl Config {
             webhook_secrets: optional("WEBHOOK_SECRET")
                 .map(|v| secrets(&v))
                 .unwrap_or_default(),
-            session_secret: secret("SESSION_SECRET")?,
+            session_key,
             website_dir: optional("WEBSITE_DIR").map(PathBuf::from),
             preview,
             new_registries_paused: parse_or("NEW_REGISTRIES_PAUSED", false)?,
@@ -389,6 +410,47 @@ fn app_key(
     }
 }
 
+/// The session key from exactly one of `SESSION_SECRET` (`secret`) and `SESSION_KEY_WRAPPED` (`wrapped`), the
+/// latter with `SESSION_KEY_KMS` (`kms_key`) and the settings `kms` gives. No error quotes a value.
+fn session_key(
+    secret: Option<String>,
+    wrapped: Option<String>,
+    kms_key: Option<String>,
+    kms: &KmsVars,
+) -> Result<SessionKey, ConfigError> {
+    const WRAPPED: &str = "SESSION_KEY_WRAPPED";
+    const KMS_KEY: &str = "SESSION_KEY_KMS";
+    match (secret, wrapped) {
+        (Some(_), Some(_)) => Err(ConfigError::Invalid {
+            name: WRAPPED,
+            reason: "set SESSION_KEY_WRAPPED or SESSION_SECRET, not both".into(),
+        }),
+        (None, None) => Err(ConfigError::Missing { name: WRAPPED }),
+        (Some(secret), None) => Ok(SessionKey::Secret(long_enough("SESSION_SECRET", secret)?)),
+        (None, Some(wrapped)) => {
+            // `base64` may end its output with a newline.
+            let ciphertext = base64::engine::general_purpose::STANDARD
+                .decode(wrapped.trim())
+                .ok()
+                .filter(|c| !c.is_empty())
+                .ok_or_else(|| ConfigError::Invalid {
+                    name: WRAPPED,
+                    reason: "expected base64".into(),
+                })?;
+            let name = kms_key.ok_or(ConfigError::Missing { name: KMS_KEY })?;
+            let key = KmsKey::parse(&name).ok_or_else(|| ConfigError::Invalid {
+                name: KMS_KEY,
+                reason: format!("expected {}", KmsKey::SHAPE),
+            })?;
+            Ok(SessionKey::Wrapped {
+                ciphertext,
+                key,
+                kms: Box::new(kms_config(kms)?),
+            })
+        }
+    }
+}
+
 fn kms_config(vars: &KmsVars) -> Result<KmsConfig, ConfigError> {
     let credentials = vars.credentials.as_deref().ok_or(ConfigError::Missing {
         name: "KMS_CREDENTIALS",
@@ -415,7 +477,12 @@ fn kms_credentials(value: &str) -> Result<KmsCredentials, ConfigError> {
 }
 
 fn secret(name: &'static str) -> Result<Vec<u8>, ConfigError> {
-    let value = required(name)?.into_bytes();
+    long_enough(name, required(name)?)
+}
+
+/// `name`'s value, if it is at least 32 bytes.
+fn long_enough(name: &'static str, value: String) -> Result<Vec<u8>, ConfigError> {
+    let value = value.into_bytes();
     if value.len() < 32 {
         return Err(ConfigError::Invalid {
             name,
@@ -498,7 +565,7 @@ pub(crate) mod tests {
             },
             registry_token_secret: vec![7; 32],
             webhook_secrets: Vec::new(),
-            session_secret: vec![8; 32],
+            session_key: SessionKey::Secret(vec![8; 32]),
             website_dir: None,
             preview: false,
             new_registries_paused: false,
@@ -754,6 +821,95 @@ pub(crate) mod tests {
             Ok(AppKey::Pem(_))
         ));
     }
+
+    #[test]
+    fn session_key_comes_from_exactly_one_source() {
+        const KEY: &str = "projects/p/locations/l/keyRings/r/cryptoKeys/session";
+        let secret = "sentinel session secret, 32 bytes long";
+        let wrapped = format!(
+            "{}\n",
+            base64::engine::general_purpose::STANDARD.encode("sentinel ciphertext")
+        );
+        let credentials = credentials_json();
+        let kms = kms_vars(Some(credentials.as_str()), None);
+        let no_kms = kms_vars(None, None);
+        let some = |v: &str| Some(v.to_owned());
+        let refused = |e: &ConfigError| match e {
+            ConfigError::Missing { name } => (*name, "missing"),
+            ConfigError::Invalid { name, .. } => (*name, "invalid"),
+        };
+        for (secret, wrapped, kms_key, vars, shown) in [
+            (
+                some(secret),
+                some(&wrapped),
+                some(KEY),
+                &kms,
+                ("SESSION_KEY_WRAPPED", "invalid"),
+            ),
+            (None, None, None, &kms, ("SESSION_KEY_WRAPPED", "missing")),
+            (
+                some("sentinel short"),
+                None,
+                None,
+                &kms,
+                ("SESSION_SECRET", "invalid"),
+            ),
+            (
+                None,
+                some("sentinel not base64!"),
+                some(KEY),
+                &kms,
+                ("SESSION_KEY_WRAPPED", "invalid"),
+            ),
+            (
+                None,
+                some(&wrapped),
+                None,
+                &kms,
+                ("SESSION_KEY_KMS", "missing"),
+            ),
+            (
+                None,
+                some(&wrapped),
+                some(KMS_KEY_VERSION_OF_SESSION),
+                &kms,
+                ("SESSION_KEY_KMS", "invalid"),
+            ),
+            (
+                None,
+                some(&wrapped),
+                some(KEY),
+                &no_kms,
+                ("KMS_CREDENTIALS", "missing"),
+            ),
+        ] {
+            let values: Vec<String> = [&secret, &wrapped, &kms_key]
+                .into_iter()
+                .flatten()
+                .map(|v| v.trim().to_owned())
+                .collect();
+            let error = session_key(secret, wrapped, kms_key, vars)
+                .err()
+                .expect("refused");
+            assert_eq!(refused(&error), shown, "{error}");
+            for value in values {
+                assert!(!error.to_string().contains(&value), "{error}");
+            }
+        }
+        assert!(matches!(
+            session_key(some(secret), None, None, &no_kms),
+            Ok(SessionKey::Secret(s)) if s == secret.as_bytes()
+        ));
+        assert!(matches!(
+            session_key(None, some(&wrapped), some(KEY), &kms),
+            Ok(SessionKey::Wrapped { ciphertext, key, .. })
+                if ciphertext == b"sentinel ciphertext" && key.as_str() == KEY
+        ));
+    }
+
+    /// A key version's name where a key's is wanted.
+    const KMS_KEY_VERSION_OF_SESSION: &str =
+        "projects/p/locations/l/keyRings/r/cryptoKeys/session/cryptoKeyVersions/1";
 
     #[test]
     fn host_kinds() {

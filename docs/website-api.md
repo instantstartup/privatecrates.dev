@@ -96,8 +96,9 @@ website nor the CLI fills it in on the admin's behalf.
 ## Session
 
 - Sign-in uses the **reader App's web flow** (needs `READER_APP_CLIENT_SECRET`). The resulting user access token is
-  kept only in an encrypted, `HttpOnly`, `Secure`, `SameSite=Lax` cookie `pc_session` (AES-256-GCM, key
-  `SESSION_SECRET`), valid until the token expires (8 hours). Nothing is stored server-side.
+  kept only in an encrypted, `HttpOnly`, `Secure`, `SameSite=Lax` cookie `pc_session` (AES-256-GCM, with the
+  session key: `SESSION_SECRET` locally, or in a deployment the key Cloud KMS decrypts from `SESSION_KEY_WRAPPED` at
+  start), valid until the token expires (8 hours). Nothing is stored server-side.
 - State-changing requests (`POST`) must send `Content-Type: application/json` and an `Origin` equal to the apex URL;
   otherwise 403. This is the CSRF protection.
 - **Bearer tokens, for tools and agents.** `/api/session` and `/api/orgs/{org}/…` also accept

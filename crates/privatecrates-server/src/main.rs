@@ -10,7 +10,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     privatecrates_server::file_limit::raise().log();
     let config = Config::from_env()?;
     let bind = config.bind;
-    let state = Arc::new(AppState::new(config)?);
+    let state = Arc::new(AppState::new(config).await?);
     state.terms.records().migrate().await?;
     state.billing.load().await?;
     spawn_refresh(state.clone());

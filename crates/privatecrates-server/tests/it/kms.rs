@@ -1,13 +1,17 @@
-//! The Apps' JWTs signed by Cloud KMS, as a deployment that holds neither App's private key signs them.
+//! Cloud KMS as a deployment uses it: the Apps' JWTs signed by it, so the server holds neither App's private key,
+//! and the session key decrypted by it at start.
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use http::StatusCode;
 use privatecrates_server::{
-    config::{AppKey, Config, KmsConfig},
+    AppState, StartError,
+    config::{AppKey, Config, KmsConfig, SessionKey},
     github::{AppKind, GitHubError},
-    kms::{KmsCredentials, KmsKeyVersion},
+    kms::{KmsCredentials, KmsError, KmsKey, KmsKeyVersion},
     tenant::DiscoveryError,
 };
 use privatecrates_testkit::kms::FakeKms;
+use serde_json::Value;
 
 use crate::common::{Harness, error_code};
 
@@ -16,12 +20,28 @@ const READER_KEY: &str =
 const STORAGE_KEY: &str =
     "projects/p/locations/europe-west1/keyRings/apps/cryptoKeys/storage/cryptoKeyVersions/1";
 
-/// Both Apps' keys held by the fake KMS, and named in the config in place of their PEMs.
-fn signed_by(kms: &FakeKms, config: &mut Config) {
-    let settings = KmsConfig {
+const SESSION_KEY: &str = "projects/p/locations/europe-west1/keyRings/sessions/cryptoKeys/session";
+
+/// How the server reaches the fake KMS.
+fn settings(kms: &FakeKms) -> KmsConfig {
+    KmsConfig {
         api: kms.url.parse().unwrap(),
         credentials: KmsCredentials::parse(&kms.credentials_json()).unwrap(),
-    };
+    }
+}
+
+/// The session key as `SESSION_KEY_WRAPPED` (`wrapped`) and `SESSION_KEY_KMS` give it, decrypted by the fake KMS.
+fn wrapped_session_key(kms: &FakeKms, wrapped: &str) -> SessionKey {
+    SessionKey::Wrapped {
+        ciphertext: STANDARD.decode(wrapped).unwrap(),
+        key: KmsKey::parse(SESSION_KEY).unwrap(),
+        kms: Box::new(settings(kms)),
+    }
+}
+
+/// Both Apps' keys held by the fake KMS, and named in the config in place of their PEMs.
+fn signed_by(kms: &FakeKms, config: &mut Config) {
+    let settings = settings(kms);
     for (app, name) in [
         (&mut config.reader_app, READER_KEY),
         (&mut config.storage_app, STORAGE_KEY),
@@ -92,4 +112,47 @@ async fn kms_failing_answers_unavailable() {
 
     h.state.discover().await.unwrap();
     assert_eq!(h.state.tenants.status(), Ok(()));
+}
+
+/// A session sealed with the KMS-decrypted key reads back on every page view, and only the start called KMS.
+#[tokio::test]
+async fn a_wrapped_session_key_is_decrypted_once_at_start() {
+    let kms = FakeKms::start().await;
+    let wrapped = kms.wrap(SESSION_KEY, &[0x5e; 32]);
+    let (h, discovered) = Harness::start_prepared(|_, config| {
+        config.session_key = wrapped_session_key(&kms, &wrapped);
+    })
+    .await;
+    discovered.unwrap();
+
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    let session = h.sign_in(&token).await;
+    for _ in 0..3 {
+        let body: Value = h
+            .api_get("/api/session", &session)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(body["user"]["login"], "alice");
+    }
+    assert_eq!((kms.decrypt_calls(), kms.token_calls()), (1, 1));
+}
+
+/// KMS refusing the wrapped key stops the start: there is no other key to fall back on.
+#[tokio::test]
+async fn a_session_key_kms_refuses_stops_the_start() {
+    let kms = FakeKms::start().await;
+    let h = Harness::start().await;
+    let mut config = h.state.config.clone();
+    config.session_key = wrapped_session_key(&kms, &STANDARD.encode("never wrapped"));
+
+    match AppState::new(config).await {
+        Err(StartError::SessionKey {
+            source: KmsError::Decrypt { status },
+        }) => assert_eq!(status, StatusCode::BAD_REQUEST),
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("started with a key KMS refused"),
+    }
+    assert_eq!(kms.decrypt_calls(), 1);
 }
