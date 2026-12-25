@@ -68,7 +68,10 @@
 
 	const domain = baseDomain();
 
-	/** Quick checks before asking the server, which has the final say (format, reserved, taken). */
+	/**
+	 * Quick checks before asking the server, which has the final say on the format and reserved names. Whether another
+	 * organisation holds the name is known only once the settings are written, from the settings step's warning.
+	 */
 	const problem = $derived.by(() => {
 		const s = slug.trim();
 		if (!s) return 'Enter a name for your registry.';
