@@ -25,6 +25,7 @@ pub mod publish;
 mod publish_gate;
 pub mod records;
 mod request_limits;
+mod request_share;
 pub mod routes;
 pub mod search;
 pub mod session;
@@ -334,8 +335,8 @@ pub fn router(state: Arc<AppState>) -> Router {
                 response
             }
         })
-        // Body limits, deadline, load shedding and compression.
-        .layer(request_limits::layer(max_body))
+        // Body limits, deadline, load shedding, each share of requests in flight, and compression.
+        .layer(request_limits::layer(max_body, &state.config.base_domain))
         .layer(middleware::from_fn(move |request: Request, next: Next| {
             transport_headers(https, request, next)
         }))
