@@ -97,9 +97,9 @@
 		because a developer who forgets <code>registry = "acme"</code> would get the public crate.
 	</li>
 	<li>
-		<code>ci_read</code>: with <code>"organisation"</code>, any workflow in the organisation can read every
-		crate. A stricter <code>"same-access"</code>, reading only the crates whose owning repository the
-		workflow’s own repository could read, is planned.
+		<code>ci_read</code>: with <code>"same-access"</code>, the default, a workflow reads the crates of its own
+		repository, and the crates of repositories the person who started the run can read. With
+		<code>"organisation"</code>, any workflow in the organisation reads every crate.
 	</li>
 	<li>
 		<code>allow_manual_publish</code>: whether crates may also be published from developers’ machines, first

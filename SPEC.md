@@ -457,7 +457,7 @@ crates-store/
 ```toml
 slug = "acme"                 # hostname and suggested registry name
 name_clash = "refuse"         # "refuse" (default) or "warn" when a crate name also exists on crates.io
-ci_read = "organisation"      # what an Actions OIDC token may read (§6.4): "organisation" or "same-access"
+ci_read = "same-access"       # what an Actions OIDC token may read (§6.4): "same-access" (default) or "organisation"
 allow_manual_publish = false  # the default: may crates also be published from developers' machines (§3.4)
 
 [repositories.tools]          # one repository's own settings, by name (current, or as at its first publish)
@@ -551,10 +551,15 @@ Every Actions OIDC token is checked for:
 
 **Reading.** `POST /api/v1/oidc/exchange` accepts a token whose audience is the tenant's base URL. It returns a
 read-only registry token (`pcr_…`): a JWT signed by the service (key in a KMS, §10.2), valid for one hour, carrying
-the tenant and `repository_id`. The service verifies it without storing it.
-- With `ci_read = "organisation"` (the default), it may read every crate in the tenant.
-- Planned, not yet built: `"same-access"`, reading only crates whose owning repository the calling repository could
-  read, checked with the reader App's installation token.
+the tenant, `repository_id` and the run's `actor` and `actor_id`. The service verifies it without storing it.
+- With `ci_read = "same-access"` (the default), it reads a crate when the crate's owning repository is the workflow's
+  own repository, or when the run's actor can read the owning repository: any permission but `none`. The service asks
+  `GET /repositories/{id}/collaborators/{actor}/permission` with the reader App's installation token, by the owners
+  file's `repository_id`, checks the answer is about `actor_id`, and caches it for a minute. A token that names no
+  actor reads only its own repository's crates. A workflow's publish checks its dependencies by the same rule.
+- With `ci_read = "organisation"`, an opt-in, any workflow in the organisation reads every crate in the tenant.
+- A run started by `pull_request_target` gets no token (`auth::oidc_event_refused`), under either setting: it runs
+  with the repository's OIDC token, yet may run code from outside the repository.
 
 A leaked `pcr_` token expires within the hour. To revoke sooner, rotate the signing key; that invalidates every
 outstanding token, which costs CI jobs a fresh exchange at most. The distinctive prefix lets us apply to GitHub's

@@ -178,7 +178,7 @@ ${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --registry
 export function settingsToml(slug: string): string {
 	return `slug = "${slug}"                # your hostname
 name_clash = "refuse"        # or "warn"
-ci_read = "organisation"     # the only option today
+ci_read = "same-access"      # or "organisation": any workflow reads every crate
 allow_manual_publish = false # the default for every repository
 
 # A repository's own setting, by its name

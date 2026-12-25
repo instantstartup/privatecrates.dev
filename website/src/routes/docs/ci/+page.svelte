@@ -62,7 +62,11 @@ RUN cargo build --release --locked --offline`;
 	</li>
 	<li>
 		Cargo uses it for index reads and downloads. The registry checks the job’s repository belongs to your
-		organisation and applies your <code>ci_read</code> setting.
+		organisation and applies your <code>ci_read</code> setting: by default, <code>"same-access"</code>, the
+		job reads its own repository’s crates and those of repositories the person who started the run can read;
+		with <code>"organisation"</code>, any workflow reads every crate. A run started by
+		<code>pull_request_target</code> gets no registry token: run it on <code>pull_request</code> or
+		<code>push</code>.
 	</li>
 </ol>
 <p>
