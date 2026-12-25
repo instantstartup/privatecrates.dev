@@ -214,6 +214,7 @@ impl AppState {
                 &self.blobs,
                 self.terms.records(),
                 time::OffsetDateTime::now_utc(),
+                &tenant::Scope::All,
             )
             .await?;
         if discovered.first {

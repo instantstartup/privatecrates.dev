@@ -6,7 +6,7 @@
 //! names its content.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{Arc, RwLock},
     time::Duration,
 };
@@ -481,6 +481,39 @@ pub enum DiscoveryError {
     },
 }
 
+/// The organisations a discovery loads afresh. A tenant outside it whose two installations GitHub still lists
+/// unchanged stays as the last discovery loaded it, at no GitHub call; one newly listed, or with another installation,
+/// loads whatever the scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    All,
+    Orgs(BTreeSet<u64>),
+}
+
+impl Scope {
+    pub fn org(org_id: u64) -> Self {
+        Self::Orgs(BTreeSet::from([org_id]))
+    }
+
+    /// The scope that loads what either does.
+    pub fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Orgs(mut a), Self::Orgs(b)) => {
+                a.extend(b);
+                Self::Orgs(a)
+            }
+            _ => Self::All,
+        }
+    }
+
+    fn covers(&self, org_id: u64) -> bool {
+        match self {
+            Self::All => true,
+            Self::Orgs(orgs) => orgs.contains(&org_id),
+        }
+    }
+}
+
 /// What a successful [`Tenants::discover`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Discovered {
@@ -600,18 +633,19 @@ impl Tenants {
         self.waiting.subscribe()
     }
 
-    /// Rebuilds the tenant list from our Apps' installations and the slug holders in `records`, and records the
-    /// outcome: a failure keeps the last known tenants, or before any success records why they are unknown. Waits
-    /// for a discovery already running to end first.
+    /// Rebuilds the tenant list from our Apps' installations and the slug holders in `records`, loading the tenants
+    /// `scope` names, and records the outcome: a failure keeps the last known tenants, or before any success records
+    /// why they are unknown. Waits for a discovery already running to end first.
     pub async fn discover(
         &self,
         gh: &GitHub,
         blobs: &BlobCache,
         records: &dyn Records,
         now: OffsetDateTime,
+        scope: &Scope,
     ) -> Result<Discovered, DiscoveryError> {
         let _one_at_a_time = self.discovering.lock().await;
-        match self.assign(gh, blobs, records, now).await {
+        match self.assign(gh, blobs, records, now, scope).await {
             Ok(Assigned {
                 served, holders, ..
             }) => {
@@ -639,9 +673,10 @@ impl Tenants {
         blobs: &BlobCache,
         records: &dyn Records,
         now: OffsetDateTime,
+        scope: &Scope,
     ) -> Result<Assigned, DiscoveryError> {
         let holders = records.slug_holders().await?;
-        let (claimants, present) = self.find(gh, blobs).await?;
+        let (claimants, present) = self.find(gh, blobs, scope).await?;
         let lapse = slugs::lapse(&holders, &present, now);
         if !lapse.is_empty() {
             records.record_lapse(&lapse, now).await?;
@@ -684,11 +719,13 @@ impl Tenants {
     /// The tenants our Apps' installations make, each claiming the slug its settings name. An organisation is a tenant
     /// when it has installed both Apps, the storage App on exactly one repository with a valid settings file; one
     /// whose load fails stays the tenant it was at the last discovery, if it was one. Also answers the accounts that
-    /// have installed either App, suspended or not: those still using PrivateCrates.
+    /// have installed either App, suspended or not: those still using PrivateCrates. Only tenants `scope` names, or
+    /// whose installations changed, are loaded.
     async fn find(
         &self,
         gh: &GitHub,
         blobs: &BlobCache,
+        scope: &Scope,
     ) -> Result<(Vec<Claimant>, HashSet<u64>), GitHubError> {
         let reader_installations = gh.installations(AppKind::Reader).await?;
         let storage_installations = gh.installations(AppKind::Storage).await?;
@@ -709,34 +746,46 @@ impl Tenants {
             .collect();
         // Before the first discovery there is no earlier tenant to reuse.
         let earlier = self.all().unwrap_or_default();
+        let mut claimants = Vec::new();
+        let mut to_load = Vec::new();
+        for (reader, storage) in candidates {
+            let existing = earlier
+                .iter()
+                .find(|t| t.org_id == storage.account.id)
+                .cloned();
+            match existing.clone().filter(|t| {
+                !scope.covers(t.org_id)
+                    && t.reader_installation == reader
+                    && t.storage_installation == storage.id
+            }) {
+                Some(tenant) => claimants.push(Claimant {
+                    tenant,
+                    installed_at: storage.created_at,
+                }),
+                None => to_load.push((reader, storage, existing)),
+            }
+        }
         // Several organisations load at once: start-up takes a few GitHub calls per organisation, plus one per
         // crate, and one after another that grows with every customer.
-        let loads: Vec<_> = candidates
+        let loads: Vec<_> = to_load
             .into_iter()
-            .map(|(reader, storage)| {
-                let existing = earlier
-                    .iter()
-                    .find(|t| t.org_id == storage.account.id)
-                    .cloned();
-                async move {
-                    let result = load(
-                        gh,
-                        blobs,
-                        reader,
-                        storage.id,
-                        &storage.account,
-                        existing.clone(),
-                    )
-                    .await;
-                    (storage, existing, result)
-                }
+            .map(|(reader, storage, existing)| async move {
+                let result = load(
+                    gh,
+                    blobs,
+                    reader,
+                    storage.id,
+                    &storage.account,
+                    existing.clone(),
+                )
+                .await;
+                (storage, existing, result)
             })
             .collect();
         let loaded: Vec<_> = futures_util::stream::iter(loads)
             .buffer_unordered(TENANT_CONCURRENCY)
             .collect()
             .await;
-        let mut claimants = Vec::new();
         for (storage, existing, result) in loaded {
             let error = match result {
                 Ok(tenant) => {

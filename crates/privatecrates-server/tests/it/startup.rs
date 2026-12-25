@@ -10,7 +10,7 @@ use privatecrates_server::{
         Acceptance, Accepted, Holder, HolderChange, IndexBlobSource, IndexHead, Lapse, Memory,
         Records, RecordsError,
     },
-    tenant::{DiscoveryError, NotDiscovered, Tenants},
+    tenant::{DiscoveryError, NotDiscovered, Scope, Tenants},
 };
 use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID};
 use std::{
@@ -174,10 +174,57 @@ async fn restarted(h: &Harness, records: &dyn Records) -> Tenants {
             &h.state.blobs,
             records,
             OffsetDateTime::now_utc(),
+            &Scope::All,
         )
         .await
         .unwrap();
     tenants
+}
+
+/// A discovery for one organisation loads it and any organisation newly listed, keeps the other tenants as they were
+/// without a call for them, and drops one GitHub no longer lists.
+#[tokio::test]
+async fn a_scoped_discovery_loads_only_its_organisation_and_changed_ones() {
+    let h = Harness::start().await;
+    let beta = h.fake.add_org("beta", "beta");
+    let gamma = h.fake.add_org("gamma", "gamma");
+    h.state.discover().await.unwrap();
+    let beta_before = h.state.tenants.by_org(beta.id).unwrap().unwrap();
+    let delta = h.fake.add_org("delta", "delta");
+    h.fake.uninstall_app(&gamma, STORAGE_APP_ID);
+
+    h.fake.clear_calls();
+    h.state
+        .tenants
+        .discover(
+            &h.state.gh,
+            &h.state.blobs,
+            h.state.terms.records(),
+            OffsetDateTime::now_utc(),
+            &Scope::org(h.org.id),
+        )
+        .await
+        .unwrap();
+
+    let calls = h.fake.calls();
+    let read = |org: &Org| {
+        let repo = format!("/repos/{}/", org.login);
+        calls.iter().any(|c| c.contains(&repo))
+    };
+    let minted = |org: &Org| {
+        let mint = format!("/app/installations/{}/", org.storage_installation);
+        calls.iter().any(|c| c.contains(&mint))
+    };
+    assert!(read(&h.org), "acme, asked for, loads: {calls:?}");
+    assert!(read(&delta), "delta, newly listed, loads: {calls:?}");
+    assert!(
+        !read(&beta) && !minted(&beta),
+        "beta, unchanged, costs no call: {calls:?}"
+    );
+    let beta_after = h.state.tenants.by_org(beta.id).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&beta_before, &beta_after));
+    assert!(h.state.tenants.by_org(delta.id).unwrap().is_some());
+    assert!(h.state.tenants.by_org(gamma.id).unwrap().is_none());
 }
 
 #[tokio::test]
@@ -188,7 +235,7 @@ async fn a_name_is_freed_six_years_after_its_holder_stops_using_privatecrates() 
     let discover_at = |now| {
         h.state
             .tenants
-            .discover(&h.state.gh, &h.state.blobs, records, now)
+            .discover(&h.state.gh, &h.state.blobs, records, now, &Scope::All)
     };
     let left_at = datetime!(2026-03-10 12:00 UTC);
     discover_at(left_at - time::Duration::days(1))
@@ -301,7 +348,8 @@ async fn a_discovery_started_during_another_records_the_later_state() {
         &h.state.gh,
         &h.state.blobs,
         &records,
-        OffsetDateTime::now_utc()
+        OffsetDateTime::now_utc(),
+        &Scope::All
     ));
     // One poll takes the second discovery as far as it goes without waiting: to its first read of the records,
     // unless it waits for the first discovery to end.
@@ -527,6 +575,7 @@ async fn while_the_records_are_unreachable_discovery_fails_and_no_name_changes_h
             &h.state.blobs,
             &Unreachable,
             OffsetDateTime::now_utc(),
+            &Scope::All,
         )
         .await;
     assert!(
@@ -550,6 +599,7 @@ async fn while_the_records_are_unreachable_discovery_fails_and_no_name_changes_h
             &h.state.blobs,
             &Unreachable,
             OffsetDateTime::now_utc(),
+            &Scope::All,
         )
         .await;
     assert!(matches!(failed, Err(DiscoveryError::Records { .. })));
