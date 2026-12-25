@@ -13,7 +13,7 @@ use axum::{
     body::{Body, Bytes},
     error_handling::HandleErrorLayer,
     extract::Request,
-    http::{Extensions, HeaderMap, HeaderValue, StatusCode, Version, header},
+    http::{Extensions, HeaderMap, HeaderValue, StatusCode, Uri, Version, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::Route,
@@ -25,7 +25,11 @@ use tower::{
 };
 use tower_http::compression::{CompressionLayer, Predicate, predicate::DefaultPredicate};
 
-use crate::error::ApiError;
+use crate::{
+    config::{HostKind, host_kind},
+    error::ApiError,
+    routes,
+};
 
 /// Requests in flight at once; past this, more are answered 503 with `Retry-After` rather than queued.
 const MAX_CONCURRENT_REQUESTS: usize = 512;
@@ -61,6 +65,28 @@ pub(crate) fn layer(
         // semaphore makes the limit the server's, where `concurrency_limit` would make one per application.
         .layer(GlobalConcurrencyLimitLayer::new(MAX_CONCURRENT_REQUESTS))
         .layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(may_compress)))
+}
+
+/// The share of requests in flight a request counts against, inside the server's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Share {
+    /// One organisation's registry, by the slug its host names. A slug with no registry has a share of its own too.
+    Registry(String),
+    /// GitHub's and Stripe's webhook deliveries.
+    Webhooks,
+    /// The website, the account API, and every host no registry answers.
+    Site,
+}
+
+/// The share a request counts against: its host classified as the router classifies it, so a request counts
+/// against the registry that serves it.
+fn share(headers: &HeaderMap, uri: &Uri, base_domain: &str) -> Share {
+    let host = routes::request_host(headers, uri).unwrap_or_default();
+    match host_kind(base_domain, &host) {
+        HostKind::Tenant(slug) => Share::Registry(slug.to_owned()),
+        HostKind::Apex if uri.path().starts_with("/webhooks/") => Share::Webhooks,
+        HostKind::Apex | HostKind::Www | HostKind::Unknown => Share::Site,
+    }
 }
 
 /// The errors of tower's load shedding and deadline, the only ones the stack's services return.
@@ -327,6 +353,100 @@ mod tests {
 
         let response = app().oneshot(request("identity")).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn each_request_counts_against_the_share_of_the_host_that_serves_it() {
+        let registry = |slug: &str| Share::Registry(slug.to_owned());
+        let cases = [
+            // (base domain, Host, path, share)
+            (
+                "privatecrates.dev",
+                "acme.privatecrates.dev",
+                "/index/config.json",
+                registry("acme"),
+            ),
+            (
+                "privatecrates.dev",
+                "ACME.PrivateCrates.dev",
+                "/index/config.json",
+                registry("acme"),
+            ),
+            // A slug with no registry is answered behind its own share.
+            (
+                "privatecrates.dev",
+                "nosuchorg.privatecrates.dev",
+                "/",
+                registry("nosuchorg"),
+            ),
+            (
+                "privatecrates.dev",
+                "acme.privatecrates.dev",
+                "/webhooks/github",
+                registry("acme"),
+            ),
+            (
+                "localhost:8080",
+                "acme.localhost:8080",
+                "/index/config.json",
+                registry("acme"),
+            ),
+            // A port the base domain lacks names no registry: the router answers it 404.
+            (
+                "privatecrates.dev",
+                "acme.privatecrates.dev:8443",
+                "/",
+                Share::Site,
+            ),
+            (
+                "privatecrates.dev",
+                "privatecrates.dev",
+                "/webhooks/github",
+                Share::Webhooks,
+            ),
+            (
+                "privatecrates.dev",
+                "PrivateCrates.dev",
+                "/webhooks/stripe",
+                Share::Webhooks,
+            ),
+            (
+                "privatecrates.dev",
+                "privatecrates.dev",
+                "/api/session",
+                Share::Site,
+            ),
+            ("privatecrates.dev", "privatecrates.dev", "/", Share::Site),
+            (
+                "privatecrates.dev",
+                "www.privatecrates.dev",
+                "/webhooks/github",
+                Share::Site,
+            ),
+            (
+                "privatecrates.dev",
+                "a.b.privatecrates.dev",
+                "/",
+                Share::Site,
+            ),
+            ("privatecrates.dev", "example.com", "/", Share::Site),
+        ];
+        for (base_domain, host, path, expected) in cases {
+            let headers = HeaderMap::from_iter([(header::HOST, HeaderValue::from_static(host))]);
+            let uri = Uri::from_static(path);
+            assert_eq!(share(&headers, &uri, base_domain), expected, "{host}{path}");
+        }
+        // No Host header: an HTTP/2 request's authority names the host.
+        let uri = Uri::from_static("https://acme.privatecrates.dev/index/config.json");
+        assert_eq!(
+            share(&HeaderMap::new(), &uri, "privatecrates.dev"),
+            registry("acme")
+        );
+        let uri = Uri::from_static("/");
+        assert_eq!(
+            share(&HeaderMap::new(), &uri, "privatecrates.dev"),
+            Share::Site
+        );
     }
 
     #[test]
