@@ -27,7 +27,8 @@ use crate::{
 pub(crate) const MAX_PER_REGISTRY: usize = 256;
 /// Webhook deliveries in flight at once. GitHub and Stripe retry a refused delivery, and none has a long body.
 pub(crate) const MAX_WEBHOOKS: usize = 32;
-/// Shares remembered at once, each a registry's slug (named or not) or the webhooks'.
+/// Shares remembered at once, each a registry's slug (named or not) or the webhooks'. Past it, a share may go
+/// unenforced (see [`Shares::semaphores`]); the server's limit still holds.
 const MAX_SHARES: u64 = 10_000;
 /// How long a share no request has touched is remembered.
 pub(crate) const SHARE_IDLE: Duration = Duration::from_secs(600);
@@ -60,8 +61,12 @@ fn share(headers: &HeaderMap, uri: &Uri, base_domain: &str) -> Share {
 #[derive(Clone)]
 pub(crate) struct Shares {
     base_domain: Arc<str>,
-    /// A request's permit owns an `Arc` of its semaphore, so evicting a share with requests in flight frees nothing
-    /// early and leaks nothing: their permits return to the evicted semaphore as they end.
+    /// A request's permit owns an `Arc` of its semaphore, so evicting a share leaks nothing: its permits return to
+    /// the evicted semaphore as they end. A share is held only while its entry is: after eviction, the next request
+    /// starts a fresh semaphore beside the old one, and a key the full cache refuses to admit gets a semaphore per
+    /// request. Either loosens that one share, never the server's limit, which bounds every request whatever its
+    /// share. A share in use is touched by each of its requests, so idle expiry never takes it; only a full cache
+    /// can.
     semaphores: Cache<Share, Arc<Semaphore>>,
 }
 
