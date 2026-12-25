@@ -996,7 +996,7 @@ async fn other_github_tokens_are_checked_per_repository() {
 }
 
 #[tokio::test]
-async fn reading_the_storage_repository_alone_does_not_make_a_registry_user() {
+async fn who_counts_as_a_registry_user() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");
     h.publish_from_ci(
@@ -1005,21 +1005,25 @@ async fn reading_the_storage_repository_alone_does_not_make_a_registry_user() {
         &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
     )
     .await;
-    let nothing = h.fake.add_user("bob", "ghp_", &[]);
-    let storage = h
-        .fake
-        .add_user("carol", "ghp_", &[(h.org.storage_repo, false)]);
-    let owning = h.fake.add_user("alice", "ghp_", &[(repo, false)]);
-    let refused = h.get("/index/config.json", Some(&nothing)).await.status();
-    assert_ne!(refused, 200);
-    assert_eq!(
-        h.get("/index/config.json", Some(&storage)).await.status(),
-        refused
-    );
-    assert_eq!(
-        h.get("/index/config.json", Some(&owning)).await.status(),
-        200
-    );
+    let no_crate = h.repo("new-service");
+    let storage = h.org.storage_repo;
+    // (prefix, repositories it reads, config.json's status). An App user lists what the reader App sees, so any
+    // repository there but the storage repository counts; another GitHub token counts only by a crate's owning
+    // repository, so it cannot make the first publish from a repository that owns none.
+    let cases: [(&str, &[(u64, bool)], u16); 7] = [
+        ("ghp_", &[], 403),
+        ("ghp_", &[(storage, false)], 403),
+        ("ghp_", &[(no_crate, true)], 403),
+        ("ghp_", &[(repo, false)], 200),
+        ("ghu_", &[(storage, false)], 403),
+        ("ghu_", &[(no_crate, false)], 200),
+        ("ghu_", &[(storage, true), (repo, false)], 200),
+    ];
+    for (i, (prefix, reads, want)) in cases.into_iter().enumerate() {
+        let token = h.fake.add_user(&format!("user{i}"), prefix, reads);
+        let status = h.get("/index/config.json", Some(&token)).await.status();
+        assert_eq!(status, want, "case {i}: {prefix} reading {reads:?}");
+    }
 }
 
 #[tokio::test]
