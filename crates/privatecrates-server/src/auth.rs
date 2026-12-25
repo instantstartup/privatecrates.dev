@@ -124,7 +124,8 @@ pub struct PermissionCache {
     logins: moka::future::Cache<[u8; 32], Cached<(u64, String)>>,
     /// (token hash, reader installation) → whether the user is an owner of the organisation (SPEC §6.2).
     org_admins: moka::future::Cache<UserKey, Cached<bool>>,
-    /// Reader installation → the repositories in it, to tell when an owning repository was deleted (SPEC §6.2).
+    /// Reader installation → the repositories in it: an owning repository counts only while it is among them, so
+    /// not deleted, moved to another account or left out of the installation (SPEC §6.2).
     live_repos: moka::future::Cache<u64, Arc<HashSet<u64>>>,
     /// Whether the actor of a workflow run can create releases in a repository (SPEC §6.4).
     actors: moka::future::Cache<ActorKey, bool>,
