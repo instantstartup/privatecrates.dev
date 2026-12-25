@@ -418,7 +418,7 @@ impl Resolver<'_> {
                 let policy = self.tenant.settings.ci_read;
                 let actor_reads = match actor {
                     Some((login, actor_id))
-                        if policy == CiRead::SameAccess && *calling != repository_id =>
+                        if self.reads_by_actor(caller) && *calling != repository_id =>
                     {
                         Some(self.actor_can_read(repository_id, login, *actor_id).await?)
                     }
