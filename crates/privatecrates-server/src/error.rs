@@ -821,6 +821,20 @@ pub enum ApiError {
         source: GitHubError,
     },
 
+    /// A file in the storage repository past the most the server reads of one ([`GitHubError::TooLarge`]): the same
+    /// request meets the same file, so it is a 4xx, which Cargo and browsers do not retry.
+    #[error(
+        "a file in the organisation's storage repository is larger than the {max_bytes} bytes PrivateCrates reads, so \
+         this can't be answered; trying again won't help. An administrator of the organisation can remove or shrink \
+         the file"
+    )]
+    #[diagnostic(code(github::too_large))]
+    #[http_status(422)]
+    StorageFileTooLarge {
+        #[extension]
+        max_bytes: u64,
+    },
+
     /// GitHub refuses one of our Apps, or tenants are not discovered yet. Never says which App: that is for the
     /// log, not the caller.
     #[error("PrivateCrates can't reach GitHub with its App right now; try again in a few minutes")]
@@ -891,6 +905,7 @@ impl From<GitHubError> for ApiError {
                 seconds: retry_after,
                 retry_after: HeaderValue::from(retry_after),
             },
+            GitHubError::TooLarge { max_bytes } => Self::StorageFileTooLarge { max_bytes },
             source if source.is_unavailable() => Self::GitHubUnavailable {
                 seconds: GITHUB_UNAVAILABLE_RETRY_SECS,
                 retry_after: HeaderValue::from(GITHUB_UNAVAILABLE_RETRY_SECS),
@@ -1043,6 +1058,22 @@ mod tests {
         let response = down.into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+    }
+
+    #[test]
+    fn a_storage_file_too_large_is_not_retryable() {
+        let too_large = ApiError::from(GitHubError::TooLarge { max_bytes: 5 });
+        assert!(matches!(
+            too_large,
+            ApiError::StorageFileTooLarge { max_bytes: 5 }
+        ));
+        assert_eq!(
+            too_large.code().map(|c| c.to_string()).as_deref(),
+            Some("github::too_large")
+        );
+        let response = too_large.into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(response.headers().get(header::RETRY_AFTER).is_none());
     }
 
     #[test]
