@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     error::ApiError,
     github::{AppKind, CollaboratorPermission, GitHub, GitHubError, RepoRef},
-    new_tokens::NewTokens,
+    new_tokens::{Answer, NewTokens},
     oidc::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
     tenant::Tenant,
     token_bucket::TokenBucketConfig,
@@ -281,6 +281,15 @@ where
     }
 }
 
+/// What a lookup's cached outcome says of the token itself, for the known-token set.
+fn answer<T>(cached: &Result<T, CachedDenial>) -> Answer {
+    match cached {
+        Ok(_) => Answer::Accepted,
+        Err(CachedDenial::Unauthorized) => Answer::BadCredentials,
+        Err(CachedDenial::Sso(_)) => Answer::SsoRequired,
+    }
+}
+
 /// Converts a lookup error into either a cacheable denial or a transient error that must not be cached.
 fn denial(e: GitHubError) -> Result<CachedDenial, ApiError> {
     match e {
@@ -375,7 +384,7 @@ impl Resolver<'_> {
                     Ok(access) => Ok(access),
                     Err(e) => Err(denial(e)?),
                 };
-                self.cache.new_tokens.checked(key.0, cached.is_ok()).await;
+                self.cache.new_tokens.checked(key.0, answer(&cached)).await;
                 Ok::<_, ApiError>(cached)
             })
             .await
@@ -404,7 +413,7 @@ impl Resolver<'_> {
                     Ok(repo) => Ok(repo.map(|r| r.permissions.is_some_and(|p| p.push || p.admin))),
                     Err(e) => Err(denial(e)?),
                 };
-                self.cache.new_tokens.checked(hash, cached.is_ok()).await;
+                self.cache.new_tokens.checked(hash, answer(&cached)).await;
                 Ok::<_, ApiError>(cached)
             })
             .await

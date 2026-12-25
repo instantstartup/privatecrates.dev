@@ -1,4 +1,4 @@
-//! A token bucket: a burst, then a steady rate. One bucket for the whole server, read by a clock a test can pause.
+//! A token bucket: a burst, then a steady rate, read by a clock a test can pause.
 
 use std::{
     sync::{Mutex, PoisonError},

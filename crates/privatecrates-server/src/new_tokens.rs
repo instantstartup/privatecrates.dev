@@ -14,6 +14,16 @@ const KNOWN_TTL: Duration = Duration::from_secs(8 * 60 * 60);
 /// How long an organisation's share is kept unused: long past the time it takes to refill, so one dropped was full.
 const SHARE_IDLE: Duration = Duration::from_secs(10 * 60);
 
+/// What GitHub answered a check of a token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Accepted,
+    /// The token is revoked, expired or made up.
+    BadCredentials,
+    /// The token is good, but not yet SSO-authorised for the organisation asked about.
+    SsoRequired,
+}
+
 pub struct NewTokens {
     /// Hashes of the tokens GitHub accepted within [`KNOWN_TTL`].
     known: moka::future::Cache<[u8; 32], ()>,
@@ -41,12 +51,14 @@ impl NewTokens {
         }
     }
 
-    /// Records GitHub's answer to a check of the token with this hash: accepted, it is known; refused (revoked or
-    /// expired), it is new again.
-    pub async fn checked(&self, hash: [u8; 32], accepted: bool) {
-        match accepted {
-            true => self.known.insert(hash, ()).await,
-            false => self.known.invalidate(&hash).await,
+    /// Records GitHub's answer to a check of the token with this hash: accepted, it is known; a bad credential, it is
+    /// new again. An SSO refusal leaves it as it was: GitHub took the token, which is only not yet authorised for one
+    /// organisation, and is still good wherever else it was accepted.
+    pub async fn checked(&self, hash: [u8; 32], answer: Answer) {
+        match answer {
+            Answer::Accepted => self.known.insert(hash, ()).await,
+            Answer::BadCredentials => self.known.invalidate(&hash).await,
+            Answer::SsoRequired => {}
         }
     }
 
@@ -107,7 +119,7 @@ mod tests {
     async fn a_known_tokens_rechecks_take_nothing_from_either_bucket() {
         let tokens = NewTokens::new(ONE, ONE);
         let (known, new, newer) = ([1; 32], [2; 32], [3; 32]);
-        tokens.checked(known, true).await;
+        tokens.checked(known, Answer::Accepted).await;
         for _ in 0..10 {
             assert_eq!(tokens.admit(&known, 1).await, Ok(()));
         }
@@ -115,8 +127,23 @@ mod tests {
         assert_eq!(tokens.admit(&new, 1).await, Ok(()));
         assert!(tokens.admit(&newer, 2).await.is_err());
         // Refused by GitHub since, it is new again and waits like any other.
-        tokens.checked(known, false).await;
+        tokens.checked(known, Answer::BadCredentials).await;
         assert!(tokens.admit(&known, 1).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_sso_refusal_leaves_a_known_token_known_and_a_new_one_new() {
+        let tokens = NewTokens::new(ONE, ONE);
+        let (known, new) = ([1; 32], [2; 32]);
+        tokens.checked(known, Answer::Accepted).await;
+        tokens.checked(known, Answer::SsoRequired).await;
+        tokens.checked(new, Answer::SsoRequired).await;
+        for _ in 0..10 {
+            assert_eq!(tokens.admit(&known, 1).await, Ok(()));
+        }
+        // The new token takes the one token there is: SSO did not make it known.
+        assert_eq!(tokens.admit(&new, 1).await, Ok(()));
+        assert!(tokens.admit(&new, 1).await.is_err());
     }
 
     #[tokio::test]
