@@ -440,10 +440,13 @@ secrets must never be logged, committed or shared).
 | `READER_APP_SLUG` | no | `privatecrates-dev-reader` | `privatecrates-reader` | Conversion `slug`; builds `https://github.com/apps/{slug}/installations/new`. |
 | `READER_APP_CLIENT_ID` | no | conversion `client_id` | conversion `client_id` | Web sign-in and the credential provider's device flow. |
 | `READER_APP_CLIENT_SECRET` | **yes** | conversion `client_secret` | conversion `client_secret` | Web sign-in code exchange. |
-| `READER_APP_PRIVATE_KEY` | **yes** | conversion `pem` | conversion `pem` | PEM, multi-line; App JWTs. |
+| `READER_APP_PRIVATE_KEY` | **yes** | conversion `pem` | conversion `pem` | PEM, multi-line; signs the App's JWTs. For local development; or set `READER_APP_KMS_KEY` instead, never both. |
+| `READER_APP_KMS_KEY` | no | key version name | key version name | In place of `READER_APP_PRIVATE_KEY`: the Cloud KMS key version that signs the App's JWTs, `projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N`. The server never holds the private key. |
 | `STORAGE_APP_ID` | no | conversion `id` | conversion `id` | Storage App ID. |
 | `STORAGE_APP_SLUG` | no | `privatecrates-dev-storage` | `privatecrates-storage` | Conversion `slug`; install link in onboarding. |
-| `STORAGE_APP_PRIVATE_KEY` | **yes** | conversion `pem` | conversion `pem` | PEM, multi-line; App JWTs. |
+| `STORAGE_APP_PRIVATE_KEY` | **yes** | conversion `pem` | conversion `pem` | PEM, multi-line; signs the App's JWTs. For local development; or set `STORAGE_APP_KMS_KEY` instead, never both. |
+| `STORAGE_APP_KMS_KEY` | no | key version name | key version name | In place of `STORAGE_APP_PRIVATE_KEY`, as `READER_APP_KMS_KEY`. |
+| `KMS_CREDENTIALS` | **yes** | service account JSON key | service account JSON key | Required when either `*_APP_KMS_KEY` is set. The key of a service account granted only `roles/cloudkms.signer` on the Apps' keys: it can ask KMS to sign with them, never read them. |
 | `STRIPE_SECRET_KEY` | **yes** | `sk_test_…` / `rk_test_…` | `sk_live_…` / `rk_live_…` | Stripe API key (§5). |
 | `STRIPE_WEBHOOK_SECRET` | **yes** | `whsec_…` (test endpoint) | `whsec_…` (live endpoint) | From `stripe-setup.sh`. |
 | `STRIPE_PRICE_ID` | no | `price_…` (test) | `price_…` (live) | From `stripe-setup.sh`. |
@@ -457,6 +460,7 @@ Leave these unset (the defaults are right for both environments):
 | `PUBLIC_SCHEME` | `https` | `http` only for local testing. |
 | `GITHUB_API_URL`, `GITHUB_WEB_URL` | `https://api.github.com`, `https://github.com` | Tests point these at a fake. |
 | `STRIPE_API_URL` | Stripe's API | Tests point this at a fake. |
+| `KMS_API_URL` | `https://cloudkms.googleapis.com` | Tests point this at a fake. |
 | `PREVIEW` | `true` | The preview (docs/preview.md): free for everyone, billing off whatever Stripe configuration is set. Dev sets `false`, billing on a Stripe sandbox (§5.1); production keeps `true` until general availability. |
 | `NEW_REGISTRIES_PAUSED` | `false` | `true` stops new registries being set up: the settings step (the account page and `cargo privatecrates setup --slug`) answers `account::new_registries_paused`, and the setup page says new registries are paused. Existing registries are unaffected: they keep serving, publishing, and their admins keep the account page. Turn it on with `railway variable set -e $E -s $S NEW_REGISTRIES_PAUSED=true`, which redeploys; `false` turns it off the same way. |
 | `TELEMETRY_CONFIG` | built in | A YAML file for apollo-opentelemetry that replaces the built-in configuration (`crates/privatecrates-server/src/telemetry.yaml`: JSON logs to standard output, at most 20 a second). Use it to export logs, spans and metrics over OTLP. |
@@ -709,8 +713,8 @@ Until the first discovery succeeds, `/healthz` answers 503 with one line saying 
 | --- | --- | --- |
 | `ok` (200) | Tenants discovered | Nothing |
 | `discovering tenants` | The first discovery has not finished | Wait |
-| `GitHub refused the Reader App` | GitHub answered 401 to the Reader App's JWT | Check `READER_APP_ID` and `READER_APP_PRIVATE_KEY` |
-| `GitHub refused the Storage App` | GitHub answered 401 to the Storage App's JWT | Check `STORAGE_APP_ID` and `STORAGE_APP_PRIVATE_KEY` |
+| `GitHub refused the Reader App` | GitHub answered 401 to the Reader App's JWT | Check `READER_APP_ID` and `READER_APP_PRIVATE_KEY` (or `READER_APP_KMS_KEY`) |
+| `GitHub refused the Storage App` | GitHub answered 401 to the Storage App's JWT | Check `STORAGE_APP_ID` and `STORAGE_APP_PRIVATE_KEY` (or `STORAGE_APP_KMS_KEY`) |
 | `tenant discovery failed; see the log` | GitHub did not answer in time, limited our rate, or answered with an error | Read the `tenant discovery failed; retrying` line in the log for which; once GitHub answers, it recovers by itself |
 
 The log says the same at `error` level, with the App's id and the variables to check, never their values. A deploy
