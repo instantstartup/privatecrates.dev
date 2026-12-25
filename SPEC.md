@@ -517,11 +517,11 @@ crates' repositories, could write to all of them. So there are two:
 
 A developer's `ghu_` token comes from the reader App, so on GitHub it can list repository metadata and nothing more.
 The registry accepts it as that developer's credential: it reads every crate the developer can read, yanks where
-they have push, and publishes where the crate allows manual publishing (§6.4). It expires after 8 hours, and the
-refresh token the credential provider keeps renews it. Signing out everywhere on the account page has GitHub revoke
-the developer's authorisation of the reader App, refresh tokens included, and the `github_app_authorization` webhook
-(§7) drops their cached access; access removed on GitHub ends it the same way, or at the latest when the cache
-period ends (§8).
+they have push, and publishes where the crate allows manual publishing and they have push (§3.4). It expires after
+8 hours, and the refresh token the credential provider keeps renews it. Signing out everywhere on the account page
+has GitHub revoke the developer's authorisation of the reader App, refresh tokens included, and the
+`github_app_authorization` webhook (§7) drops their cached access; access removed on GitHub ends it the same way, or
+at the latest when the cache period ends (§8).
 
 ### 6.2 Owning repository
 
@@ -792,7 +792,7 @@ Threats this design has to survive, and how:
 
 | Threat | Outcome |
 |---|---|
-| A developer's `ghu_` token is stolen | On GitHub, the thief can list repository metadata. Through the registry it is the developer's credential: for up to 8 hours it reads every crate that developer can read, yanks where they have push, and publishes where the crate allows manual publishing; the refresh token, if taken too, renews it. Signing out everywhere ends it within seconds; access removed on GitHub ends it within the cache period (§6.1). |
+| A developer's `ghu_` token is stolen | On GitHub, the thief can list repository metadata. Through the registry it is the developer's credential: for up to 8 hours it reads every crate that developer can read, yanks where they have push, and publishes where the crate allows manual publishing and they have push; the refresh token, if taken too, renews it. Signing out everywhere ends it within seconds; access removed on GitHub ends it within the cache period (§6.1). |
 | A `pcr_` token is stolen | The thief can read the tenant's crates for under an hour. |
 | The storage App key is stolen, or the service is compromised | Published bytes cannot be changed (immutable releases). A malicious new version has no valid provenance, and a changed owners file or rewritten index line is not an App-authored append; the verifier reports all three. The exception is a crate that allows manual publishing: there, a forged version looks like a manual publish, which is why manual publishing is off by default and the verifier lists every manual publish for review. Deleting releases breaks downloads (availability) and is reported. |
 | GitHub itself is compromised | Out of scope: GitHub is the root of trust by design. |
