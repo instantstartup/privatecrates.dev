@@ -328,6 +328,36 @@ impl AppState {
     }
 }
 
+/// The session cookie's sealer: `SESSION_SECRET`'s, or `SESSION_KEY_WRAPPED`'s once one decrypt by `SESSION_KEY_KMS`
+/// over `http` gives it.
+async fn session_sealer(key: &SessionKey, http: &reqwest::Client) -> Result<Sealer, StartError> {
+    match key {
+        SessionKey::Secret(secret) => Ok(Sealer::new(secret)),
+        SessionKey::Wrapped {
+            ciphertext,
+            key,
+            kms,
+        } => {
+            let kms = Kms::new(http.clone(), kms.api.clone(), kms.credentials.clone());
+            let plaintext = kms
+                .decrypt(key, ciphertext, github::now_secs())
+                .await
+                .map_err(|source| StartError::SessionKey { source })?;
+            unwrapped_sealer(&plaintext)
+        }
+    }
+}
+
+/// The sealer for `SESSION_KEY_WRAPPED`'s plaintext, which is a 32-byte key.
+fn unwrapped_sealer(plaintext: &[u8]) -> Result<Sealer, StartError> {
+    if plaintext.len() != 32 {
+        return Err(StartError::SessionKeyLength {
+            len: plaintext.len(),
+        });
+    }
+    Ok(Sealer::new(plaintext))
+}
+
 /// A fixed-window limit on publishes per token (SPEC §10.2).
 pub struct PublishLimiter {
     per_minute: u32,
@@ -617,36 +647,6 @@ mod route_tests {
         );
         assert_eq!(route("/pricing"), "/{page}");
     }
-}
-
-/// The session cookie's sealer: `SESSION_SECRET`'s, or `SESSION_KEY_WRAPPED`'s once one decrypt by `SESSION_KEY_KMS`
-/// over `http` gives it.
-async fn session_sealer(key: &SessionKey, http: &reqwest::Client) -> Result<Sealer, StartError> {
-    match key {
-        SessionKey::Secret(secret) => Ok(Sealer::new(secret)),
-        SessionKey::Wrapped {
-            ciphertext,
-            key,
-            kms,
-        } => {
-            let kms = Kms::new(http.clone(), kms.api.clone(), kms.credentials.clone());
-            let plaintext = kms
-                .decrypt(key, ciphertext, github::now_secs())
-                .await
-                .map_err(|source| StartError::SessionKey { source })?;
-            unwrapped_sealer(&plaintext)
-        }
-    }
-}
-
-/// The sealer for `SESSION_KEY_WRAPPED`'s plaintext, which is a 32-byte key.
-fn unwrapped_sealer(plaintext: &[u8]) -> Result<Sealer, StartError> {
-    if plaintext.len() != 32 {
-        return Err(StartError::SessionKeyLength {
-            len: plaintext.len(),
-        });
-    }
-    Ok(Sealer::new(plaintext))
 }
 
 #[cfg(test)]
