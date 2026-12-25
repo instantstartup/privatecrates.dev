@@ -154,6 +154,17 @@ mod tests {
 
     use super::*;
 
+    /// The edges of the rule the generated cases reached, so that a generator that stops drawing one fails.
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct Reached {
+        /// An Other refused with [`OTHER_WAITING_MAX`] waiting.
+        refused: bool,
+        /// A turn given while both a publish and an Other waited.
+        publish_ahead_of_other: bool,
+        /// The caller next in line dropped before its turn.
+        head_dropped: bool,
+    }
+
     #[derive(Clone, Copy)]
     struct Arrival {
         priority: Priority,
@@ -232,7 +243,7 @@ mod tests {
     /// Replays the log against the rule: each turn goes to the first waiting publish, or with none to the first
     /// waiting Other, at the first time both a full interval has passed since the last turn and someone waits; an
     /// Other is refused exactly when [`OTHER_WAITING_MAX`] already wait; a dropped caller has left its place.
-    fn check(log: &[(Instant, usize, Event)]) -> Result<(), String> {
+    fn check(log: &[(Instant, usize, Event)], reached: &mut Reached) -> Result<(), String> {
         let (mut publish, mut other) = (VecDeque::new(), VecDeque::new());
         let mut last_turn: Option<Instant> = None;
         // Since when someone has waited without a break.
@@ -263,8 +274,9 @@ mod tests {
                         other.len()
                     ));
                 }
-                Event::Refused => {}
+                Event::Refused => reached.refused = true,
                 Event::Granted => {
+                    reached.publish_ahead_of_other |= !publish.is_empty() && !other.is_empty();
                     let queue = if publish.is_empty() {
                         &mut other
                     } else {
@@ -284,6 +296,8 @@ mod tests {
                     last_turn = Some(at);
                 }
                 Event::Cancelled => {
+                    reached.head_dropped |= publish.front() == Some(&caller)
+                        || (publish.is_empty() && other.front() == Some(&caller));
                     let before = publish.len() + other.len();
                     publish.retain(|&waiter| waiter != caller);
                     other.retain(|&waiter| waiter != caller);
@@ -302,12 +316,22 @@ mod tests {
     /// A seeded loop rather than proptest: the server builds no proptest, and each case runs on the paused clock.
     #[tokio::test(start_paused = true)]
     async fn turns_are_one_interval_apart_and_publish_goes_first() {
+        let mut reached = Reached::default();
         for seed in 0..200 {
             let arrivals = arrivals(seed);
             let log = run(&arrivals).await;
-            if let Err(e) = check(&log) {
+            if let Err(e) = check(&log, &mut reached) {
                 panic!("seed {seed}: {e}");
             }
         }
+        assert_eq!(
+            reached,
+            Reached {
+                refused: true,
+                publish_ahead_of_other: true,
+                head_dropped: true
+            },
+            "the cases drew every edge of the rule"
+        );
     }
 }
