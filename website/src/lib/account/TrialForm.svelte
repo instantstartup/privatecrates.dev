@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { api, ApiError, type Onboarding } from '$lib/api';
+	import { api, type ApiError, toApiError, type Onboarding } from '$lib/api';
 	import { TRIAL_MONTHS } from '$lib/site';
 	import BillingEmailField, { aboutBillingEmail, missingBillingEmail } from './BillingEmailField.svelte';
 	import ErrorNotice from './ErrorNotice.svelte';
@@ -45,7 +45,7 @@
 				await (purpose === 'trial' ? api.trial(org, email.trim()) : api.billingEmail(org, email.trim()))
 			);
 		} catch (e) {
-			error = e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
+			error = toApiError(e);
 		} finally {
 			starting = false;
 		}

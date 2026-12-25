@@ -82,9 +82,10 @@ What the walks found, one line each, with the code or page that shows it; each i
     unparseable, the registry stops being served, and the admin learns why only by opening the account page, whose
     settings step names the file and what to fix (`settings_problem`). Nothing reaches them before that; developers
     meet `auth::no_access` meanwhile. Pushing the fix brings the registry back at once.
-14. **The registry view's immutable-releases prompt can vanish without a word.** When loading the organisation's
-    steps fails, the "Before your first publish" card is simply not shown (`load` in `RegistryNextSteps.svelte`). The
-    first publish's `publish::immutable_releases_disabled` still says where the setting is and to publish again.
+14. **Resolved: the registry view's immutable-releases prompt could vanish without a word.** When loading the
+    organisation's steps fails, the registry view now says its next steps could not be loaded, with the error and a
+    "Try again" button (`load` in `RegistryNextSteps.svelte`). The first publish's
+    `publish::immutable_releases_disabled` still says where the setting is and to publish again.
 
 ## 1. A visitor
 

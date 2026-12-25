@@ -230,6 +230,11 @@ export class ApiError extends Error {
 	}
 }
 
+/** What a failed call threw, as an ApiError: one already is, anything else becomes a status-0 error with its text. */
+export function toApiError(e: unknown): ApiError {
+	return e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
+}
+
 type Fetch = typeof fetch;
 
 let transport: Promise<Fetch> | undefined;

@@ -2,7 +2,8 @@
 	import { untrack } from 'svelte';
 	import {
 		api,
-		ApiError,
+		type ApiError,
+		toApiError,
 		hasSubscription,
 		planOf,
 		priceOf,
@@ -218,10 +219,6 @@
 	let busy = $state<'checkout' | null>(null);
 	let planError = $state<ApiError | null>(null);
 	let planErrorTitle = $state('');
-
-	function toApiError(e: unknown): ApiError {
-		return e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
-	}
 
 	function saved(created: Onboarding) {
 		onchange(created);

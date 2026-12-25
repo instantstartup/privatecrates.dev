@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { api, ApiError, type Onboarding, type Terms } from '$lib/api';
+	import { api, type ApiError, toApiError, type Onboarding, type Terms } from '$lib/api';
 	import { TRIAL_MONTHS } from '$lib/site';
 	import BillingEmailField, { aboutBillingEmail, missingBillingEmail } from './BillingEmailField.svelte';
 	import ErrorNotice from './ErrorNotice.svelte';
@@ -109,7 +109,7 @@
 				)
 			);
 		} catch (e) {
-			error = e instanceof ApiError ? e : new ApiError(0, [{ detail: String(e) }]);
+			error = toApiError(e);
 		} finally {
 			saving = false;
 		}
