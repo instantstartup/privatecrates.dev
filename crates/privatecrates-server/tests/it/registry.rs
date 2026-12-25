@@ -1,8 +1,9 @@
 //! The registry's behaviour over HTTP, against a fake GitHub.
 
-use crate::common::{COMMIT, Crate, Harness, error_detail};
+use crate::common::{COMMIT, Crate, Harness, REGISTRY_TOKEN_SECRET, error_code, error_detail};
 use privatecrates_common::audience;
-use serde_json::Value;
+use privatecrates_testkit::FakeGitHub;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn config_json_needs_a_token_and_access() {
@@ -957,6 +958,381 @@ async fn ci_reads_with_an_exchanged_token() {
         .await
         .unwrap();
     assert_eq!(response.status(), 401);
+}
+
+/// Exchanges an Actions OIDC token with these claims for a registry token.
+async fn exchange(h: &Harness, claims: &Value) -> reqwest::Response {
+    let oidc = h.fake.oidc_token(&audience::read(&h.base()), claims);
+    h.client
+        .post(h.url("/api/v1/oidc/exchange"))
+        .header("Authorization", format!("Bearer {oidc}"))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn oidc_exchange_refuses_pull_request_target() {
+    let h = Harness::start().await;
+    let consumer = h.repo("website");
+    let mut claims = h
+        .fake
+        .actions_claims(&h.org, "acme/website", consumer, "ci.yml");
+    claims["event_name"] = "pull_request_target".into();
+    let response = exchange(&h, &claims).await;
+    assert_eq!(response.status(), 403);
+    let detail = error_detail(response).await;
+    assert!(detail.contains("pull_request_target"), "{detail}");
+
+    claims["event_name"] = "pull_request".into();
+    assert_eq!(exchange(&h, &claims).await.status(), 200);
+}
+
+/// story_engine 0.1.0, published from the repository that owns it, and another repository: (owning, other).
+async fn owning_and_other(h: &Harness) -> (u64, u64) {
+    let owning = h.repo("story-engine");
+    let other = h.repo("website");
+    h.publish_from_ci(
+        "acme/story-engine",
+        owning,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
+    (owning, other)
+}
+
+/// A person with `role` on a repository, or none, as a workflow run's actor: login and user ID.
+fn actor(h: &Harness, login: &str, role: Option<(u64, &str)>) -> (String, u64) {
+    let token = h.fake.add_user(login, "ghu_", &[]);
+    if let Some((repo, role)) = role {
+        h.fake.set_repo_role(&token, repo, role);
+    }
+    (login.to_owned(), h.fake.user_id(&token))
+}
+
+/// The registry token a workflow in `repository`, run by `actor`, exchanges its OIDC token for.
+async fn ci_token(
+    h: &Harness,
+    repository: &str,
+    repository_id: u64,
+    (login, id): &(String, u64),
+) -> String {
+    let claims = FakeGitHub::actions_claims_for(
+        &h.org,
+        repository,
+        repository_id,
+        "ci.yml",
+        (login, *id),
+        "push",
+    );
+    let response = exchange(h, &claims).await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    body["token"].as_str().unwrap().to_owned()
+}
+
+/// The statuses of reading story_engine's index file and downloading 0.1.0.
+async fn reads(h: &Harness, token: &str) -> (u16, u16) {
+    let index = h.get("/index/st/or/story_engine", Some(token)).await;
+    let download = h
+        .get("/api/v1/crates/story_engine/0.1.0/download", Some(token))
+        .await;
+    (index.status().as_u16(), download.status().as_u16())
+}
+
+fn permission_lookups(h: &Harness) -> usize {
+    h.fake
+        .calls()
+        .iter()
+        .filter(|c| c.contains("/collaborators/"))
+        .count()
+}
+
+#[tokio::test]
+async fn ci_same_access_reads_crates_its_actor_can_read() {
+    let h = Harness::start().await;
+    let (owning, other) = owning_and_other(&h).await;
+    for (login, role) in [
+        ("reader", "read"),
+        ("triager", "triage"),
+        ("admin", "admin"),
+    ] {
+        let actor = actor(&h, login, Some((owning, role)));
+        let token = ci_token(&h, "acme/website", other, &actor).await;
+        assert_eq!(reads(&h, &token).await, (200, 302), "{role}");
+    }
+}
+
+#[tokio::test]
+async fn ci_same_access_refuses_crates_its_actor_cannot_read() {
+    let h = Harness::start().await;
+    let (_, other) = owning_and_other(&h).await;
+    let actor = actor(&h, "outsider", Some((other, "write")));
+    let token = ci_token(&h, "acme/website", other, &actor).await;
+    assert_eq!(reads(&h, &token).await, (404, 404));
+}
+
+#[tokio::test]
+async fn ci_reads_its_own_repositorys_crates() {
+    let h = Harness::start().await;
+    let (owning, _) = owning_and_other(&h).await;
+    let actor = actor(&h, "bot-like", None);
+    let token = ci_token(&h, "acme/story-engine", owning, &actor).await;
+    h.fake.clear_calls();
+    assert_eq!(reads(&h, &token).await, (200, 302));
+    assert_eq!(permission_lookups(&h), 0);
+}
+
+#[tokio::test]
+async fn ci_organisation_reads_every_crate() {
+    let h = Harness::start().await;
+    let (_, other) = owning_and_other(&h).await;
+    h.fake.write_file(
+        h.org.storage_repo,
+        "privatecrates.toml",
+        "slug = \"acme\"\nci_read = \"organisation\"\n",
+    );
+    h.state.discover().await.unwrap();
+    let actor = actor(&h, "outsider", None);
+    let token = ci_token(&h, "acme/website", other, &actor).await;
+    assert_eq!(reads(&h, &token).await, (200, 302));
+}
+
+#[tokio::test]
+async fn registry_token_without_actor_reads_nothing_under_same_access() {
+    let h = Harness::start().await;
+    let (owning, other) = owning_and_other(&h).await;
+    // Its actor could read the crate, but a token issued before tokens carried the actor does not say who that is.
+    let reader = actor(&h, "reader", Some((owning, "read")));
+    assert_eq!(
+        reads(&h, &ci_token(&h, "acme/website", other, &reader).await).await,
+        (200, 302)
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let claims = json!({
+        "iss": "privatecrates",
+        "aud": "acme",
+        "sub": other.to_string(),
+        "org_id": h.org.id,
+        "scope": "read",
+        "iat": now,
+        "exp": now + 600,
+    });
+    let jwt = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(REGISTRY_TOKEN_SECRET).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reads(&h, &format!("pcr_{jwt}")).await, (404, 404));
+}
+
+#[tokio::test]
+async fn workflow_publish_refuses_a_dependency_its_actor_cannot_read() {
+    let h = Harness::start().await;
+    let (owning, other) = owning_and_other(&h).await;
+    let krate = Crate::new("website", "0.1.0", "acme/website").dep("story_engine", "^0.1", None);
+    let publish = async |krate: &Crate, (login, id): (&str, u64)| {
+        let claims = FakeGitHub::actions_claims_for(
+            &h.org,
+            "acme/website",
+            other,
+            "release.yml",
+            (login, id),
+            "push",
+        );
+        let token = h.fake.oidc_token(
+            &audience::publish(&h.base(), &krate.name, &krate.version, &krate.cksum()),
+            &claims,
+        );
+        h.publish(krate, &token).await
+    };
+
+    let outsider = h.fake.add_user("outsider", "ghu_", &[(other, true)]);
+    let unreadable = publish(&krate, ("outsider", h.fake.user_id(&outsider))).await;
+    assert_eq!(unreadable.status(), 400);
+    let unreadable: Value = unreadable.json().await.unwrap();
+    assert_eq!(
+        unreadable["errors"][0]["code"],
+        "publish::workflow_dependency_not_found"
+    );
+    // A crate that does not exist gets the same answer, so the refusal never says which it is.
+    let absent = Crate::new("website", "0.1.0", "acme/website").dep("no_such_crate", "^0.1", None);
+    let absent = publish(&absent, ("outsider", h.fake.user_id(&outsider))).await;
+    assert_eq!(absent.status(), 400);
+    let absent: Value = absent.json().await.unwrap();
+    assert_eq!(
+        absent,
+        serde_json::from_str::<Value>(
+            &unreadable
+                .to_string()
+                .replace("story_engine", "no_such_crate")
+        )
+        .unwrap()
+    );
+
+    let reader = h.fake.add_user("reader", "ghu_", &[(other, true)]);
+    h.fake.set_repo_role(&reader, owning, "read");
+    assert_eq!(
+        publish(&krate, ("reader", h.fake.user_id(&reader)))
+            .await
+            .status(),
+        200
+    );
+}
+
+/// Under `ci_read = "organisation"` a workflow reads every crate, so a missing dependency is only missing.
+#[tokio::test]
+async fn organisation_workflow_publish_of_a_missing_dependency_is_dependency_not_found() {
+    let h = Harness::start().await;
+    let (_, other) = owning_and_other(&h).await;
+    h.fake.write_file(
+        h.org.storage_repo,
+        "privatecrates.toml",
+        "slug = \"acme\"\nci_read = \"organisation\"\n",
+    );
+    h.state.discover().await.unwrap();
+    let outsider = h.fake.add_user("outsider", "ghu_", &[(other, true)]);
+    let krate = Crate::new("website", "0.1.0", "acme/website").dep("no_such_crate", "^0.1", None);
+    let claims = FakeGitHub::actions_claims_for(
+        &h.org,
+        "acme/website",
+        other,
+        "release.yml",
+        ("outsider", h.fake.user_id(&outsider)),
+        "push",
+    );
+    let token = h.fake.oidc_token(
+        &audience::publish(&h.base(), &krate.name, &krate.version, &krate.cksum()),
+        &claims,
+    );
+    let response = h.publish(&krate, &token).await;
+    assert_eq!(response.status(), 400);
+    assert_eq!(error_code(response).await, "publish::dependency_not_found");
+}
+
+/// A bot holds no repository role, so under same-access a run it starts reads only its own repository's crates.
+#[tokio::test]
+async fn a_bot_started_run_reads_only_its_own_repositorys_crates() {
+    let h = Harness::start().await;
+    let (owning, other) = owning_and_other(&h).await;
+    let bot = ("renovate[bot]".to_owned(), 29139614);
+    let elsewhere = ci_token(&h, "acme/website", other, &bot).await;
+    assert_eq!(reads(&h, &elsewhere).await, (404, 404));
+    let own = ci_token(&h, "acme/story-engine", owning, &bot).await;
+    assert_eq!(reads(&h, &own).await, (200, 302));
+}
+
+/// A bot listed in `publish_bots` publishes, but not with a dependency from a repository it cannot read.
+#[tokio::test]
+async fn a_listed_bots_publish_refuses_a_dependency_from_another_repository() {
+    let h = Harness::start().await;
+    let (_, other) = owning_and_other(&h).await;
+    h.publish_from_ci(
+        "acme/website",
+        other,
+        &Crate::new("website", "0.1.0", "acme/website"),
+    )
+    .await;
+    h.fake.write_file(
+        h.org.storage_repo,
+        "owners/website.toml",
+        &format!(
+            "repository_id = {other}\nrepository = \"acme/website\"\npublish_workflows = [\"release.yml\"]\n\
+             publish_bots = [\"release-please[bot]\"]\n"
+        ),
+    );
+    h.refresh().await;
+    let bot = ("release-please[bot]", 41898282);
+    let publish = async |krate: &Crate| {
+        let claims = FakeGitHub::actions_claims_for(
+            &h.org,
+            "acme/website",
+            other,
+            "release.yml",
+            bot,
+            "push",
+        );
+        let token = h.fake.oidc_token(
+            &audience::publish(&h.base(), &krate.name, &krate.version, &krate.cksum()),
+            &claims,
+        );
+        h.publish(krate, &token).await
+    };
+
+    let dependent =
+        Crate::new("website", "0.2.0", "acme/website").dep("story_engine", "^0.1", None);
+    let response = publish(&dependent).await;
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        error_code(response).await,
+        "publish::workflow_dependency_not_found"
+    );
+    let alone = Crate::new("website", "0.2.0", "acme/website");
+    assert_eq!(publish(&alone).await.status(), 200);
+}
+
+/// A workflow's reads ask GitHub about its actor once per repository and cache period, not once per request.
+#[tokio::test]
+async fn ci_same_access_asks_about_an_actor_once() {
+    let h = Harness::start().await;
+    let (owning, other) = owning_and_other(&h).await;
+    let actor = actor(&h, "reader", Some((owning, "read")));
+    let token = ci_token(&h, "acme/website", other, &actor).await;
+    h.fake.clear_calls();
+    assert_eq!(reads(&h, &token).await, (200, 302));
+    assert_eq!(permission_lookups(&h), 1);
+    let again = ci_token(&h, "acme/website", other, &actor).await;
+    assert_eq!(reads(&h, &again).await, (200, 302));
+    assert_eq!(reads(&h, &token).await, (200, 302));
+    assert_eq!(permission_lookups(&h), 1);
+}
+
+/// A workflow's search asks GitHub about its actor once per owning repository and cache period, not per crate or
+/// per search.
+#[tokio::test]
+async fn ci_search_asks_about_an_actor_once_per_repository() {
+    let h = Harness::start().await;
+    let calling = h.repo("website");
+    let reader = h.fake.add_user("reader", "ghu_", &[]);
+    let owned = [
+        ("story-engine", "story_engine"),
+        ("story-maps", "story_maps"),
+        ("story-tools", "story_tools"),
+    ];
+    for (repository, name) in owned {
+        let full = format!("acme/{repository}");
+        let id = h.repo(repository);
+        h.publish_from_ci(&full, id, &Crate::new(name, "0.1.0", &full))
+            .await;
+        h.fake.set_repo_role(&reader, id, "read");
+    }
+    let actor = ("reader".to_owned(), h.fake.user_id(&reader));
+    let token = ci_token(&h, "acme/website", calling, &actor).await;
+    let search = async || {
+        let response = h
+            .get("/api/v1/crates?q=story&per_page=10", Some(&token))
+            .await;
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        let names: Vec<String> = body["crates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_owned())
+            .collect();
+        for (_, name) in owned {
+            assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+        }
+    };
+    h.fake.clear_calls();
+    search().await;
+    assert_eq!(permission_lookups(&h), 3);
+    search().await;
+    assert_eq!(permission_lookups(&h), 3);
 }
 
 #[tokio::test]

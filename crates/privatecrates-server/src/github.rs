@@ -385,6 +385,28 @@ impl CollaboratorPermission {
     pub fn can_release(&self) -> bool {
         matches!(self.permission.as_str(), "write" | "admin")
     }
+
+    /// Whether the permission includes reading the repository: any role, Read and Triage included.
+    pub fn can_read(&self) -> bool {
+        matches!(self.permission.as_str(), "read" | "write" | "admin")
+    }
+}
+
+/// A repository as a request names it: by `owner/name`, or by ID, which a rename, or another repository taking the
+/// old name, does not change.
+#[derive(Debug, Clone, Copy)]
+pub enum RepoRef<'a> {
+    Name(&'a str),
+    Id(u64),
+}
+
+impl RepoRef<'_> {
+    fn path(self) -> String {
+        match self {
+            Self::Name(name) => format!("/repos/{name}"),
+            Self::Id(id) => format!("/repositories/{id}"),
+        }
+    }
 }
 
 /// A user access token from the web sign-in flow.
@@ -798,18 +820,18 @@ impl GitHub {
         Ok(count)
     }
 
-    /// A user's permission on a repository (`owner/name`), with an installation token that can read the
-    /// repository's metadata. `None` if they are not a collaborator, or there is no such user.
+    /// A user's permission on a repository, with an installation token that can read the repository's metadata.
+    /// `None` if they are not a collaborator, or there is no such user.
     pub async fn collaborator_permission(
         &self,
         token: &str,
-        repo: &str,
+        repo: RepoRef<'_>,
         username: &str,
     ) -> Result<Option<CollaboratorPermission>, GitHubError> {
         match json(
             self.request(
                 Method::GET,
-                &format!("/repos/{repo}/collaborators/{username}/permission"),
+                &format!("{}/collaborators/{username}/permission", repo.path()),
                 token,
             )
             .send_via(self)

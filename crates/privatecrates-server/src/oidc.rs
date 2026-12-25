@@ -210,11 +210,22 @@ pub struct RegistryClaims {
     pub scope: String,
     iat: u64,
     pub exp: u64,
+    /// The login and user ID of the account that started the workflow run. Absent from tokens issued before tokens
+    /// carried it.
+    #[serde(default)]
+    actor: Option<String>,
+    #[serde(default)]
+    actor_id: Option<u64>,
 }
 
 impl RegistryClaims {
     pub fn repository_id(&self) -> Option<u64> {
         self.sub.parse().ok()
+    }
+
+    /// The run's actor, login and user ID: `None` when the token names none.
+    pub fn actor(&self) -> Option<(&str, u64)> {
+        Some((self.actor.as_deref()?, self.actor_id?))
     }
 }
 
@@ -226,7 +237,14 @@ impl RegistryTokens {
         })
     }
 
-    pub fn issue(&self, slug: &str, org_id: u64, repository_id: u64) -> (String, u64) {
+    /// A token for a workflow run in `repository_id`, started by `actor` (login and user ID).
+    pub fn issue(
+        &self,
+        slug: &str,
+        org_id: u64,
+        repository_id: u64,
+        (actor, actor_id): (&str, u64),
+    ) -> (String, u64) {
         let now = now_secs();
         let exp = now + REGISTRY_TOKEN_TTL;
         let claims = RegistryClaims {
@@ -237,6 +255,8 @@ impl RegistryTokens {
             scope: "read".into(),
             iat: now,
             exp,
+            actor: Some(actor.into()),
+            actor_id: Some(actor_id),
         };
         let jwt = jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &self.encoding)
             .expect("HS256 signing cannot fail");
@@ -301,11 +321,12 @@ mod tests {
     #[test]
     fn registry_tokens_are_bound_to_their_tenant() {
         let tokens = RegistryTokens::new(&[1; 32]).unwrap();
-        let (token, _) = tokens.issue("acme", 100, 5);
+        let (token, _) = tokens.issue("acme", 100, 5, ("alice", 7));
         assert!(token.starts_with("pcr_"));
         let claims = tokens.verify(&token, "acme").unwrap();
         assert_eq!(claims.repository_id(), Some(5));
         assert_eq!(claims.org_id, 100);
+        assert_eq!(claims.actor(), Some(("alice", 7)));
         assert!(tokens.verify(&token, "other").is_none());
         assert!(
             RegistryTokens::new(&[2; 32])
@@ -314,5 +335,27 @@ mod tests {
                 .is_none()
         );
         assert!(tokens.verify(&token[4..], "acme").is_none());
+    }
+
+    #[test]
+    fn a_registry_token_without_an_actor_verifies_and_names_none() {
+        let tokens = RegistryTokens::new(&[1; 32]).unwrap();
+        let now = now_secs();
+        let claims = serde_json::json!({
+            "iss": REGISTRY_TOKEN_ISSUER,
+            "aud": "acme",
+            "sub": "5",
+            "org_id": 100,
+            "scope": "read",
+            "iat": now,
+            "exp": now + REGISTRY_TOKEN_TTL,
+        });
+        let jwt = jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &tokens.encoding)
+            .unwrap();
+        let claims = tokens
+            .verify(&format!("{REGISTRY_TOKEN_PREFIX}{jwt}"), "acme")
+            .unwrap();
+        assert_eq!(claims.repository_id(), Some(5));
+        assert_eq!(claims.actor(), None);
     }
 }

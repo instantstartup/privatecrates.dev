@@ -1801,6 +1801,10 @@ fn router(fake: FakeGitHub) -> Router {
             get(user_installation_repositories),
         )
         .route("/repositories/{id}", get(repository_by_id))
+        .route(
+            "/repositories/{id}/collaborators/{username}/permission",
+            get(collaborator_permission_by_id),
+        )
         .route("/repos/{owner}/{repo}", get(repository_by_name))
         .route("/repos/{owner}/{repo}/git/trees/{branch}", get(tree))
         .route("/repos/{owner}/{repo}/git/blobs/{sha}", get(blob))
@@ -2107,10 +2111,32 @@ async fn collaborator_permission(
     Path((owner, name, username)): Path<(String, String, String)>,
 ) -> Response {
     let w = fake.world();
-    let (repo, _) = match storage_access(&w, &headers, &owner, &name) {
-        Ok(found) => found,
-        Err(e) => return e,
-    };
+    match storage_access(&w, &headers, &owner, &name) {
+        Ok((repo, _)) => permission_json(&w, repo, &username),
+        Err(e) => e,
+    }
+}
+
+/// [`collaborator_permission`], the repository named by its ID.
+async fn collaborator_permission_by_id(
+    State(fake): State<FakeGitHub>,
+    headers: HeaderMap,
+    Path((id, username)): Path<(u64, String)>,
+) -> Response {
+    let w = fake.world();
+    if !w.repos.contains_key(&id) {
+        return error(StatusCode::NOT_FOUND, "Not Found");
+    }
+    match principal(&w, &headers) {
+        Ok(Principal::Installation(i)) if installation_repos(&w, i).contains(id) => {
+            permission_json(&w, id, &username)
+        }
+        Ok(_) => error(StatusCode::NOT_FOUND, "Not Found"),
+        Err(e) => e,
+    }
+}
+
+fn permission_json(w: &World, repo: u64, username: &str) -> Response {
     let Some(user) = w.users.values().find(|u| u.login == username) else {
         return error(StatusCode::NOT_FOUND, "Not Found");
     };
