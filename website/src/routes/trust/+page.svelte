@@ -118,8 +118,8 @@
 				itself keeps {storedSummary}; everything else it knows is on GitHub, or can be rebuilt from it.
 			</p>
 			<p>
-				Each record below is stored in a Postgres database in the same Railway project and region as the service
-				(europe-west4, the Netherlands), with Railway’s backups, and is never shared.
+				Each record below is stored in a Postgres database in the same Railway project and region as the
+				service (europe-west4, the Netherlands), with Railway’s backups, and is never shared.
 			</p>
 			{#each durableRecords as record (record.table)}
 				<h3>Stored: {record.title.toLowerCase()}</h3>

@@ -52,7 +52,10 @@ export function standingTables(sqlFiles) {
 
 /** A Markdown table row's cells, trimmed. */
 function cells(line) {
-	return line.split('|').slice(1, -1).map((cell) => cell.trim());
+	return line
+		.split('|')
+		.slice(1, -1)
+		.map((cell) => cell.trim());
 }
 
 /**
