@@ -495,7 +495,11 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
     let mut sorted: Vec<&String> = names.values().collect();
     sorted.sort();
     for name in sorted {
-        match state.crates_io.exists(name).await {
+        match state
+            .crates_io
+            .exists(name, crate::crates_io::Priority::Other)
+            .await
+        {
             Ok(true) => risks.push(Risk {
                 code: "name_clash",
                 krate: Some(name.clone()),
@@ -506,7 +510,7 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
                     .into(),
             }),
             Ok(false) => {}
-            // The dashboard still answers; the next report asks again.
+            // The dashboard still answers, without this name's clash; the next report asks again.
             Err(e) => log::warn!(error:% = crate::log_chain::LogChain(&e); "checking a name on crates.io failed"),
         }
     }
