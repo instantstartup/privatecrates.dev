@@ -582,9 +582,10 @@ audience, `{base_url}/publish/{name}/{version}/{sha256}`, must match the request
   `GET /repos/{owner}/{repo}/collaborators/{actor}/permission` with the reader App's installation token (metadata
   read is enough) and accepts `permission` `write` or `admin` only: GitHub reports Maintain as `write` and Triage as
   `read`. The response's `user.id` must equal the token's `actor_id`, so a login renamed since the run started
-  cannot stand for someone else. Not a collaborator (404) is a refusal. The answer is cached per (repository ID,
-  actor ID) for at most 60 seconds, and a refusal is `publish::actor_cannot_release`, naming the actor and the
-  repository;
+  cannot stand for someone else. Not a collaborator (404) is a refusal. The answer is cached per (reader installation,
+  repository ID, actor ID) for at most 60 seconds, as is the reading answer above; both are dropped when a webhook
+  changes that installation's permissions or the actor's (§7). A refusal is `publish::actor_cannot_release`, naming
+  the actor and the repository;
 - a bot (a login ending in `[bot]`, such as `release-please[bot]`) cannot hold a repository role, so it may publish
   only when listed in the owners file's `publish_bots`; the trigger rule still applies. A crate's first publish
   has no owners file yet, so it must be started by a person.
