@@ -4,28 +4,23 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
-    target-branch: dev
     schedule: { interval: weekly }
     groups:
       cargo: { patterns: ["*"], update-types: [minor, patch] }
   # The server is its own cargo workspace, which the root workspace excludes, with its own Cargo.lock.
   - package-ecosystem: cargo
     directory: /crates/privatecrates-server
-    target-branch: dev
     schedule: { interval: weekly }
     groups:
       server: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: npm
     directories: [/website, /status]
-    target-branch: dev
     schedule: { interval: weekly }
     groups:
       npm: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: github-actions
     directory: /
-    target-branch: dev
     schedule: { interval: weekly }
   - package-ecosystem: docker
     directory: /
-    target-branch: dev
     schedule: { interval: weekly }
