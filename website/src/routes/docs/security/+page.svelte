@@ -180,9 +180,8 @@
 <ul>
 	<li><strong>Tokens</strong> are never logged, never stored and never sent anywhere but GitHub’s API.</li>
 	<li>
-		<strong>Narrow tokens by default:</strong> developers hold reader App tokens (metadata read on GitHub; the
-		developer’s own access on the registry, for up to 8 hours); CI holds one-hour registry tokens with no GitHub
-		access at all.
+		<strong>Narrow tokens by default:</strong> developers hold reader App tokens (metadata read on GitHub; the developer’s
+		own access on the registry, for up to 8 hours); CI holds one-hour registry tokens with no GitHub access at all.
 	</li>
 	<li>
 		<strong>Secrets:</strong> both Apps’ private keys and the key that signs registry tokens are held as

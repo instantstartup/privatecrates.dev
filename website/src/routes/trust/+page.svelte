@@ -285,8 +285,9 @@
 					can turn immutable releases off.
 				</li>
 				<li>
-					<strong>Narrow tokens.</strong> Developers hold reader App tokens that read only metadata on GitHub
-					and act as the developer on the registry for up to 8 hours. CI holds one-hour registry tokens with no GitHub access at all.
+					<strong>Narrow tokens.</strong> Developers hold reader App tokens that read only metadata on GitHub and
+					act as the developer on the registry for up to 8 hours. CI holds one-hour registry tokens with no GitHub
+					access at all.
 				</li>
 			</ul>
 			<h3>Integrity</h3>
