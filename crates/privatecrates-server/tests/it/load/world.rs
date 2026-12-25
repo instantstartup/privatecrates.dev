@@ -143,7 +143,12 @@ pub fn seed(fake: &FakeGitHub, org: &Org, size: &Size) -> Vec<u64> {
         };
         let mut file = IndexFile::default();
         file.append(&line);
-        fake.write_file(org.storage_repo, &index_path(&name), &file.render());
+        fake.commit_as_storage_app(
+            org.storage_repo,
+            &index_path(&name),
+            &file.render(),
+            &format!("Publish {name} {VERSION}"),
+        );
         fake.write_file(org.storage_repo, &owner_path(&name), &owner);
         fake.add_release(
             org.storage_repo,

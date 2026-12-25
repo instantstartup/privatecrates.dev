@@ -51,6 +51,44 @@ fn header<'r>(response: &'r reqwest::Response, name: &str) -> &'r str {
     response.headers()[name].to_str().expect("a text header")
 }
 
+#[tokio::test]
+async fn a_files_newest_commit_and_its_blob_at_a_commit_are_answered() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let repo = org.storage_repo;
+    fake.commit_file(repo, "index/a", "zero\n", "Edit", Some("alice"));
+    fake.commit_as_storage_app(repo, "index/a", "one\n", "Publish a 1.0.0");
+    fake.write_file(repo, "owners/a.toml", "repository_id = 1\n");
+    // A merge changes the file, and the file's history leaves it out.
+    fake.merge_file(repo, "index/a", "two\n");
+    let app_commit = fake
+        .commits(repo)
+        .into_iter()
+        .find(|c| c.message == "Publish a 1.0.0")
+        .expect("the App's commit")
+        .sha;
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+
+    let newest = get_json(
+        &fake,
+        "/repos/acme/crates-store/commits?sha=main&path=index/a&per_page=1",
+        &token,
+    )
+    .await;
+    assert_eq!(newest.as_array().map(Vec::len), Some(1));
+    assert_eq!(newest[0]["sha"], app_commit.as_str());
+    assert_eq!(newest[0]["author"]["login"], crate::STORAGE_APP_LOGIN);
+    assert_eq!(newest[0]["commit"]["verification"]["verified"], true);
+
+    let contents = |at: &str| format!("/repos/acme/crates-store/contents/index/a{at}");
+    let then = get_json(&fake, &contents(&format!("?ref={app_commit}")), &token).await;
+    assert_eq!(then["sha"], crate::blob_sha("one\n").as_str());
+    let now = get_json(&fake, &contents(""), &token).await;
+    assert_eq!(now["sha"], crate::blob_sha("two\n").as_str());
+    let missing = "/repos/acme/crates-store/contents/index/b";
+    assert_eq!(get(&fake, missing, &token).await.status(), 404);
+}
+
 #[test]
 fn blob_shas_are_gits() {
     for (content, sha) in [

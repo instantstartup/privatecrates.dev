@@ -1301,6 +1301,54 @@ impl GitHub {
         Ok(self.commits_since(token, repo, branch, path, None).await?.0)
     }
 
+    /// The newest commit on `branch` that changed `path`, in one request; `None` when none did.
+    pub async fn last_commit(
+        &self,
+        token: &str,
+        repo: &str,
+        branch: &str,
+        path: &str,
+    ) -> Result<Option<Commit>, GitHubError> {
+        let request = self
+            .request(Method::GET, &format!("/repos/{repo}/commits"), token)
+            .query(&[("sha", branch), ("path", path), ("per_page", "1")]);
+        match json::<Vec<Commit>>(request.send_via(self).await?).await {
+            Ok(commits) => Ok(commits.into_iter().next()),
+            // An empty repository has no commits: GitHub answers 409 "Git Repository is empty".
+            Err(GitHubError::Status {
+                status: StatusCode::CONFLICT,
+                ..
+            }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The blob sha of the file at `path` as commit `commit` left it; `None` when it held no file there.
+    pub async fn file_sha_at(
+        &self,
+        token: &str,
+        repo: &str,
+        path: &str,
+        commit: &str,
+    ) -> Result<Option<String>, GitHubError> {
+        #[derive(Deserialize)]
+        struct File {
+            sha: String,
+        }
+        let request = self
+            .request(
+                Method::GET,
+                &format!("/repos/{repo}/contents/{path}"),
+                token,
+            )
+            .query(&[("ref", commit)]);
+        match json::<File>(request.send_via(self).await?).await {
+            Ok(file) => Ok(Some(file.sha)),
+            Err(GitHubError::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Like [`Self::commits`], but stops at `known`, a commit already seen: returns the newer commits, newest first,
     /// and whether `known` was reached. Not reached (history rewritten, or `known` is `None`) means the list is the
     /// whole history.

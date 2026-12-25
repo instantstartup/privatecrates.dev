@@ -21,6 +21,7 @@ use crate::{
     auth::{Caller, Credential, Resolver},
     billing::Standing,
     error::ApiError,
+    index_trust::{self, Trust},
     publish, publish_gate,
     tenant::{Tenant, index_path},
 };
@@ -216,10 +217,16 @@ pub async fn index_file(
     {
         return Err(ApiError::NotFound);
     }
+    let path = index_path(name);
     let (sha, content) = tenant
-        .file(&state.gh, &state.blobs, &index_path(name))
+        .file(&state.gh, &state.blobs, &path)
         .await?
         .ok_or(ApiError::NotFound)?;
+    if index_trust::trusted(&state, &tenant, &path, &sha).await? == Trust::Refused {
+        return Err(ApiError::IndexNotTrusted {
+            name: name.to_owned(),
+        });
+    }
     let etag = format!("\"{sha}\"");
     let cache_control = (header::CACHE_CONTROL, "private, no-cache");
     if headers
@@ -318,6 +325,11 @@ pub async fn download(
         .can_read(&caller, owner.repository_id)
         .await?
     {
+        return Err(ApiError::NotFound);
+    }
+    // Only a version the registry wrote into the index is handed out, whatever releases the repository holds.
+    let crate_name = CrateName::parse(&name).map_err(|_| ApiError::NotFound)?;
+    if !index_trust::lists_version(&state, &tenant, &crate_name, &version).await? {
         return Err(ApiError::NotFound);
     }
     let key = (tenant.storage_repo_id, release_tag(&name, &version));

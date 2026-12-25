@@ -133,10 +133,12 @@ struct Repo {
 }
 
 /// A commit, each changing one file: made through the Contents API, or directly as test setup.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Commit {
     pub sha: String,
     pub path: String,
+    /// The blob the commit left at `path`.
+    pub blob: String,
     pub message: String,
     pub by_installation: Option<u64>,
     /// The GitHub account the author is linked to: an App's bot for its installation's commits.
@@ -599,22 +601,43 @@ impl FakeGitHub {
         author: Option<&str>,
     ) {
         let mut w = self.world();
-        let sha = blob_sha(content);
-        w.blobs.insert(sha.clone(), content.into());
-        w.repos
-            .get_mut(&repo)
-            .expect("known repo")
-            .files
-            .insert(path.into(), sha);
+        let blob = store_file(&mut w, repo, path, content);
         record_commit(
             &mut w,
             repo,
-            path,
-            message,
-            None,
-            author.map(str::to_owned),
-            false,
+            Commit {
+                path: path.into(),
+                blob,
+                message: message.into(),
+                author: author.map(str::to_owned),
+                ..Commit::default()
+            },
         );
+    }
+
+    /// Writes a file as our storage App's verified commit, as a registry's commits from before the server recorded
+    /// the index blobs it wrote are.
+    pub fn commit_as_storage_app(&self, repo: u64, path: &str, content: &str, message: &str) {
+        let mut w = self.world();
+        let blob = store_file(&mut w, repo, path, content);
+        record_commit(
+            &mut w,
+            repo,
+            Commit {
+                path: path.into(),
+                blob,
+                message: message.into(),
+                author: Some(STORAGE_APP_LOGIN.into()),
+                verified: true,
+                ..Commit::default()
+            },
+        );
+    }
+
+    /// Changes a file as a merge commit can, which GitHub's history of the file leaves out: no commit lists `path`,
+    /// so the newest commit that does still holds its earlier blob.
+    pub fn merge_file(&self, repo: u64, path: &str, content: &str) {
+        store_file(&mut self.world(), repo, path, content);
     }
 
     pub fn file(&self, repo: u64, path: &str) -> Option<String> {
@@ -1032,27 +1055,29 @@ fn find_asset(w: &World, repo: u64, tag: &str, name: &str) -> Option<u64> {
         .find(|a| w.assets[a].name == name)
 }
 
-/// Records a commit of one file. Commits are a second apart, so their order shows in their dates.
-fn record_commit(
-    w: &mut World,
-    repo: u64,
-    path: &str,
-    message: &str,
-    by_installation: Option<u64>,
-    author: Option<String>,
-    verified: bool,
-) {
+/// Puts `content` at `path` in a repository's files, and answers its blob sha.
+fn store_file(w: &mut World, repo: u64, path: &str, content: &str) -> String {
+    let sha = blob_sha(content);
+    w.blobs.insert(sha.clone(), content.into());
+    w.repos
+        .get_mut(&repo)
+        .expect("known repo")
+        .files
+        .insert(path.into(), sha.clone());
+    sha
+}
+
+/// Records `commit`, of one file, giving it its sha and date. Commits are a second apart, so their order shows in
+/// their dates.
+fn record_commit(w: &mut World, repo: u64, commit: Commit) {
     let n = w.id();
     let commits = &mut w.repos.get_mut(&repo).expect("known repo").commits;
     let at = commits.last().map_or(now(), |c| c.at + 1);
+    let sha = Sha256::digest(format!("{repo} {n} {} {}", commit.path, commit.message));
     commits.push(Commit {
-        sha: hex::encode(Sha256::digest(format!("{repo} {n} {path} {message}")))[..40].to_owned(),
-        path: path.into(),
-        message: message.into(),
-        by_installation,
-        author,
-        verified,
+        sha: hex::encode(sha)[..40].to_owned(),
         at,
+        ..commit
     });
 }
 
@@ -1823,7 +1848,10 @@ fn router(fake: FakeGitHub) -> Router {
             "/codeload/{owner}/{repo}/legacy.tar.gz/{branch}",
             get(codeload),
         )
-        .route("/repos/{owner}/{repo}/contents/{*path}", put(put_contents))
+        .route(
+            "/repos/{owner}/{repo}/contents/{*path}",
+            get(get_contents).put(put_contents),
+        )
         .route("/repos/{owner}/{repo}/commits", get(list_commits))
         .route("/repos/{owner}/{repo}/collaborators", get(collaborators))
         .route(
@@ -2397,13 +2425,7 @@ async fn put_contents(
         return error(StatusCode::UNPROCESSABLE_ENTITY, "bad base64");
     };
     let content = String::from_utf8(content).expect("text files in tests");
-    let sha = blob_sha(&content);
-    w.blobs.insert(sha.clone(), content);
-    w.repos
-        .get_mut(&repo)
-        .expect("repo")
-        .files
-        .insert(path.clone(), sha.clone());
+    let sha = store_file(&mut w, repo, &path, &content);
     let bot = match installation_app(&w, installation) {
         Some((READER_APP_ID, _)) => READER_APP_LOGIN,
         _ => STORAGE_APP_LOGIN,
@@ -2411,13 +2433,63 @@ async fn put_contents(
     record_commit(
         &mut w,
         repo,
-        &path,
-        &body.message,
-        Some(installation),
-        Some(bot.into()),
-        true,
+        Commit {
+            path,
+            blob: sha.clone(),
+            message: body.message,
+            by_installation: Some(installation),
+            author: Some(bot.into()),
+            verified: true,
+            ..Commit::default()
+        },
     );
     (StatusCode::OK, Json(json!({ "content": { "sha": sha } }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct ContentsQuery {
+    #[serde(rename = "ref")]
+    at: Option<String>,
+}
+
+/// A file as it is on the default branch, or with `ref`, as it was at that commit: the blob the newest commit up to
+/// it left at the path.
+async fn get_contents(
+    State(fake): State<FakeGitHub>,
+    headers: HeaderMap,
+    Path((owner, name, path)): Path<(String, String, String)>,
+    Query(query): Query<ContentsQuery>,
+) -> Response {
+    let w = fake.world();
+    let (repo, _) = match storage_access(&w, &headers, &owner, &name) {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    let repo = &w.repos[&repo];
+    let blob = match &query.at {
+        None => repo.files.get(&path).cloned(),
+        Some(at) => {
+            let Some(end) = repo.commits.iter().position(|c| c.sha == *at) else {
+                return error(StatusCode::NOT_FOUND, "No commit found for the ref");
+            };
+            repo.commits[..=end]
+                .iter()
+                .rev()
+                .find(|c| c.path == path)
+                .map(|c| c.blob.clone())
+        }
+    };
+    let Some(blob) = blob else {
+        return error(StatusCode::NOT_FOUND, "Not Found");
+    };
+    Json(json!({
+        "type": "file",
+        "path": path,
+        "sha": blob,
+        "encoding": "base64",
+        "content": base64::engine::general_purpose::STANDARD.encode(&w.blobs[&blob]),
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]

@@ -45,8 +45,12 @@ async fn a_registry_with_many_crates_loads_with_one_archive_call() {
             features2: None,
             rust_version: None,
         });
-        h.fake
-            .write_file(h.org.storage_repo, &index_path(name), &file.render());
+        h.fake.commit_as_storage_app(
+            h.org.storage_repo,
+            &index_path(name),
+            &file.render(),
+            &format!("Publish {name} 1.0.0"),
+        );
     }
 
     h.fake.clear_calls();

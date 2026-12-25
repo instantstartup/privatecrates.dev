@@ -672,7 +672,7 @@ async fn check_dependencies(
     Ok(())
 }
 
-async fn current_index(
+pub(crate) async fn current_index(
     state: &AppState,
     tenant: &Tenant,
     name: &CrateName,

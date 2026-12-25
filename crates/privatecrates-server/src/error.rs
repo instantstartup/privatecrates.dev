@@ -433,6 +433,14 @@ pub enum ApiError {
         repository: String,
     },
 
+    #[error(
+        "the index file for {name} was changed outside the registry; an administrator must restore it before {name} \
+         can be read, published or yanked"
+    )]
+    #[diagnostic(code(registry::index_not_trusted))]
+    #[http_status(409)]
+    IndexNotTrusted { name: String },
+
     #[error("the index kept changing; please try again")]
     #[diagnostic(code(registry::index_contention))]
     #[http_status(409)]
