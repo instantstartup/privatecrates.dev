@@ -128,6 +128,8 @@ async fn the_session_says_when_billing_is_in_stripe_test_mode() {
 #[tokio::test]
 async fn signing_out_everywhere_ends_every_device_and_nobody_elses() {
     let h = Harness::start().await;
+    // Reading the storage repository alone does not make a registry user.
+    h.repo("story-engine");
     let repos = h.fake.org_repos(&h.org);
     let read: Vec<(u64, bool)> = repos.iter().map(|&id| (id, false)).collect();
     let laptop = h.fake.add_user("alice", "ghu_", &read);
