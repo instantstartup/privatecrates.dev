@@ -189,9 +189,6 @@ export function readSummarySources() {
 	const read = (name) => ({ name, text: readFileSync(join(ROOT, name), 'utf8') });
 	const website = readdirSync(join(ROOT, 'website/src'), { recursive: true })
 		.filter((name) => /\.(svelte|ts)$/.test(name))
-		// The legal pages (DPA, privacy notice) still word their own lists of personal data; they move onto the list in
-		// a change of their own.
-		.filter((name) => !name.startsWith('routes/legal/'))
 		.map((name) => read(`website/src/${name}`));
 	const docs = readdirSync(join(ROOT, 'docs'))
 		.filter((name) => name.endsWith('.md'))

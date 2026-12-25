@@ -221,8 +221,12 @@ test('a hand-written summary is named by file and line', () => {
 	]);
 });
 
-test('the website, SPEC.md and docs name no durable records by hand', () => {
-	assert.deepEqual(summaryProblems(readSummarySources()), []);
+test('the website, the legal pages included, SPEC.md and docs name no durable records by hand', () => {
+	const sources = readSummarySources();
+	const names = sources.map((source) => source.name);
+	for (const page of ['dpa', 'privacy', 'terms'])
+		assert.ok(names.includes(`website/src/routes/legal/${page}/+page.svelte`), page);
+	assert.deepEqual(summaryProblems(sources), []);
 });
 
 test('SPEC.md lists the three durable tables', () => {
