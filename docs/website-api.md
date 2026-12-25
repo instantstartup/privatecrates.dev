@@ -189,10 +189,12 @@ there is one.
     { "id": "reader_app", "status": "done", "action_url": "https://github.com/apps/privatecrates-reader/installations/new?state=acme" },
     { "id": "storage_repo", "status": "done", "action_url": "https://github.com/new?owner=acme&name=crates-store&visibility=private" },
     { "id": "storage_app", "status": "todo", "warning": "The storage App can see 3 repositories. It has write access, so it must see the storage repository alone.", "detail": "Open the installation's settings, choose Repository access → Only select repositories, and select only acme/crates-store.", "action_url": "https://github.com/organizations/acme/settings/installations/12345" },
+    { "id": "storage_access", "status": "done", "action_url": "https://github.com/acme/crates-store/settings/access" },
     { "id": "settings", "status": "todo", "detail": "Choose your registry name." },
     { "id": "plan", "status": "todo", "detail": "12 members: start your 3-month free trial, no card needed." },
     { "id": "immutable_releases", "status": "unchecked", "detail": "Before your first publish, turn on immutable releases in acme/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.", "action_url": "https://github.com/acme/crates-store/settings" }
   ],
+  "storage_readers": null,
   "suggested_slug": "acme",
   "new_registries_paused": false,
   "terms": { "version": "2026-12-24", "url": "https://privatecrates.dev/legal/terms", "accepted": false }
@@ -205,10 +207,19 @@ paused in its place and offers no form. It is `false` for an organisation with a
 Only org admins can act; members see the same checklist with `todo` steps `blocked` and a note to ask an admin.
 
 `unchecked` is a step PrivateCrates cannot check, which holds nothing back: the registry is shown, and members are
-not sent to an admin for it. Only `immutable_releases` is one: neither App can read the setting, so it turns `done`
-once the storage repository's index holds a version, which is written only after its release was confirmed immutable.
-Its `action_url` is the storage repository's settings, once the repository is known. It is the last step, as it is
-needed only before the first publish; the registry view repeats it until then.
+not sent to an admin for it. Two steps are: `immutable_releases`, as neither App can read the setting, so it turns
+`done` once the storage repository's index holds a version, which is written only after its release was confirmed
+immutable. Its `action_url` is the storage repository's settings, once the repository is known. It is the last step,
+as it is needed only before the first publish; the registry view repeats it until then.
+
+And `storage_access`, who can read the storage repository: it holds every crate's files, so per-crate read limits hold
+only while its admins alone can read it (SPEC §5). For an admin, once the storage repository is known, the server lists
+its collaborators: `done` when they are all admins, otherwise `unchecked` with a `warning` naming how many accounts that
+are not admins can read it ("More than 1000" past the listing's cap) and a `detail` with the fix. A listing that fails
+is `unchecked`, its `detail` saying why. A member who is not an admin is not told who can read it. Its `action_url` is
+the repository's access settings. GitHub grants that read, so the step warns and never holds the registry back.
+`storage_readers` repeats it for the registry view: `{ "non_admins": 3, "truncated": false }` while accounts that are
+not admins can read the storage repository (`truncated` when more than 1000 accounts can), otherwise `null`.
 
 Every App install `action_url` (`reader_app`, and `storage_app` when it installs) carries `state={login}`. GitHub hands
 `state` back to the App's setup URL, `/account`, which selects that organisation as it does `?org=` (`org` wins; a
@@ -218,10 +229,10 @@ installation's settings: the Apps don't ask to be sent back on an update), so th
 reads the document again when the admin comes back to it.
 
 A step may carry a `warning`: something set up wrongly that the admin must change, shown prominently above its
-`detail`. Only `storage_app` sets one, when the storage App is installed but sees no repository or more than one (it
-has write access, so it must see the storage repository alone); its `action_url` is then the installation's settings
-on GitHub, and its `detail` names the repository to select when exactly one it sees is named `crates-store` or holds
-`privatecrates.toml`.
+`detail`. `storage_access` sets one as above; `storage_app` sets one when the storage App is installed but sees no
+repository or more than one (it has write access, so it must see the storage repository alone); its `action_url` is then
+the installation's settings on GitHub, and its `detail` names the repository to select when exactly one it sees is named
+`crates-store` or holds `privatecrates.toml`.
 
 Once the registry exists, `verifier` is the recommended verifier workflow (SPEC §10.3), otherwise `null`:
 ```json

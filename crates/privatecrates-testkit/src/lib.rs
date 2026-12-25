@@ -1132,7 +1132,7 @@ impl FakeGitHub {
         org
     }
 
-    /// The personal account of the user holding `token`, with a `crates-store` repository they own and push to.
+    /// The personal account of the user holding `token`, with a `crates-store` repository they own, as its admin.
     /// Neither App is installed yet (see [`Self::install_app`]).
     pub fn add_personal_account(&self, token: &str) -> Org {
         let mut w = self.world();
@@ -1156,11 +1156,10 @@ impl FakeGitHub {
             immutable_releases: true,
             ..Repo::default()
         });
-        w.users
-            .get_mut(token)
-            .expect("the user exists")
-            .repos
-            .insert(org.storage_repo, true);
+        // As on GitHub, the account that owns a personal repository is its admin.
+        let user = w.users.get_mut(token).expect("the user exists");
+        user.repos.insert(org.storage_repo, true);
+        user.roles.insert(org.storage_repo, "admin".into());
         w.web.uninstalled.insert(org.reader_installation);
         w.web.uninstalled.insert(org.storage_installation);
         w.insert_org(org.clone());
@@ -1815,6 +1814,7 @@ fn router(fake: FakeGitHub) -> Router {
         )
         .route("/repos/{owner}/{repo}/contents/{*path}", put(put_contents))
         .route("/repos/{owner}/{repo}/commits", get(list_commits))
+        .route("/repos/{owner}/{repo}/collaborators", get(collaborators))
         .route(
             "/repos/{owner}/{repo}/collaborators/{username}/permission",
             get(collaborator_permission),
@@ -2159,6 +2159,40 @@ fn permission_json(w: &World, repo: u64, username: &str) -> Response {
         "user": { "login": user.login, "id": user.id },
     }))
     .into_response()
+}
+
+/// Who can read a repository, for an installation token that covers it (metadata read is enough): every user with
+/// access to it, in ID order, the `admin` role marked in `permissions`.
+async fn collaborators(
+    State(fake): State<FakeGitHub>,
+    headers: HeaderMap,
+    Path((owner, name)): Path<(String, String)>,
+    Query(page): Query<Page>,
+) -> Response {
+    let w = fake.world();
+    let (repo, _) = match storage_access(&w, &headers, &owner, &name) {
+        Ok(found) => found,
+        Err(e) => return e,
+    };
+    let mut readers: Vec<&User> = w
+        .users
+        .values()
+        .filter(|u| u.repos.contains_key(&repo))
+        .collect();
+    readers.sort_by_key(|u| u.id);
+    let all: Vec<Value> = readers
+        .iter()
+        .map(|u| {
+            let push = u.repos[&repo];
+            let admin = u.roles.get(&repo).is_some_and(|r| r == "admin");
+            json!({
+                "login": u.login,
+                "id": u.id,
+                "permissions": { "pull": true, "push": push, "admin": admin },
+            })
+        })
+        .collect();
+    Json(paginate(&all, &page)).into_response()
 }
 
 #[derive(Deserialize)]
