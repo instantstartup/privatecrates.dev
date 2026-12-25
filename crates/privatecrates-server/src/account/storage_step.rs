@@ -4,7 +4,7 @@
 use super::{STORAGE_REPO_NAME, Step, with_state};
 use crate::{
     github::{InstallationRepos, Organization, Repo},
-    tenant::{TenantError, storage_repo},
+    tenant::{StorageSelectionError, storage_repo},
 };
 
 /// The most repositories whose root is read to find one holding `privatecrates.toml`, one GitHub call each, on
@@ -96,25 +96,23 @@ pub(super) fn storage_app_step(
         None => format!("{fix} only the storage repository."),
     };
     let (warning, detail) = match storage_repo(&seen.listing) {
-        Err(TenantError::StorageAllRepositories) => (
+        Err(StorageSelectionError::AllRepositories) => (
             "The storage App is installed on all repositories. It has write access, so it must see the storage \
              repository alone."
                 .to_owned(),
             only(),
         ),
         Ok(_) => return Step::new("storage_app", true, "").action(install),
-        Err(TenantError::StorageRepositories { count: 0 }) => (
+        Err(StorageSelectionError::Repositories { count: 0 }) => (
             "The storage App is installed but can see no repository. It needs the storage repository, and only that \
              one."
                 .to_owned(),
             format!("{fix} the storage repository."),
         ),
-        // Several selected repositories: `storage_repo` refuses a listing for no other reason.
-        Err(_) => (
+        Err(StorageSelectionError::Repositories { count }) => (
             format!(
-                "The storage App can see {} repositories. It has write access, so it must see the storage repository \
-                 alone.",
-                seen.listing.repos.len()
+                "The storage App can see {count} repositories. It has write access, so it must see the storage \
+                 repository alone."
             ),
             only(),
         ),

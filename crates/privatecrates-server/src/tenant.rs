@@ -125,6 +125,24 @@ pub enum TenantError {
     },
 }
 
+/// Why a storage App installation does not give the storage repository alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StorageSelectionError {
+    /// Installed on all repositories, whatever their number: it also covers every repository created later.
+    AllRepositories,
+    /// Installed on selected repositories, but not on exactly one.
+    Repositories { count: usize },
+}
+
+impl From<StorageSelectionError> for TenantError {
+    fn from(error: StorageSelectionError) -> Self {
+        match error {
+            StorageSelectionError::AllRepositories => Self::StorageAllRepositories,
+            StorageSelectionError::Repositories { count } => Self::StorageRepositories { count },
+        }
+    }
+}
+
 impl From<StorageFileError> for TenantError {
     fn from(error: StorageFileError) -> Self {
         match error {
@@ -854,12 +872,12 @@ impl Tenants {
 
 /// The storage repository a storage App installation was given: the one repository its admin selected. An installation
 /// on all repositories is refused whatever their number, as it also covers every repository created later.
-pub(crate) fn storage_repo(listing: &InstallationRepos) -> Result<&Repo, TenantError> {
+pub(crate) fn storage_repo(listing: &InstallationRepos) -> Result<&Repo, StorageSelectionError> {
     match (listing.selection, listing.repos.as_slice()) {
-        (RepositorySelection::All, _) => Err(TenantError::StorageAllRepositories),
+        (RepositorySelection::All, _) => Err(StorageSelectionError::AllRepositories),
         (RepositorySelection::Selected, [repo]) => Ok(repo),
         (RepositorySelection::Selected, repos) => {
-            Err(TenantError::StorageRepositories { count: repos.len() })
+            Err(StorageSelectionError::Repositories { count: repos.len() })
         }
     }
 }
@@ -972,8 +990,8 @@ pub(crate) mod tests {
                 let got = storage_repo(&listing);
                 match (selection, count, got) {
                     (Selected, 1, Ok(repo)) => assert_eq!(repo.id, 0),
-                    (All, _, Err(TenantError::StorageAllRepositories)) => {}
-                    (Selected, 0 | 2, Err(TenantError::StorageRepositories { count: seen }))
+                    (All, _, Err(StorageSelectionError::AllRepositories)) => {}
+                    (Selected, 0 | 2, Err(StorageSelectionError::Repositories { count: seen }))
                         if seen as u64 == count => {}
                     (selection, count, got) => {
                         panic!("{selection:?} with {count} repositories gave {got:?}")
