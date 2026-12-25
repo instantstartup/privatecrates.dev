@@ -129,6 +129,12 @@
 					why: `A dependency on it that forgets registry = "${slug}" gets the public crate instead: a dependency-confusion risk.`,
 					fix: 'Rename the crate, or check that every dependency on it names the registry. Reserve names that matter on crates.io with a placeholder crate.'
 				};
+			case 'name_clash_unchecked':
+				return {
+					title: `${crate} was not checked against crates.io`,
+					why: 'crates.io could not be asked in time, so this report cannot say whether a crate with this name exists there.',
+					fix: 'Open this page again in a minute: the report checks again.'
+				};
 			case 'manual_publish_allowed':
 				if (r.repository)
 					return {

@@ -251,11 +251,12 @@ fn describe(slug: &str, description: Option<&str>, clash: bool) -> String {
     out
 }
 
-/// A crates.io call, bounded by the search's deadline. `None` if it failed or ran out of time.
+/// A crates.io call, bounded by the search's deadline. `None` if it failed, found too many requests waiting, or ran out
+/// of time.
 async fn crates_io<T>(
     deadline: Instant,
     what: &str,
-    call: impl Future<Output = Result<T, crate::http_error::HttpError>>,
+    call: impl Future<Output = Result<T, crate::crates_io::CratesIoError>>,
 ) -> Option<T> {
     match tokio::time::timeout_at(deadline, call).await {
         Ok(Ok(value)) => Some(value),
@@ -334,9 +335,15 @@ async fn search(
     let deadline = Instant::now() + CRATES_IO_WAIT;
     let mut crates = Vec::new();
     for (_, entry) in matches.iter().take(per_page) {
-        let clash = crates_io(deadline, "lookup", state.crates_io.exists(&entry.name))
-            .await
-            .unwrap_or(false);
+        let clash = crates_io(
+            deadline,
+            "lookup",
+            state
+                .crates_io
+                .exists(&entry.name, crate::crates_io::Priority::Other),
+        )
+        .await
+        .unwrap_or(false);
         let description = entry
             .metadata
             .as_ref()

@@ -375,7 +375,8 @@ discarded by a `push` webhook for the storage repository. `Cache-Control: no-sto
 - **`publishers`**: one per owners file, sorted by crate: who may publish it.
 - **`risks`**, each with a `code` and a `detail`, and `crate` and `version` where they apply: `missing_provenance` (a
   version without provenance, allowed or not), `manual_publish_allowed` (manual publishing allowed: with no `crate` or `repository`, by the default in `privatecrates.toml`; with `repository`, by that repository's own setting; with `crate`, by its owners file), `name_clash`
-  (a crate whose name exists on crates.io), `no_verify_workflow` (no file in the storage repository's
+  (a crate whose name exists on crates.io), `name_clash_unchecked` (crates.io could not be asked about the crate's
+  name; such a report is rebuilt within a minute), `no_verify_workflow` (no file in the storage repository's
   `.github/workflows/` mentions `privatecrates-verify`).
 - **`audit`**: the storage repository's commits that changed `index/`, `owners/` or `privatecrates.toml`, newest
   first, 50 per page. `commit` is the full sha; `audit_next_before` is the sha to pass as `?before=` for the next

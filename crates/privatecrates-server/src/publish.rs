@@ -19,6 +19,7 @@ use crate::{
     auth::{Caller, Resolver},
     billing::Standing,
     crate_file,
+    crates_io::{CratesIoError, Priority},
     error::ApiError,
     github::{AppKind, FileWrite, GitHubError, Release},
     index_trust,
@@ -32,6 +33,8 @@ use privatecrates_common::{
 };
 
 const INDEX_RETRIES: usize = 5;
+/// How long a first publish waits for crates.io to say whether its name is taken there.
+const PUBLISH_LOOKUP_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub struct Upload {
     pub meta: PublishMetadata,
@@ -582,26 +585,37 @@ fn refuse_same_crate(tenant: &Tenant, name: &CrateName) -> Result<(), ApiError> 
     }
 }
 
+/// What `lookup` answers within [`PUBLISH_LOOKUP_WAIT`]. When it can't answer, `name_clash` decides: refuse the
+/// publish, or warn and go on unchecked (`None`).
+async fn exists_on_crates_io(
+    name_clash: NameClash,
+    lookup: impl Future<Output = Result<bool, CratesIoError>>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<bool>, ApiError> {
+    match tokio::time::timeout(PUBLISH_LOOKUP_WAIT, lookup).await {
+        Ok(Ok(found)) => return Ok(Some(found)),
+        Ok(Err(e)) => {
+            log::warn!(error:% = crate::log_chain::LogChain(&e); "crates.io lookup failed")
+        }
+        Err(_) => log::warn!("crates.io lookup timed out"),
+    }
+    match name_clash {
+        NameClash::Refuse => Err(ApiError::CratesIoUnavailable),
+        NameClash::Warn => {
+            warnings.push("could not check whether this name exists on crates.io".into());
+            Ok(None)
+        }
+    }
+}
+
 async fn check_name_clash(
     state: &AppState,
     tenant: &Tenant,
     name: &CrateName,
     warnings: &mut Vec<String>,
 ) -> Result<(), ApiError> {
-    let clash = match state.crates_io.exists(name.as_str()).await {
-        Ok(clash) => clash,
-        Err(e) => {
-            log::warn!(error:% = crate::log_chain::LogChain(&e); "crates.io lookup failed");
-            return match tenant.settings.name_clash {
-                NameClash::Refuse => Err(ApiError::CratesIoUnavailable),
-                NameClash::Warn => {
-                    warnings.push("could not check whether this name exists on crates.io".into());
-                    Ok(())
-                }
-            };
-        }
-    };
-    if !clash {
+    let lookup = state.crates_io.exists(name.as_str(), Priority::Publish);
+    if exists_on_crates_io(tenant.settings.name_clash, lookup, warnings).await? != Some(true) {
         return Ok(());
     }
     match tenant.settings.name_clash {
@@ -947,6 +961,17 @@ mod tests {
     }
 
     const META: &[u8] = br#"{"name":"a","vers":"1.0.0","deps":[],"features":{}}"#;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_crates_io_lookup_that_never_answers_refuses_the_publish() {
+        let mut warnings = Vec::new();
+        let answer =
+            exists_on_crates_io(NameClash::Refuse, std::future::pending(), &mut warnings).await;
+        assert!(
+            matches!(answer, Err(ApiError::CratesIoUnavailable)),
+            "{answer:?}"
+        );
+    }
 
     #[test]
     fn parses_a_publish_body() {

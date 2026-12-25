@@ -1,15 +1,45 @@
 //! The two crates.io lookups we need: does a name exist there (SPEC §9.3), and search (SPEC §9.2).
 
+mod pacer;
+
 use std::{sync::Arc, time::Duration};
 
+use apollo_errors::Error;
+use miette::Diagnostic;
 use serde::Deserialize;
-use tokio::{sync::Mutex, time::Instant};
 use url::Url;
 
 use crate::{error::CONTACT_EMAIL, http_error::HttpError};
+pub use pacer::Priority;
+use pacer::{Busy, Pacer};
 
-/// crates.io's data access policy asks for at most one request per second.
-const MIN_INTERVAL: Duration = Duration::from_secs(1);
+#[derive(Debug, Error, Diagnostic)]
+pub enum CratesIoError {
+    /// Too many requests of this priority already wait for a turn: answer as when crates.io is slow.
+    #[error("too many crates.io requests are waiting; try again later")]
+    #[diagnostic(code(crates_io::busy))]
+    Busy,
+    #[error("request to crates.io failed")]
+    #[diagnostic(code(crates_io::http))]
+    Http {
+        #[source]
+        source: HttpError,
+    },
+}
+
+impl From<reqwest::Error> for CratesIoError {
+    fn from(source: reqwest::Error) -> Self {
+        Self::Http {
+            source: source.into(),
+        }
+    }
+}
+
+impl From<Busy> for CratesIoError {
+    fn from(_: Busy) -> Self {
+        Self::Busy
+    }
+}
 
 pub struct CratesIo {
     http: reqwest::Client,
@@ -17,8 +47,7 @@ pub struct CratesIo {
     exists: moka::future::Cache<String, bool>,
     /// (query, per page) → results.
     searches: moka::future::Cache<(String, usize), Arc<SearchPage>>,
-    /// When the next request may be sent.
-    next_request: Mutex<Instant>,
+    pacer: Pacer,
 }
 
 /// One page of crates.io search results: only the fields Cargo shows.
@@ -61,19 +90,12 @@ impl CratesIo {
                 .max_capacity(10_000)
                 .time_to_live(Duration::from_secs(10 * 60))
                 .build(),
-            next_request: Mutex::new(Instant::now()),
+            pacer: Pacer::new(),
         }
     }
 
-    /// Waits until the rate limit allows another request.
-    async fn pace(&self) {
-        let mut next = self.next_request.lock().await;
-        tokio::time::sleep_until(*next).await;
-        *next = Instant::now() + MIN_INTERVAL;
-    }
-
-    /// Whether a crate with this name exists on crates.io.
-    pub async fn exists(&self, name: &str) -> Result<bool, HttpError> {
+    /// Whether a crate with this name exists on crates.io. A cached answer takes no turn of the pace.
+    pub async fn exists(&self, name: &str, priority: Priority) -> Result<bool, CratesIoError> {
         let name = name.to_ascii_lowercase();
         if let Some(found) = self.exists.get(&name).await {
             return Ok(found);
@@ -82,7 +104,7 @@ impl CratesIo {
             .api
             .join(&format!("api/v1/crates/{name}"))
             .expect("crate names are valid URL segments");
-        self.pace().await;
+        self.pacer.turn(priority).await?;
         let response = self.http.get(url).send().await?;
         let found = match response.status() {
             reqwest::StatusCode::NOT_FOUND => false,
@@ -96,13 +118,17 @@ impl CratesIo {
     }
 
     /// Searches crates.io, as `cargo search` would.
-    pub async fn search(&self, query: &str, per_page: usize) -> Result<Arc<SearchPage>, HttpError> {
+    pub async fn search(
+        &self,
+        query: &str,
+        per_page: usize,
+    ) -> Result<Arc<SearchPage>, CratesIoError> {
         let key = (query.to_owned(), per_page);
         if let Some(page) = self.searches.get(&key).await {
             return Ok(page);
         }
         let url = self.api.join("api/v1/crates").expect("a valid URL path");
-        self.pace().await;
+        self.pacer.turn(Priority::Other).await?;
         let page: Arc<SearchPage> = Arc::new(
             self.http
                 .get(url)
@@ -125,7 +151,10 @@ mod tests {
     #[tokio::test]
     async fn a_failed_lookup_names_no_crate() {
         let crates_io = CratesIo::new("http://127.0.0.1:1/".parse().unwrap());
-        let e = crates_io.exists("sentinel-crate").await.unwrap_err();
+        let e = crates_io
+            .exists("sentinel-crate", Priority::Publish)
+            .await
+            .unwrap_err();
         assert!(!e.to_string().contains("sentinel"), "{e}");
         assert!(!format!("{e:?}").contains("sentinel"), "{e:?}");
     }

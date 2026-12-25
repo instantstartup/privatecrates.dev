@@ -775,6 +775,9 @@ the set is cached.
   descriptions. A developer should not add a crates.io crate with `registry = "acme"`.
 - crates.io responses are cached briefly per query, and requests follow crates.io's crawler policy (identifying
   `User-Agent`, rate limit). Check the current policy when implementing.
+- The lookups a publish depends on (§9.3) take the rate limit's turns ahead of search and the daily checks. Search
+  and those checks wait for a turn only up to a bound; past it search answers as when crates.io is slow, and the
+  compliance report lists each name it could not check as such, never as free of clashes.
 - If crates.io is slow or down, private results are returned alone.
 
 ### 9.3 Name clashes
