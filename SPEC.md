@@ -24,8 +24,10 @@ separate accounts, keys or access lists.
   narrow (§6), and everything we write is an auditable, verifiable commit in the customer's repository (§10). What we
   store ourselves is listed in §10.1: no registry data, code or tokens.
 - **Don't trust us, verify us.** Every version is an immutable GitHub release carrying GitHub-signed proof of the
-  workflow that built it. Even a fully compromised PrivateCrates cannot publish or alter a crate without the
-  customer's own verifier noticing (§10.3).
+  workflow that built it. Even a fully compromised PrivateCrates cannot publish or alter a crate in the customer's
+  storage repository without the customer's own verifier noticing (§10.3). It could still hand a build a version that
+  is not in the storage repository, which the history check cannot see; the verifier's check of each build's
+  Cargo.lock against the storage repository is what catches that.
 - **Leave any time.** The index and crates are already in the customer's repository.
 - **Rust only.** The target is Rust shops on GitHub, not buyers comparing breadth across package formats.
 
@@ -803,7 +805,7 @@ Threats this design has to survive, and how:
 |---|---|
 | A developer's `ghu_` token is stolen | On GitHub, the thief can list repository metadata. Through the registry it is the developer's credential: for up to 8 hours it reads every crate that developer can read, yanks where they have push, and publishes where the crate allows manual publishing and they have push; the refresh token, if taken too, renews it. Signing out everywhere ends it within seconds; access removed on GitHub ends it within the cache period (§6.1). |
 | A `pcr_` token is stolen | The thief can read the tenant's crates for under an hour. |
-| The storage App key is stolen, or the service is compromised | Published bytes cannot be changed (immutable releases). A malicious new version has no valid provenance, and a changed owners file or rewritten index line is not an App-authored append; the verifier reports all three. The exception is a crate that allows manual publishing: there, a forged version looks like a manual publish, which is why manual publishing is off by default and the verifier lists every manual publish for review. Deleting releases breaks downloads (availability) and is reported. |
+| The storage App key is stolen, or the service is compromised | Published bytes cannot be changed (immutable releases). A malicious new version has no valid provenance, and a changed owners file or rewritten index line is not an App-authored append; the verifier reports all three. The exception is a crate that allows manual publishing: there, a forged version looks like a manual publish, which is why manual publishing is off by default and the verifier lists every manual publish for review. Deleting releases breaks downloads (availability) and is reported. The service could also hand a build an index line and `.crate` that are in no storage repository: the history check cannot see that, and the verifier's lockfile check, run on the build's Cargo.lock, reports it. A version a Cargo.lock already pins is held to its checksum by Cargo. |
 | GitHub itself is compromised | Out of scope: GitHub is the root of trust by design. |
 
 ### 10.2 Controls
@@ -858,7 +860,12 @@ Threats this design has to survive, and how:
   - crate names that clash with crates.io (§9.3);
   - a `privatecrates.toml` the service cannot serve the registry from (missing, unparseable or naming an invalid or
     reserved slug), checked with the service's own parser; `--settings-only` checks just that file, for a pull
-    request.
+    request;
+  - with `--lockfile`, any package a build's Cargo.lock has from the registry that the storage repository's index
+    does not hold with the same checksum, or that has no checksum. It reads a checkout of the storage repository's
+    working tree, with no history, state or network, so it runs in a crate repository's own build workflow, which
+    checks the storage repository out with a token that can read it. A Cargo.lock with no package from the registry
+    is a warning, so a mistyped `--registry` is not quietly clean.
 
   GitHub rotates its OIDC signing keys, and old keys eventually disappear from its key set, so provenance must be
   verified while the key is still published. The verifier records the versions it has verified in a small state file

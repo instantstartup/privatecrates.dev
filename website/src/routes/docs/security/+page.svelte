@@ -20,7 +20,7 @@
 		],
 		[
 			'Our storage App key is stolen, or PrivateCrates is compromised',
-			'Published bytes cannot be changed: releases are immutable. A malicious new version has no valid provenance, and a changed owners file or rewritten index line is not an App-authored append; the verifier reports all three. On a crate that allows manual publishing, a forged version looks like a manual publish, which is why manual publishing is off by default and the verifier lists every one for review. Deleting releases breaks downloads, and is reported.'
+			'Published bytes cannot be changed: releases are immutable. A malicious new version has no valid provenance, and a changed owners file or rewritten index line is not an App-authored append; the verifier reports all three. On a crate that allows manual publishing, a forged version looks like a manual publish, which is why manual publishing is off by default and the verifier lists every one for review. Deleting releases breaks downloads, and is reported. We could also hand a build a version that is in no storage repository: the history check cannot see that, and the verifier’s check of the build’s Cargo.lock reports it.'
 		],
 		['GitHub itself is compromised', 'Out of scope: GitHub is the root of trust by design.']
 	];

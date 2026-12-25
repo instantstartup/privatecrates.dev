@@ -175,6 +175,23 @@ ${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --registry
 `;
 }
 
+/**
+ * Steps for a crate repository's build workflow, after the build: every package its Cargo.lock has from the registry
+ * must be in the storage repository's index with the same checksum.
+ */
+export function lockfileCheckSteps(registryUrl: string, storageRepo: string): string {
+	return `      # Every package Cargo.lock has from the registry must be in the storage repository's index, with the
+      # same checksum. STORAGE_READ_TOKEN can read the whole storage repository, every crate's files included.
+      - uses: actions/checkout@v5
+        with:
+          repository: ${storageRepo}
+          path: storage
+          token: \${{ secrets.STORAGE_READ_TOKEN }}
+          persist-credentials: false
+${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --lockfile Cargo.lock --registry ${registryUrl} --clone storage
+`;
+}
+
 export function settingsToml(slug: string): string {
 	return `slug = "${slug}"                # your hostname
 name_clash = "refuse"        # or "warn"

@@ -128,7 +128,8 @@
 					<p>
 						Every version is an immutable GitHub release carrying a GitHub-signed record of the workflow that
 						built it. The open-source <code>privatecrates-verify</code> runs in your own CI and reports anything
-						we should not have done, even if we are fully compromised.
+						we should not have done to your storage repository, even if we are fully compromised. Run on a
+						build’s <code>Cargo.lock</code>, it also checks that every crate the build took is there.
 					</p>
 					<p><a href="/docs/security">Read the security model</a></p>
 				</div>
