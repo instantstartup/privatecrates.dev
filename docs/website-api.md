@@ -357,8 +357,8 @@ discarded by a `push` webhook for the storage repository. `Cache-Control: no-sto
   - `crate_missing`: the release has no `.crate` file, or GitHub reports no digest for it;
   - `provenance_missing`: no provenance where it is required (a crate's first version, or a crate that does not
     allow manual publishing);
-  - `provenance_invalid`: the provenance is not signed by a key GitHub publishes, or names another repository,
-    workflow, environment, crate, version or checksum, or a trigger other than `push`, `release` or
+  - `provenance_invalid`: its signature does not verify against the GitHub key it names, or it names another
+    repository, workflow, environment, crate, version or checksum, or a trigger other than `push`, `release` or
     `workflow_dispatch`;
   - `provenance_key_not_published`: the provenance was signed by a key GitHub no longer publishes, so it can't be
     checked; it is not shown to be valid;

@@ -30,7 +30,7 @@ struct Claims {
 pub enum ProvenanceError {
     /// Its key ID is in no key set the caller gave: it can be neither shown valid nor shown forged.
     #[error(
-        "it was signed by key {kid}, which GitHub no longer publishes, so it can no longer be checked"
+        "was signed by key {kid}, which GitHub no longer publishes, so it can't be checked any more"
     )]
     KeyNotPublished { kid: String },
     #[error("{0}")]

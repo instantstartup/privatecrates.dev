@@ -178,8 +178,9 @@ impl Issue {
             Self::NotInHistory => "the version is not in the replayed history".into(),
             Self::ProvenanceInvalid(reason) => format!("its provenance is invalid: {reason}"),
             Self::ProvenanceKeyNotPublished { kid } => format!(
-                "its provenance was signed by key {kid}, which GitHub no longer publishes, so it can't be checked any \
-                 more; a version is checked while its key is published, so run the verifier on every publish"
+                "its provenance {}; a version is checked while its key is published, so run the verifier on every \
+                 publish",
+                provenance::ProvenanceError::KeyNotPublished { kid: kid.clone() }
             ),
             Self::ProvenanceMissing { first: true } => {
                 "the first version of a crate must have provenance, and this one has none".into()
