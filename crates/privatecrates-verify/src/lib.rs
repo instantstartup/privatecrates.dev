@@ -9,6 +9,7 @@ pub mod check;
 pub mod git;
 pub mod provenance;
 pub mod remote;
+pub mod settings;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -188,6 +189,10 @@ pub fn verify(
             checking = true;
         }
     }
+    // `files` now holds the head commit's content.
+    v.findings.extend(settings::check_settings(
+        files.get(SETTINGS_PATH).map(|s| s.as_bytes()),
+    ));
 
     let mut versions = state.versions.clone();
     let mut names = BTreeSet::new();

@@ -3,10 +3,18 @@
 //! Run it in the storage repository itself, on every push and daily: `cargo privatecrates add-verifier <org>` commits
 //! the workflow, which is at <https://privatecrates.dev/docs/verify>.
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use clap::Parser;
-use privatecrates_verify::{Options, Severity, State, git::Git, remote::GitHub, verify};
+use privatecrates_common::storage::SETTINGS_PATH;
+use privatecrates_verify::{
+    Finding, Options, Severity, State, VerifyError, git::Git, remote::GitHub,
+    settings::check_settings, verify,
+};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -15,11 +23,20 @@ struct Args {
     #[arg(long)]
     registry: String,
     /// The storage repository, `owner/name`. Defaults to the repository the workflow runs in.
-    #[arg(long, env = "GITHUB_REPOSITORY")]
-    repo: String,
+    #[arg(
+        long,
+        env = "GITHUB_REPOSITORY",
+        required_unless_present = "settings_only"
+    )]
+    repo: Option<String>,
     /// A token that can read the storage repository.
-    #[arg(long, env = "GITHUB_TOKEN", hide_env_values = true)]
-    token: String,
+    #[arg(
+        long,
+        env = "GITHUB_TOKEN",
+        hide_env_values = true,
+        required_unless_present = "settings_only"
+    )]
+    token: Option<String>,
     /// The local clone, with full history.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
@@ -40,6 +57,9 @@ struct Args {
     oidc_jwks: String,
     #[arg(long, default_value = "https://crates.io")]
     crates_io: String,
+    /// Check only privatecrates.toml in the checkout, for a pull request: no history, no state, no network.
+    #[arg(long)]
+    settings_only: bool,
     /// Print the findings as JSON.
     #[arg(long)]
     json: bool,
@@ -47,15 +67,55 @@ struct Args {
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    let json = args.json;
+    let findings = if args.settings_only {
+        match read_settings(&args.clone.join(SETTINGS_PATH)) {
+            Ok(content) => check_settings(content.as_deref()).into_iter().collect(),
+            Err(e) => {
+                eprintln!("error: could not read {SETTINGS_PATH}: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        match verify_history(args) {
+            Ok(findings) => findings,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    };
+    print(&findings, json);
+    if findings.iter().any(|f| f.severity == Severity::Error) {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// The file's content, `None` when it doesn't exist.
+fn read_settings(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(content) => Ok(Some(content)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Verifies the whole history, from the state file's last commit on, and saves the new state.
+fn verify_history(args: Args) -> Result<Vec<Finding>, VerifyError> {
     let state: State = std::fs::read_to_string(&args.state)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
+    let (Some(repo), Some(token)) = (args.repo, args.token) else {
+        unreachable!("clap requires --repo and --token without --settings-only");
+    };
     let remote = GitHub {
         http: GitHub::client(),
         api: args.github_api.trim_end_matches('/').to_owned(),
-        repo: args.repo,
-        token: args.token,
+        repo,
+        token,
         jwks_url: args.oidc_jwks,
         crates_io: args.crates_io.trim_end_matches('/').to_owned(),
     };
@@ -64,22 +124,26 @@ fn main() -> ExitCode {
         storage_app_login: args.storage_app,
         oidc_issuer: args.oidc_issuer,
     };
-    let report = match verify(&Git::new(&args.clone), &remote, &options, &state) {
-        Ok(report) => report,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::from(2);
-        }
-    };
-    if args.json {
+    let report = verify(&Git::new(&args.clone), &remote, &options, &state)?;
+    if let Err(e) = std::fs::write(
+        &args.state,
+        serde_json::to_string_pretty(&report.state).expect("state serialises"),
+    ) {
+        eprintln!("warning: could not save {}: {e}", args.state.display());
+    }
+    Ok(report.findings)
+}
+
+fn print(findings: &[Finding], json: bool) {
+    if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&report.findings).expect("findings serialise")
+            serde_json::to_string_pretty(findings).expect("findings serialise")
         );
-    } else if report.findings.is_empty() {
+    } else if findings.is_empty() {
         println!("Verified: nothing to report.");
     } else {
-        for f in &report.findings {
+        for f in findings {
             let label = match f.severity {
                 Severity::Error => "ERROR",
                 Severity::Warning => "warning",
@@ -87,16 +151,5 @@ fn main() -> ExitCode {
             };
             println!("{label}: {}: {}", f.subject, f.message);
         }
-    }
-    if let Err(e) = std::fs::write(
-        &args.state,
-        serde_json::to_string_pretty(&report.state).expect("state serialises"),
-    ) {
-        eprintln!("warning: could not save {}: {e}", args.state.display());
-    }
-    if report.has_errors() {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
     }
 }

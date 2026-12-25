@@ -359,6 +359,26 @@ fn the_app_may_create_settings_at_sign_up() {
 }
 
 #[test]
+fn a_head_that_breaks_or_removes_the_settings_is_reported() {
+    for (content, shown) in [
+        (
+            Some("slug = \"acme\"\nbad =\n"),
+            "privatecrates.toml: privatecrates.toml is invalid at line 2",
+        ),
+        (None, "privatecrates.toml: privatecrates.toml is missing"),
+    ] {
+        let (repo, mem) = published();
+        let before = run(&repo, &mem, &State::default());
+        repo.commit(&[("privatecrates.toml", content)]);
+        let e = errors(&run(&repo, &mem, &State::default()));
+        assert!(e.iter().any(|e| e.starts_with(shown)), "{e:?}");
+        // A later run, from the state of one before the break, still reports it.
+        let e = errors(&run(&repo, &mem, &before.state));
+        assert!(e.iter().any(|e| e.starts_with(shown)), "{e:?}");
+    }
+}
+
+#[test]
 fn a_person_may_change_owners() {
     let (repo, mem) = published();
     repo.commit(&[(
