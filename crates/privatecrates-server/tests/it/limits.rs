@@ -257,9 +257,10 @@ async fn a_known_token_is_served_while_new_tokens_wait() {
         h.get("/index/config.json", Some(&alice)).await.status(),
         200
     );
-    let burst = crate::common::NEW_TOKENS.burst;
+    // Made-up tokens spend acme's share of new-token checks, and the next one is refused.
+    let share = crate::common::NEW_TOKENS_PER_ORGANISATION.burst;
     let mut refused = false;
-    for i in 0..=burst {
+    for i in 0..=share {
         let response = h
             .get("/index/config.json", Some(&format!("gho_madeup{i:04}")))
             .await;

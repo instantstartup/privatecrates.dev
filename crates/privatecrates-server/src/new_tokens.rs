@@ -35,8 +35,8 @@ pub struct NewTokens {
 
 impl NewTokens {
     pub fn new(server: TokenBucketConfig, per_organisation: TokenBucketConfig) -> Self {
-        // A share is made on a request: a config the bucket refuses is refused here, at start-up, instead.
-        TokenBucket::new(per_organisation);
+        // Shares are made on requests: a config they would refuse is refused here, at start-up.
+        per_organisation.check();
         Self {
             known: moka::future::Cache::builder()
                 .max_capacity(100_000)

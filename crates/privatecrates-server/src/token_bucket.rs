@@ -21,26 +21,30 @@ struct Bucket {
     full_at: Instant,
 }
 
+impl TokenBucketConfig {
+    /// Panics on a config that could never refill (`per_second` not more than zero, or so small its interval
+    /// overflows) or never admit (`burst` of zero): those are mistakes in code, not in the environment.
+    pub fn check(&self) {
+        assert!(self.burst > 0, "a token bucket's burst must be at least 1");
+        assert!(
+            self.per_second > 0.0
+                && interval_nanos(self) < u64::MAX as f64
+                && interval(self).checked_mul(self.burst).is_some(),
+            "a token bucket's per_second must be more than zero, and not so small its burst's interval overflows: {}",
+            self.per_second
+        );
+    }
+}
+
 pub struct TokenBucket {
     config: TokenBucketConfig,
     bucket: Mutex<Bucket>,
 }
 
 impl TokenBucket {
-    /// Starts full. Panics on a config that could never refill (`per_second` not more than zero, or so small its
-    /// interval overflows) or never admit (`burst` of zero): those are mistakes in code, not in the environment.
+    /// Starts full. Panics on a config [`TokenBucketConfig::check`] refuses.
     pub fn new(config: TokenBucketConfig) -> Self {
-        assert!(
-            config.burst > 0,
-            "a token bucket's burst must be at least 1"
-        );
-        assert!(
-            config.per_second > 0.0
-                && interval_nanos(&config) < u64::MAX as f64
-                && interval(&config).checked_mul(config.burst).is_some(),
-            "a token bucket's per_second must be more than zero, and not so small its burst's interval overflows: {}",
-            config.per_second
-        );
+        config.check();
         Self {
             config,
             bucket: Mutex::new(Bucket {
