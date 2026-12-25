@@ -8,7 +8,20 @@
 	import { DPA_DOC } from '$lib/legal/docs';
 	import type { TocItem } from '$lib/components/Toc.svelte';
 	import TocLayout from '$lib/components/TocLayout.svelte';
-	import { CONTACT_EMAIL, SECURITY_EMAIL, subprocessors } from '$lib/trust';
+	import {
+		CONTACT_EMAIL,
+		durableRecords,
+		personalRecords,
+		personalSummary,
+		SECURITY_EMAIL,
+		storedSummary,
+		subprocessors
+	} from '$lib/trust';
+
+	// One item each in the personal-data row, which parts its items by semicolons.
+	const personalHeld = personalRecords
+		.map((record) => `${record.personal}, in the processor’s records`)
+		.join('; ');
 
 	const toc: TocItem[] = [
 		['parties', '1. Parties'],
@@ -100,9 +113,8 @@
 							<td>
 								GitHub logins, names and avatars (shown at sign-in, not stored); organisation membership and
 								roles; the GitHub login of each publisher, written into the customer’s repository; the billing
-								email address, held by Stripe; the GitHub ID and login of the admin who accepted the terms, in
-								the processor’s record of the acceptance; GitHub tokens, in transit only; client IP addresses,
-								in the hosting provider’s HTTP request logs.
+								email address, held by Stripe; {personalHeld}; GitHub tokens, in transit only; client IP
+								addresses, in the hosting provider’s HTTP request logs.
 							</td>
 						</tr>
 						<tr>
@@ -123,7 +135,7 @@
 				<li>
 					Help the customer respond to data subjects’ requests and meet its obligations on security, breach
 					notification and impact assessments, taking into account that the only personal data the service
-					stores durably is the record of an admin accepting the terms.
+					stores durably is {personalSummary}.
 				</li>
 				<li>
 					Make available the information needed to show compliance, and allow audits: on 30 days’ written
@@ -177,7 +189,7 @@
 			<ul>
 				<li>
 					No durable storage of registry data or code; in-memory caches keyed by token hashes. The only
-					durable records are terms acceptances and fingerprints of verified provenance.
+					durable records are {storedSummary}.
 				</li>
 				<li>Tokens never logged, stored or sent anywhere but GitHub’s API.</li>
 				<li>Least-privilege GitHub Apps; no repository administration permission.</li>
@@ -211,10 +223,9 @@
 				<li>
 					<strong>Logs</strong> are kept at the hosting provider alone and deleted within 30 days.
 				</li>
-				<li>
-					<strong>Terms acceptances</strong> are kept for as long as the customer uses the service, then for 6 years,
-					as evidence of the agreement.
-				</li>
+				{#each durableRecords as record (record.table)}
+					<li><strong>{record.title}</strong> are kept {record.kept}.</li>
+				{/each}
 				<li>
 					<strong>Billing records</strong> at Stripe are kept for as long as tax law requires (6 years in the
 					UK).{#if PREVIEW}{' '}

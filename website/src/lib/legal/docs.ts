@@ -12,8 +12,8 @@ export interface LegalDoc {
 }
 
 export const REFUNDS_DOC: LegalDoc = { version: '2026-10-22', date: '22 October 2026' };
-export const PRIVACY_DOC: LegalDoc = { version: '2026-10-22', date: '22 October 2026' };
-export const DPA_DOC: LegalDoc = { version: '2026-10-22', date: '22 October 2026' };
+export const PRIVACY_DOC: LegalDoc = { version: '2026-12-25', date: '25 December 2026' };
+export const DPA_DOC: LegalDoc = { version: '2026-12-25', date: '25 December 2026' };
 
 export interface LegalDocLink {
 	href: string;

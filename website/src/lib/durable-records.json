@@ -3,18 +3,27 @@
 		"table": "terms_acceptances",
 		"what": "each organisation’s acceptance of the terms: who accepted which version, for which organisation, and when",
 		"short": "a record of who accepted our terms",
-		"personal": true
+		"title": "Terms acceptances",
+		"detail": "When an admin accepts the terms for an organisation, we record the organisation’s GitHub ID and login, the admin’s GitHub ID and login, the terms version, the time, whether they accepted on the website or with the CLI, and the exact statement they accepted. The record holds no secrets.",
+		"personal": "the GitHub IDs and logins of the admin who accepted the terms and of the account they accepted for",
+		"kept": "for as long as the organisation uses PrivateCrates, then for 6 years, as evidence of the agreement"
 	},
 	{
 		"table": "provenance_verdicts",
 		"what": "a SHA-256 fingerprint, naming no crate, of each version whose provenance we verified, so it is checked once",
 		"short": "fingerprints of the provenance we have verified",
-		"personal": false
+		"title": "Fingerprints of verified provenance",
+		"detail": "The compliance dashboard checks each version’s signed provenance once, and remembers that it passed as a SHA-256 fingerprint of the version, its checksum and its files. A fingerprint names no crate and cannot be turned back into one; it only spares the dashboard downloading the same file again.",
+		"personal": null,
+		"kept": "for as long as the service runs; a fingerprint names no crate and no person"
 	},
 	{
 		"table": "slug_holders",
 		"what": "which organisation holds each registry name, and since when",
 		"short": "which organisation holds each registry name",
-		"personal": true
+		"title": "Registry names",
+		"detail": "When an organisation’s settings ask for a registry name no other organisation holds, we record its GitHub account ID as the name’s holder, and since when, so that no other organisation is served under that name.",
+		"personal": "the GitHub ID of the account holding a registry name (a person’s own ID for a personal account)",
+		"kept": "for as long as the organisation holds the name, including after it stops using PrivateCrates; when it moves to another name, the record moves with it and the old name is free"
 	}
 ]

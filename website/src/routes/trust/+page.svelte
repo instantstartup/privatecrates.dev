@@ -117,25 +117,15 @@
 				index and every crate file are stored there, by GitHub, as commits and immutable releases. The service
 				itself keeps {storedSummary}; everything else it knows is on GitHub, or can be rebuilt from it.
 			</p>
-			<h3>Stored: terms acceptances</h3>
 			<p>
-				When an admin accepts the <a href={TERMS_PATH}>terms</a> for an organisation, we record the organisation’s
-				GitHub ID and login, the admin’s GitHub ID and login, the terms version, the time, whether they accepted
-				on the website or with the CLI, and the exact statement they accepted. The record holds no secrets and is
-				never shared.
+				Each record below is stored in a Postgres database in the same Railway project and region as the
+				service (europe-west4, the Netherlands), with Railway’s backups, and is never shared.
 			</p>
-			<p>
-				It is kept in a Postgres database in the same Railway project and region as the service (europe-west4,
-				the Netherlands), with Railway’s backups, for as long as the organisation uses PrivateCrates and then
-				for 6 years, as evidence of the agreement.
-			</p>
-			<h3>Stored: fingerprints of verified provenance</h3>
-			<p>
-				The compliance dashboard checks each version’s signed provenance once, and remembers that it passed as
-				a SHA-256 fingerprint of the version, its checksum and its files, in the same database. A fingerprint
-				names no crate and cannot be turned back into one; it only spares the dashboard downloading the same
-				file again.
-			</p>
+			{#each durableRecords as record (record.table)}
+				<h3>Stored: {record.title.toLowerCase()}</h3>
+				<p>{record.detail}</p>
+				<p>Kept {record.kept}.</p>
+			{/each}
 			<h3>Passes through, not kept</h3>
 			<ul>
 				<li>

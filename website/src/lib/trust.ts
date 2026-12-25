@@ -14,18 +14,35 @@ export const STATUS_URL = 'https://status.privatecrates.dev';
 /** A table the server keeps in Postgres (SPEC §10.1); `pnpm lint` holds the list to the server's migrations. */
 export interface DurableRecord {
 	table: string;
+	/** The record's name as a plural heading, "Terms acceptances"; it also starts "… are kept". */
+	title: string;
 	/** What a row records, as a phrase that completes "The durable records are". */
 	what: string;
 	/** What it records, as a noun phrase that completes "We store"; `storedSummary` joins them. */
 	short: string;
-	/** Whether it holds personal data. */
-	personal: boolean;
+	/** Whole sentences on when a row is written and what it holds, for a reader who wants the detail. */
+	detail: string;
+	/**
+	 * The personal data a row holds, as a noun phrase that completes "The personal data stored is", or null when it
+	 * holds none. SPEC §10.1's "Personal data" cell is "yes: " and this, or begins "no" when it is null.
+	 */
+	personal: string | null;
+	/** How long a row is kept, completing "Kept"; SPEC §10.1's "Kept" cell is the same. */
+	kept: string;
 }
 
 export const durableRecords: DurableRecord[] = records;
 
 /** Everything the service stores durably, as a phrase that completes "We store". */
 export const storedSummary = listed(durableRecords.map((record) => record.short));
+
+/** The records that hold personal data, each with what it holds. */
+export const personalRecords = durableRecords.flatMap((record) =>
+	record.personal === null ? [] : [{ ...record, personal: record.personal }]
+);
+
+/** All the personal data the service stores durably, as a phrase that completes "The personal data stored is". */
+export const personalSummary = listed(personalRecords.map((record) => record.personal));
 
 export interface Subprocessor {
 	name: string;
