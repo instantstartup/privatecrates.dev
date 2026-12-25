@@ -52,12 +52,12 @@
 	<li>
 		<strong>Choose the storage repository</strong>: a new private repository, conventionally
 		<code>crates-store</code>, or an existing empty one. It holds your registry and nothing else: the index,
-		and every crate file as a release. Only its admins should be able to read it: it holds every crate’s files, so
-		per-crate read limits hold only while nobody else can. Give nobody else access to it, and set the organisation’s
-		base permission to No permission; the account page checks who can read it. With GitHub’s
-		<a href="https://cli.github.com">gh</a> signed in as an admin, <code>cargo privatecrates setup your-org --create-storage</code>
+		and every crate file as a release. With GitHub’s <a href="https://cli.github.com">gh</a> signed in as an
+		admin, <code>cargo privatecrates setup your-org --create-storage</code>
 		creates it and turns on immutable releases (the last step) with your own login: it shows the
-		<code>gh</code> commands, asks, then runs them.
+		<code>gh</code> commands, asks, then runs them. Only its admins should be able to read it: it holds every
+		crate’s files, so per-crate read limits hold only while nobody else can. Give nobody else access to it,
+		and set the organisation’s base permission to No permission; the account page checks who can read it.
 	</li>
 	<li>
 		<strong>Install the storage App</strong> on that one repository only. It has contents write there, which it
