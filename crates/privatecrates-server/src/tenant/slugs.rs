@@ -45,15 +45,13 @@ pub(super) struct Assigned {
 }
 
 /// Which claimant serves each slug, given the recorded `holders` (slug → organisation ID):
-/// - a held slug is served only to its holder, and only while the holder's settings name it;
+/// - a held slug is served only to its holder, while the holder's settings name it;
 /// - a slug nobody holds goes to the claimant that installed the storage App first, whatever order the claimants
 ///   come in, and it becomes that organisation's;
-/// - an organisation's hold moves to another slug only when its own settings name that slug and it gets it; the slug
-///   it held is then free for others.
+/// - an organisation holds every slug it was served under: naming another slug gives up none of them.
 ///
 /// Every other claimant is refused, and logged by organisation ID.
 pub(super) fn assign_slugs(holders: &HashMap<String, u64>, claimants: Vec<Claimant>) -> Assigned {
-    let loaded: HashSet<u64> = claimants.iter().map(Claimant::org_id).collect();
     // By slug, so that the changes come out in one order whatever order the claimants came in.
     let mut claims: BTreeMap<String, Vec<Claimant>> = BTreeMap::new();
     for claimant in claimants {
@@ -63,50 +61,28 @@ pub(super) fn assign_slugs(holders: &HashMap<String, u64>, claimants: Vec<Claima
             .push(claimant);
     }
     let mut served = HashMap::new();
-    let mut free = Vec::new();
-    // Held slugs whose holder loaded naming another slug: free once the holder has that one.
-    let mut leaving = Vec::new();
+    let mut changes = Vec::new();
     for (slug, claimants) in claims {
         match holders.get(&slug).copied() {
-            None => free.push((slug, claimants)),
+            None => {
+                let Some(winner) = claimants.iter().min_by_key(|c| c.installed()) else {
+                    continue;
+                };
+                let winner = winner.org_id();
+                changes.push(HolderChange {
+                    slug: slug.clone(),
+                    org_id: winner,
+                });
+                serve(&mut served, slug, claimants, winner);
+            }
             Some(holder) if claimants.iter().any(|c| c.org_id() == holder) => {
                 serve(&mut served, slug, claimants, holder);
             }
-            Some(holder) if loaded.contains(&holder) => leaving.push((holder, slug, claimants)),
             Some(holder) => refuse(&claimants, holder),
         }
     }
-    let mut changes = Vec::new();
-    let mut moved = HashSet::new();
-    // Each round decides the free slugs, which may free slugs their winners held: at most one round per slug.
-    while !free.is_empty() {
-        for (slug, claimants) in std::mem::take(&mut free) {
-            let Some(winner) = claimants.iter().min_by_key(|c| c.installed()) else {
-                continue;
-            };
-            let winner = winner.org_id();
-            changes.push(HolderChange {
-                slug: slug.clone(),
-                org_id: winner,
-            });
-            moved.insert(winner);
-            serve(&mut served, slug, claimants, winner);
-        }
-        let (freed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut leaving)
-            .into_iter()
-            .partition(|(holder, _, _)| moved.contains(holder));
-        leaving = kept;
-        free = freed
-            .into_iter()
-            .map(|(_, slug, claimants)| (slug, claimants))
-            .collect();
-    }
-    for (holder, _, claimants) in leaving {
-        refuse(&claimants, holder);
-    }
     let mut holders = holders.clone();
     for change in &changes {
-        holders.retain(|_, org_id| *org_id != change.org_id);
         holders.insert(change.slug.clone(), change.org_id);
     }
     Assigned {
@@ -122,7 +98,7 @@ pub(super) fn assign_slugs(holders: &HashMap<String, u64>, claimants: Vec<Claima
 /// - a holder that is not present and had not left leaves now;
 /// - a holder that left [`KEPT_AFTER_LEAVING_YEARS`] or more ago, and is still not present, is freed.
 ///
-/// Each list is sorted by organisation ID.
+/// Each list is sorted by organisation ID, each organisation once.
 pub(super) fn lapse(
     holders: &HashMap<String, Holder>,
     present: &HashSet<u64>,
@@ -142,9 +118,10 @@ pub(super) fn lapse(
             }
         }
     }
-    lapse.left.sort_unstable();
-    lapse.back.sort_unstable();
-    lapse.freed.sort_unstable();
+    for list in [&mut lapse.left, &mut lapse.back, &mut lapse.freed] {
+        list.sort_unstable();
+        list.dedup();
+    }
     lapse
 }
 
@@ -241,6 +218,35 @@ mod tests {
         let assigned = assign_slugs(&kept(gone, &freed.freed), claim());
         assert_eq!(assigned.served["acme"].org_id, 2);
         assert_eq!(assigned.holders, HashMap::from([("acme".to_owned(), 2)]));
+    }
+
+    #[test]
+    fn a_holder_with_two_names_leaves_and_is_freed_once() {
+        let left = datetime!(2026-03-10 12:00 UTC);
+        let nobody = HashSet::new();
+        let names = |left_at| {
+            HashMap::from([
+                ("acme".to_owned(), holder(1, left_at)),
+                ("acme-2".to_owned(), holder(1, left_at)),
+            ])
+        };
+        assert_eq!(
+            lapse(&names(None), &nobody, left),
+            Lapse {
+                left: vec![1],
+                ..Lapse::default()
+            }
+        );
+        let gone = names(Some(left));
+        let freed = lapse(&gone, &nobody, datetime!(2032-03-10 12:00 UTC));
+        assert_eq!(
+            freed,
+            Lapse {
+                freed: vec![1],
+                ..Lapse::default()
+            }
+        );
+        assert!(kept(gone, &freed.freed).is_empty());
     }
 
     #[test]
@@ -341,7 +347,7 @@ mod tests {
     #[test]
     fn a_slug_goes_to_its_holder_or_else_to_the_first_installation() {
         // (case, holders, claims, served, holder changes in order)
-        let cases: [(&str, Pairs, &[Claim], Pairs, Pairs); 10] = [
+        let cases: [(&str, Pairs, &[Claim], Pairs, Pairs); 11] = [
             (
                 "one claim",
                 &[],
@@ -390,11 +396,18 @@ mod tests {
                 &[("a", 3)],
             ),
             (
-                "the holder naming another slug frees the old one",
+                "the holder naming another slug keeps the old one, served to nobody",
                 &[("a", 1)],
                 &[(1, "b", 0, 10), (2, "a", 1, 20)],
-                &[("a", 2), ("b", 1)],
-                &[("b", 1), ("a", 2)],
+                &[("b", 1)],
+                &[("b", 1)],
+            ),
+            (
+                "a holder naming a slug it held before is served it again",
+                &[("a", 1), ("b", 1)],
+                &[(1, "a", 0, 10), (2, "b", 0, 20)],
+                &[("a", 1)],
+                &[],
             ),
             (
                 "a held slug whose holder did not load is served to nobody else",
@@ -411,11 +424,11 @@ mod tests {
                 &[("b", 3)],
             ),
             (
-                "slugs freed in a chain",
+                "no chain: slugs held stay held",
                 &[("a", 1), ("b", 2)],
                 &[(1, "c", 0, 10), (2, "a", 0, 20), (3, "b", 0, 30)],
-                &[("a", 2), ("b", 3), ("c", 1)],
-                &[("c", 1), ("a", 2), ("b", 3)],
+                &[("c", 1)],
+                &[("c", 1)],
             ),
         ];
         for (case, holders, claims, served, changes) in cases {
@@ -437,7 +450,6 @@ mod tests {
                 assert_eq!(recorded, changes, "{context}");
                 let mut after = holders.clone();
                 for c in &assigned.changes {
-                    after.retain(|_, org_id| *org_id != c.org_id);
                     after.insert(c.slug.clone(), c.org_id);
                 }
                 assert_eq!(assigned.holders, after, "{context}");

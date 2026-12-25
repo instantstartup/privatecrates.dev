@@ -27,16 +27,16 @@
 		"detail": "For each index file in your storage repository, the registry keeps the git blob sha it last committed there, and serves the file only while it holds that blob. It notes a commit’s blob just before making it, so that a commit interrupted before it is recorded is still served. An index file from before this record is judged once, by its history, and the verdict is kept the same way. Each row is keyed by a SHA-256 fingerprint of the repository’s ID and the file’s path, which names no crate and cannot be turned back into one; a blob sha names no crate either. Each is kept with the GitHub ID of the organisation owning the repository, and deleted with the record of the registry name it holds.",
 		"personal": "the GitHub ID of the account owning the storage repository (a person's own ID for a personal account); the fingerprint names no crate",
 		"kept": "until 6 years after the organisation stops using PrivateCrates, or on its deletion request; names no crate",
-		"onDeletionRequest": "Nothing is kept: the rows go with the record of the registry name the account holds, deleted on its request once it has stopped using PrivateCrates."
+		"onDeletionRequest": "Nothing is kept: the rows go with the records of the registry names the account holds, deleted on its request once it has stopped using PrivateCrates."
 	},
 	{
 		"table": "slug_holders",
 		"what": "which organisation holds each registry name, since when, and when it stopped using PrivateCrates",
 		"short": "which organisation holds each registry name",
 		"title": "Registry names",
-		"detail": "When an organisation’s settings ask for a registry name no other organisation holds, we record its GitHub account ID as the name’s holder, and since when, so that no other organisation is served under that name. When it stops using PrivateCrates (it has installed neither of our GitHub Apps), we record when.",
+		"detail": "When an organisation’s settings ask for a registry name no other organisation holds, we record its GitHub account ID as the name’s holder, and since when, so that no other organisation is served under that name, also after its settings ask for another. When it stops using PrivateCrates (it has installed neither of our GitHub Apps), we record when.",
 		"personal": "the GitHub ID of the account holding a registry name (a person’s own ID for a personal account)",
-		"kept": "for as long as the organisation holds the name, then for 6 years after it stops using PrivateCrates, when the record is deleted and the name is free; when it moves to another name, the record moves with it and the old name is free",
-		"onDeletionRequest": "While an organisation uses PrivateCrates, the record of the registry name it holds is needed to serve it under that name. Once it has stopped, its holder may ask us to delete the record before the 6 years end; the name is then free, and another organisation may take it."
+		"kept": "for as long as the organisation holds its names, then for 6 years after it stops using PrivateCrates, when its records are deleted and every name it held is free",
+		"onDeletionRequest": "While an organisation uses PrivateCrates, the records of the registry names it holds are needed to serve it under them. Once it has stopped, its holder may ask us to delete the records before the 6 years end; every name it held is then free, and another organisation may take it."
 	}
 ]

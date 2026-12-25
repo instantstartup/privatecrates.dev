@@ -257,6 +257,59 @@ async fn a_name_is_freed_six_years_after_its_holder_stops_using_privatecrates() 
     );
 }
 
+#[tokio::test]
+async fn a_renamed_organisation_keeps_its_old_name_until_the_lapse_frees_both() {
+    let h = Harness::start().await;
+    let records = h.state.terms.records();
+    let discover_at = |now| {
+        h.state
+            .tenants
+            .discover(&h.state.gh, &h.state.blobs, records, now, &Scope::All)
+    };
+    let left_at = datetime!(2026-03-10 12:00 UTC);
+    let before = left_at - time::Duration::days(1);
+    let both = HashMap::from([
+        ("acme".to_owned(), h.org.id),
+        ("acme-2".to_owned(), h.org.id),
+    ]);
+    discover_at(before).await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(h.org.id));
+
+    h.fake.write_file(
+        h.org.storage_repo,
+        "privatecrates.toml",
+        &settings("acme-2"),
+    );
+    discover_at(before).await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme-2"), Some(h.org.id));
+    assert_eq!(serving(&h.state.tenants, "acme"), None);
+    assert_eq!(holder_orgs(records).await, both);
+
+    // Another organisation naming the old name is not served under it.
+    let globex = h.fake.add_org("globex", "acme");
+    discover_at(before).await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), None);
+    assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
+
+    // Naming the old name again serves it, with no new record.
+    h.fake
+        .write_file(h.org.storage_repo, "privatecrates.toml", &settings("acme"));
+    discover_at(before).await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(h.org.id));
+    assert_eq!(holder_orgs(records).await, both);
+
+    h.fake.uninstall_app(&h.org, READER_APP_ID);
+    h.fake.uninstall_app(&h.org, STORAGE_APP_ID);
+    discover_at(left_at).await.unwrap();
+    assert_eq!(holder_orgs(records).await, both);
+    discover_at(datetime!(2032-03-11 12:00 UTC)).await.unwrap();
+    assert_eq!(
+        holder_orgs(records).await,
+        HashMap::from([("acme".to_owned(), globex.id)])
+    );
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(globex.id));
+}
+
 fn settings(slug: &str) -> String {
     format!("slug = \"{slug}\"\n")
 }
@@ -278,7 +331,7 @@ async fn a_recorded_holder_keeps_its_name_across_a_restart() {
     let tenants = restarted(&h, h.state.terms.records()).await;
     assert_eq!(serving(&tenants, "shared"), Some(globex.id));
     assert!(tenants.by_org(h.org.id).unwrap().is_none());
-    // acme still holds its own name, which nobody else may take while its settings name another.
+    // acme still holds its own name, which nobody else may take.
     assert_eq!(serving(&tenants, "acme"), None);
     let holders = holder_orgs(h.state.terms.records()).await;
     assert_eq!(holders.get("acme"), Some(&h.org.id));

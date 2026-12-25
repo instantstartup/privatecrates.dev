@@ -142,7 +142,7 @@ async fn verified_provenance_is_remembered_by_fingerprint() {
 
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
-async fn slug_holders_are_set_moved_and_never_shared() {
+async fn slug_holders_are_added_kept_and_never_shared() {
     let db = database();
     db.migrate().await.unwrap();
     // Organisations and slugs no earlier run used: the database is shared and never cleaned.
@@ -169,21 +169,24 @@ async fn slug_holders_are_set_moved_and_never_shared() {
         .unwrap();
     held(&[("acme", a), ("globex", b)]).await;
 
-    // An organisation's row moves: its old slug is free for another in the same change.
-    db.set_slug_holders(&[hold("acme-2", a), hold("acme", c)])
-        .await
-        .unwrap();
-    held(&[("acme-2", a), ("globex", b), ("acme", c)]).await;
+    // An organisation's new slug is added beside the one it holds.
+    db.set_slug_holders(&[hold("acme-2", a)]).await.unwrap();
+    let kept = [("acme", a), ("acme-2", a), ("globex", b)];
+    held(&kept).await;
 
-    // A slug another organisation holds is refused, and the changes before it in the batch are not kept.
-    let refused = db
-        .set_slug_holders(&[hold("initech", org + 3), hold("globex", a)])
-        .await;
-    assert!(
-        matches!(refused, Err(RecordsError::SlugHeld)),
-        "{refused:?}"
-    );
-    held(&[("acme-2", a), ("globex", b), ("acme", c)]).await;
+    // A slug already held is refused, also one its holder no longer names, and the changes before it in the batch are
+    // not kept.
+    for batch in [
+        vec![hold("acme", c)],
+        vec![hold("initech", org + 3), hold("globex", a)],
+    ] {
+        let refused = db.set_slug_holders(&batch).await;
+        assert!(
+            matches!(refused, Err(RecordsError::SlugHeld)),
+            "{batch:?}: {refused:?}"
+        );
+        held(&kept).await;
+    }
     assert!(
         !db.slug_holders()
             .await
@@ -204,7 +207,7 @@ async fn lapse_marks_clears_and_frees() {
         slug: slug(name),
         org_id,
     };
-    db.set_slug_holders(&[hold("acme", a), hold("globex", b)])
+    db.set_slug_holders(&[hold("acme", a), hold("acme-2", a), hold("globex", b)])
         .await
         .unwrap();
     let left = datetime!(2026-01-01 0:00 UTC);
@@ -219,6 +222,7 @@ async fn lapse_marks_clears_and_frees() {
     db.record_lapse(&leaving(&[a]), later).await.unwrap();
     let found = db.slug_holders().await.unwrap();
     assert_eq!(found[&slug("acme")].left_at, Some(left));
+    assert_eq!(found[&slug("acme-2")].left_at, Some(left));
     assert_eq!(found[&slug("globex")].left_at, Some(left));
 
     let lapse = Lapse {
@@ -230,12 +234,17 @@ async fn lapse_marks_clears_and_frees() {
     db.record_lapse(&lapse, later).await.unwrap();
     let found = db.slug_holders().await.unwrap();
     assert!(!found.contains_key(&slug("acme")));
+    assert!(!found.contains_key(&slug("acme-2")));
     assert_eq!(found[&slug("globex")].org_id, b);
     assert_eq!(found[&slug("globex")].left_at, None);
 
-    // A freed name is another organisation's to take.
-    db.set_slug_holders(&[hold("acme", c)]).await.unwrap();
-    assert_eq!(db.slug_holders().await.unwrap()[&slug("acme")].org_id, c);
+    // Every name of a freed holder is another organisation's to take.
+    db.set_slug_holders(&[hold("acme", c), hold("acme-2", c)])
+        .await
+        .unwrap();
+    let found = db.slug_holders().await.unwrap();
+    assert_eq!(found[&slug("acme")].org_id, c);
+    assert_eq!(found[&slug("acme-2")].org_id, c);
 }
 
 fn head(blob: Option<(&str, IndexBlobSource)>, pending: Option<&str>) -> IndexHead {
