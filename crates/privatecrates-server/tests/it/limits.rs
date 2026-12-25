@@ -232,6 +232,50 @@ async fn a_flood_of_made_up_tokens_does_not_reach_github() {
     assert!(h.fake.calls().is_empty(), "{:?}", h.fake.calls());
 }
 
+/// A token GitHub accepted before is checked again without waiting behind tokens not seen before: its user is served
+/// while made-up tokens are refused.
+#[tokio::test]
+async fn a_known_token_is_served_while_new_tokens_wait() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    let alice = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
+    assert_eq!(
+        h.get("/index/config.json", Some(&alice)).await.status(),
+        200
+    );
+    let burst = crate::common::NEW_TOKENS.burst;
+    let mut refused = false;
+    for i in 0..=burst {
+        let response = h
+            .get("/index/config.json", Some(&format!("gho_madeup{i:04}")))
+            .await;
+        if response.status() == 429 {
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused, "no new token was refused");
+
+    // The user's cached access is dropped, as a webhook does: their token is checked with GitHub again, and served.
+    h.state
+        .permissions
+        .forget_installation(h.org.reader_installation)
+        .await;
+    h.fake.clear_calls();
+    assert_eq!(
+        h.get("/index/config.json", Some(&alice)).await.status(),
+        200
+    );
+    assert!(
+        h.fake
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("GET /user/installations/")),
+        "{:?}",
+        h.fake.calls()
+    );
+}
+
 /// The server's own stack: compressed uploads are refused before anything reads them, and large responses go out
 /// compressed when the client accepts it.
 #[tokio::test]

@@ -17,6 +17,7 @@ pub mod http_error;
 mod log_chain;
 pub mod members;
 pub mod metrics;
+mod new_tokens;
 pub mod oidc;
 pub mod pricing;
 pub mod publish;
