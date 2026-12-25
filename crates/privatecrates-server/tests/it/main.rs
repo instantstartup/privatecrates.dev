@@ -15,6 +15,7 @@ mod limits;
 mod load;
 mod log_fields;
 mod personal;
+mod publish_gate;
 mod publishers;
 mod records;
 mod registry;

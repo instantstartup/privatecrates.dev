@@ -396,6 +396,11 @@ approach ever fails (for example, a proxy strips redirects), fall back to stream
 Request body, from Cargo's web API: a 32-bit little-endian length, the JSON metadata, a 32-bit little-endian length,
 then the `.crate` bytes.
 
+Before any of the body is read, the publisher is identified from the `Authorization` header alone: a person who may
+use the registry (§4.1), or a workflow in the organisation, from its OIDC token's signature, issuer and expiry. Anyone
+else, and a read-only registry token, is refused there, and so is a body whose declared length passes the cap. The
+body is then read up to the cap, and the OIDC token's audience checked once the bytes are known.
+
 Validation, rejected with Cargo's error format `{"errors":[{"detail":"…"}]}` and a plain-words message:
 1. **Token:** either
    - a bound OIDC token (§6.4) whose audience names this crate, version and the sha256 of the uploaded bytes, from the

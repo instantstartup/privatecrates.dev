@@ -41,7 +41,7 @@ use apollo_errors::Error;
 use apollo_opentelemetry::tower::ServiceBuilderExt;
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, Request},
+    extract::Request,
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -304,17 +304,13 @@ impl AppState {
     }
 }
 
-/// A publish's body beyond the `.crate` itself: the metadata JSON and the framing.
-const PUBLISH_OVERHEAD: u64 = 1024 * 1024;
-
 /// Routes each request by its `Host`: the apex serves the website and account API, `www.` redirects to the apex,
 /// and `{slug}.` serves that tenant's registry. `/healthz` answers on any host.
 pub fn router(state: Arc<AppState>) -> Router {
     let apex = apex_router(state.clone());
     let tenant = tenant_router(state.clone());
     let https = state.config.public_scheme == "https";
-    let max_body =
-        u64::try_from(state.config.max_crate_bytes).unwrap_or(u64::MAX) + PUBLISH_OVERHEAD;
+    let max_body = publish_gate::body_limit(&state.config);
     Router::new()
         .route("/healthz", get(routes::healthz))
         .with_state(state.clone())
@@ -453,7 +449,6 @@ fn apex_router(state: Arc<AppState>) -> Router {
 
 /// A tenant's registry, on `{slug}.{BASE_DOMAIN}`.
 fn tenant_router(state: Arc<AppState>) -> Router {
-    let publish_limit = state.config.max_crate_bytes + 10 * 1024 * 1024;
     let registry = Router::new()
         // Someone who opens the registry's address in a browser gets the page for developers.
         .route(
@@ -463,10 +458,7 @@ fn tenant_router(state: Arc<AppState>) -> Router {
         .route("/login", get(routes::login_page))
         .route("/index/config.json", get(routes::config_json))
         .route("/index/{*path}", get(routes::index_file))
-        .route(
-            "/api/v1/crates/new",
-            put(routes::publish).layer(DefaultBodyLimit::max(publish_limit)),
-        )
+        .route("/api/v1/crates/new", put(routes::publish))
         .route(
             "/api/v1/crates/{name}/{version}/download",
             get(routes::download),
