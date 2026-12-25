@@ -107,7 +107,8 @@ export function outsideTrustBoundary(markdown) {
 	return lines.map((line, i) => (start >= 0 && i >= start && i < end ? '' : line)).join('\n');
 }
 
-const TERMS = String.raw`terms acceptances?|accepted (?:our|the) terms`;
+/** A record is named in prose or by its table's name. */
+const TERMS = String.raw`terms[ _]acceptances?|accepted (?:our|the) terms`;
 /** "Registry name" alone is not enough: setup steps name it beside accepting the terms. */
 const OTHERS = String.raw`provenance|fingerprints?|holds? each registry name|slug[ _]holders?`;
 /** Within one sentence: any character but a full stop that ends one, which a space or the text's end follows. */

@@ -117,6 +117,8 @@ for (const [name, spec] of withoutTable) {
 const summaries = [
 	['terms, then provenance', 'We keep terms acceptances and provenance fingerprints.', [1]],
 	['provenance, then terms', 'One line.\nWe keep provenance fingerprints and terms acceptances.', [2]],
+	['table names', '`terms_acceptances` and `provenance_verdicts` are kept in Postgres.', [1]],
+	['table names, provenance first', 'every table (`provenance_verdicts`, `terms_acceptances`)', [1]],
 	['who accepted our terms', 'a record of who accepted our terms, and fingerprints of', [1]],
 	['across lines and tags', '<p>\nwho accepted the terms\n<br /> and who holds each registry name.', [2]],
 	['a dot inside a word', 'who accepted our terms (`docs/x.md`) and fingerprints', [1]],
