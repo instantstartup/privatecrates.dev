@@ -14,6 +14,7 @@ pub mod error;
 pub mod file_limit;
 pub mod github;
 pub mod http_error;
+pub mod kms;
 mod log_chain;
 pub mod members;
 pub mod metrics;
