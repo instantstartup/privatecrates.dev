@@ -9,6 +9,7 @@ pub mod check;
 pub mod git;
 pub mod provenance;
 pub mod remote;
+pub mod settings;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -66,10 +67,9 @@ pub struct Report {
     pub state: State,
 }
 
-impl Report {
-    pub fn has_errors(&self) -> bool {
-        self.findings.iter().any(|f| f.severity == Severity::Error)
-    }
+/// Whether any finding is an error, which fails the run.
+pub fn has_errors(findings: &[Finding]) -> bool {
+    findings.iter().any(|f| f.severity == Severity::Error)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -88,7 +88,18 @@ struct Change<'a> {
     commit: &'a str,
     path: &'a str,
     old: Option<&'a str>,
-    new: Option<&'a str>,
+    new: NewFile<'a>,
+}
+
+/// A file as one commit left it.
+#[derive(Clone, Copy)]
+enum NewFile<'a> {
+    Deleted,
+    Text(&'a str),
+    /// Not UTF-8, first at this line.
+    NotUtf8 {
+        line: usize,
+    },
 }
 
 /// The owners of a crate when a version was appended, and whether it was the crate's first version.
@@ -144,17 +155,29 @@ pub fn verify(
     // Current content of the files that matter, as the history is replayed.
     let mut files: HashMap<String, String> = HashMap::new();
     let mut appended: BTreeMap<String, Appended> = BTreeMap::new();
+    // privatecrates.toml's bytes as the history is replayed, judged as the server reads them.
+    let mut settings: Option<Vec<u8>> = None;
+    // Index and owners files that are not UTF-8, with the line of the first bad byte. Cargo and the service can't
+    // read them, so `files` keeps their last readable content and the head's are reported.
+    let mut not_utf8: BTreeMap<String, usize> = BTreeMap::new();
 
     for commit in &commits {
-        let mut changes: Vec<(String, Option<String>)> = git
-            .changed_paths(commit)?
-            .into_iter()
-            .filter(|p| p.starts_with(INDEX_DIR) || p.starts_with(OWNERS_DIR) || p == SETTINGS_PATH)
-            .map(|p| {
-                let content = git.show(commit, &p).ok();
-                (p, content)
-            })
-            .collect();
+        let mut changes: Vec<(String, Option<Vec<u8>>)> = Vec::new();
+        for changed in git.changed_paths(commit)? {
+            let path = changed.path;
+            if !(path.starts_with(INDEX_DIR)
+                || path.starts_with(OWNERS_DIR)
+                || path == SETTINGS_PATH)
+            {
+                continue;
+            }
+            let bytes = if changed.deleted {
+                None
+            } else {
+                Some(git.file(commit, &path)?)
+            };
+            changes.push((path, bytes));
+        }
         // Owners files first, so an index line is attributed to the owners in force after its commit.
         changes.sort_by_key(|(p, _)| !p.starts_with(OWNERS_DIR));
         let by_app = if checking && !changes.is_empty() {
@@ -164,29 +187,69 @@ pub fn verify(
             false
         };
         let short = &commit[..commit.len().min(12)];
-        for (path, new) in changes {
-            let old = files.get(&path).cloned();
+        for (path, bytes) in changes {
+            if !path.starts_with(INDEX_DIR) && checking {
+                let old_present = if path == SETTINGS_PATH {
+                    settings.is_some()
+                } else {
+                    files.contains_key(&path) || not_utf8.contains_key(&path)
+                };
+                v.config_change(by_app, short, &path, old_present, bytes.is_some());
+            }
+            if path == SETTINGS_PATH {
+                settings.clone_from(&bytes);
+            }
+            // Ok: the text, or None when deleted. Err: the line of the first byte that is not UTF-8.
+            let decoded = match bytes.map(String::from_utf8).transpose() {
+                Ok(new) => Ok(new),
+                // check_settings reports privatecrates.toml.
+                Err(_) if path == SETTINGS_PATH => continue,
+                Err(e) => {
+                    let valid = &e.as_bytes()[..e.utf8_error().valid_up_to()];
+                    Err(valid.iter().filter(|b| **b == b'\n').count() + 1)
+                }
+            };
             if path.starts_with(INDEX_DIR) {
+                let new = match &decoded {
+                    Ok(None) => NewFile::Deleted,
+                    Ok(Some(text)) => NewFile::Text(text),
+                    Err(line) => NewFile::NotUtf8 { line: *line },
+                };
                 let change = Change {
                     checking,
                     by_app,
                     commit: short,
                     path: &path,
-                    old: old.as_deref(),
-                    new: new.as_deref(),
+                    old: files.get(&path).map(String::as_str),
+                    new,
                 };
                 v.index_change(&change, &files, &mut appended);
-            } else if checking {
-                v.config_change(by_app, short, &path, old.is_some(), new.is_some());
             }
-            match new {
-                Some(content) => files.insert(path, content),
-                None => files.remove(&path),
-            };
+            match decoded {
+                Ok(new) => {
+                    not_utf8.remove(&path);
+                    match new {
+                        Some(content) => files.insert(path, content),
+                        None => files.remove(&path),
+                    };
+                }
+                Err(line) => {
+                    not_utf8.insert(path, line);
+                }
+            }
         }
         if state.commit.as_ref() == Some(commit) {
             checking = true;
         }
+    }
+    v.findings
+        .extend(settings::check_settings(settings.as_deref()));
+    for (path, line) in not_utf8 {
+        v.report(
+            Severity::Error,
+            path,
+            format!("the file is not UTF-8 at line {line}: Cargo and the registry can't read it"),
+        );
     }
 
     let mut versions = state.versions.clone();
@@ -266,6 +329,29 @@ impl Verifier<'_> {
             old,
             new,
         } = change;
+        if checking && !by_app {
+            self.report(
+                Severity::Error,
+                path,
+                format!("commit {commit} changed the index but was not made by the storage App"),
+            );
+        }
+        let new = match new {
+            NewFile::Deleted => None,
+            NewFile::Text(text) => Some(text),
+            NewFile::NotUtf8 { line } => {
+                if checking {
+                    self.report(
+                        Severity::Error,
+                        path,
+                        format!(
+                            "commit {commit} left an index file that is not UTF-8 at line {line}"
+                        ),
+                    );
+                }
+                return;
+            }
+        };
         let parse = |text: Option<&str>| text.map(IndexFile::parse).transpose();
         let (old_file, new_file) = match (parse(old), parse(new)) {
             (Ok(o), Ok(n)) => (o, n),
@@ -296,15 +382,6 @@ impl Verifier<'_> {
         };
         let new_lines = new_file.lines();
         if checking {
-            if !by_app {
-                self.report(
-                    Severity::Error,
-                    path,
-                    format!(
-                        "commit {commit} changed the index but was not made by the storage App"
-                    ),
-                );
-            }
             let without_yank = |l: &serde_json::Value| {
                 let mut l = l.clone();
                 if let Some(o) = l.as_object_mut() {

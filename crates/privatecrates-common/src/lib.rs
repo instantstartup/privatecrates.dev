@@ -4,7 +4,9 @@ pub mod audience;
 pub mod index;
 pub mod install;
 pub mod name;
+pub mod settings;
 pub mod storage;
+pub mod storage_file;
 pub mod trigger;
 pub mod verifier;
 

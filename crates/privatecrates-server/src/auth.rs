@@ -7,13 +7,14 @@ use std::{
 };
 
 use axum::http::{HeaderMap, HeaderValue, header};
+use privatecrates_common::settings::CiRead;
 use sha2::{Digest, Sha256};
 
 use crate::{
     error::ApiError,
     github::{AppKind, GitHub, GitHubError},
     oidc::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
-    tenant::{CiRead, Tenant},
+    tenant::Tenant,
     token_bucket::{TokenBucket, TokenBucketConfig},
 };
 

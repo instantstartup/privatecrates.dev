@@ -22,9 +22,12 @@ use crate::{
     error::ApiError,
     github::{AppKind, FileWrite, GitHubError, Release},
     oidc::{ActionsClaims, OidcError},
-    tenant::{NameClash, Owner, Tenant, index_path, owner_path},
+    tenant::{Owner, Tenant, index_path, owner_path},
 };
-use privatecrates_common::storage::{crate_asset_name, provenance_asset_name, release_tag};
+use privatecrates_common::{
+    settings::NameClash,
+    storage::{crate_asset_name, provenance_asset_name, release_tag},
+};
 
 const INDEX_RETRIES: usize = 5;
 

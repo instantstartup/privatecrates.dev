@@ -6,7 +6,8 @@ use apollo_errors::Error;
 use miette::Diagnostic;
 use url::Url;
 
-use crate::{tenant::is_reserved, token_bucket::TokenBucketConfig};
+use crate::token_bucket::TokenBucketConfig;
+use privatecrates_common::settings::is_reserved;
 
 /// The production apex; any other `BASE_DOMAIN` is kept out of search engines.
 const PRODUCTION_DOMAIN: &str = "privatecrates.dev";

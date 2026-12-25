@@ -12,6 +12,13 @@ pub struct GitError {
     message: String,
 }
 
+/// A path one commit changed.
+pub struct Changed {
+    pub path: String,
+    /// Whether the commit deleted it, so it has no content there.
+    pub deleted: bool,
+}
+
 pub struct Git {
     dir: PathBuf,
 }
@@ -24,6 +31,13 @@ impl Git {
     }
 
     fn run(&self, args: &[&str]) -> Result<String, GitError> {
+        String::from_utf8(self.run_bytes(args)?).map_err(|e| GitError {
+            args: args.join(" "),
+            message: e.to_string(),
+        })
+    }
+
+    fn run_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
         let error = |message: String| GitError {
             args: args.join(" "),
             message,
@@ -39,7 +53,7 @@ impl Git {
                 String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             ));
         }
-        String::from_utf8(output.stdout).map_err(|e| error(e.to_string()))
+        Ok(output.stdout)
     }
 
     /// Commits on the current branch's first-parent line, oldest first.
@@ -52,26 +66,29 @@ impl Git {
     }
 
     /// Paths a commit changed relative to its first parent.
-    pub fn changed_paths(&self, commit: &str) -> Result<Vec<String>, GitError> {
+    pub fn changed_paths(&self, commit: &str) -> Result<Vec<Changed>, GitError> {
         Ok(self
             .run(&[
                 "diff-tree",
                 "-r",
                 "--root",
                 "--no-commit-id",
-                "--name-only",
+                "--name-status",
                 "-m",
                 "--first-parent",
                 commit,
             ])?
             .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(status, path)| Changed {
+                path: path.to_owned(),
+                deleted: status.starts_with('D'),
+            })
             .collect())
     }
 
-    /// A file's content at a commit. An error if the file does not exist there.
-    pub fn show(&self, commit: &str, path: &str) -> Result<String, GitError> {
-        self.run(&["show", &format!("{commit}:{path}")])
+    /// A file's bytes at a commit. An error if the file does not exist there, or git can't read it.
+    pub fn file(&self, commit: &str, path: &str) -> Result<Vec<u8>, GitError> {
+        self.run_bytes(&["cat-file", "blob", &format!("{commit}:{path}")])
     }
 }
