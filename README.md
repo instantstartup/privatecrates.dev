@@ -84,12 +84,9 @@ GitHub Apps and Stripe, is in [`docs/deploy.md`](docs/deploy.md).
   licensed under either of the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your
   option.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the MIT/Apache-2.0
-crates shall be dual-licensed as above, without any additional terms or conditions.
-
-We do not accept code contributions to the BSL-licensed parts (the server, the website and the status page), because
-the Licensor must hold every right in them to offer them under other terms. Bug reports and suggestions for them
-are very welcome as issues.
+We don't take outside pull requests. Bug reports and suggestions are welcome as
+[issues](https://github.com/instantstartup/privatecrates.dev/issues); report a security problem as
+[`SECURITY.md`](SECURITY.md) says.
 
 Release binaries include `THIRD-PARTY-LICENSES.txt`, the licences of every crate compiled into them. The website and
 the status page serve theirs at `/third-party-licenses.txt`.
