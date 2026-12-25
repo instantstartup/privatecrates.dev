@@ -188,8 +188,6 @@ fn wait_after_failure(error: &DiscoveryError, failures: u32, every: Duration) ->
 #[derive(Debug, Clone, Copy)]
 struct Schedule {
     last_start: Option<Instant>,
-    /// Until when GitHub limited our rate.
-    limited_until: Option<Instant>,
     /// When the timer starts a run of every organisation: `every` after a success, [`wait_after_failure`] after a
     /// failure.
     timer_due: Instant,
@@ -201,22 +199,23 @@ impl Schedule {
     fn new(timer_due: Instant) -> Self {
         Self {
             last_start: None,
-            limited_until: None,
             timer_due,
             failures: 0,
         }
     }
 
     /// When the next run starts, `now` at the soonest: at `timer_due`, or as soon as allowed when a request asked for
-    /// one; never within `interval` of the last start, nor before GitHub's rate limit lifts. A request does not wait
-    /// out the backoff after other failures: `interval` already bounds how often requests call GitHub.
+    /// one; never within `interval` of the last start. After a failure a request waits for `timer_due` too, the
+    /// [`wait_after_failure`] with GitHub's rate limit in it, so a failing GitHub is called no more often for being
+    /// asked.
     fn next_start(&self, now: Instant, requested: bool, interval: Duration) -> Instant {
-        let wanted = if requested { now } else { self.timer_due };
-        let spaced = self.last_start.map(|start| start + interval);
-        [spaced, self.limited_until]
-            .into_iter()
-            .flatten()
-            .fold(wanted.max(now), Instant::max)
+        let wanted = if requested && self.failures == 0 {
+            now
+        } else {
+            self.timer_due
+        };
+        let spaced = self.last_start.map_or(now, |start| start + interval);
+        wanted.max(spaced).max(now)
     }
 
     /// Only a run of every organisation moves the timer on: a run of a few leaves the others as the last full run
@@ -224,7 +223,6 @@ impl Schedule {
     fn succeeded(&mut self, started: Instant, ended: Instant, full: bool, every: Duration) {
         *self = Self {
             last_start: Some(started),
-            limited_until: None,
             timer_due: if full { ended + every } else { self.timer_due },
             failures: 0,
         };
@@ -242,7 +240,6 @@ impl Schedule {
         let wait = wait_after_failure(error, failures, every);
         *self = Self {
             last_start: Some(started),
-            limited_until: retry_after(error).map(|after| ended + after),
             timer_due: ended + wait,
             failures,
         };
@@ -500,35 +497,28 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn next_start_spaces_runs_and_waits_for_github() {
+    async fn next_start_spaces_runs_and_waits_out_failures() {
         let now = Instant::now();
         let secs = Duration::from_secs;
         let interval = secs(10);
-        let schedule = |last_start: u64, limited_until: Option<u64>, timer_due: u64| Schedule {
+        let schedule = |last_start: u64, failures: u32, timer_due: u64| Schedule {
             last_start: Some(now - secs(last_start)),
-            limited_until: limited_until.map(|s| now + secs(s)),
             timer_due: now + secs(timer_due),
-            failures: 0,
+            failures,
         };
         for (name, schedule, requested, start) in [
-            ("the timer alone", schedule(30, None, 570), false, secs(570)),
+            ("the timer alone", schedule(30, 0, 570), false, secs(570)),
             (
                 "a request within the interval",
-                schedule(3, None, 597),
+                schedule(3, 0, 597),
                 true,
                 secs(7),
             ),
             (
-                "a request in a rate limit",
-                schedule(3, Some(60), 60),
+                "a request in a backoff longer than the interval",
+                schedule(30, 1, 320),
                 true,
-                secs(60),
-            ),
-            (
-                "a request in a backoff",
-                schedule(30, None, 320),
-                true,
-                secs(0),
+                secs(320),
             ),
         ] {
             assert_eq!(
