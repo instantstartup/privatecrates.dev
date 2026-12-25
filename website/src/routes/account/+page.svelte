@@ -12,7 +12,7 @@
 	import TestModeNotice from '$lib/account/TestModeNotice.svelte';
 	import {
 		api,
-		ApiError,
+		type ApiError,
 		isActive,
 		loginUrl,
 		planOf,

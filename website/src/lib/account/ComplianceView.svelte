@@ -2,7 +2,7 @@
 	import { untrack } from 'svelte';
 	import {
 		api,
-		ApiError,
+		type ApiError,
 		auditCsvUrl,
 		toApiError,
 		type AuditEntry,

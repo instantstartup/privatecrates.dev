@@ -1,7 +1,7 @@
 <script lang="ts">
 	import {
 		api,
-		ApiError,
+		type ApiError,
 		hasSubscription,
 		isActive,
 		planOf,
