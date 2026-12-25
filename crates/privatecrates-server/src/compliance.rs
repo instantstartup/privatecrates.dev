@@ -546,6 +546,7 @@ fn problem_code(issue: &Issue) -> &'static str {
         // Only the verifier's replay can miss a version; the server always passes how it was published.
         Issue::NotInHistory => "not_in_history",
         Issue::ProvenanceInvalid(_) => "provenance_invalid",
+        Issue::ProvenanceKeyNotPublished { .. } => "provenance_key_not_published",
         Issue::ProvenanceMissing { .. } => "provenance_missing",
         Issue::ManualPublish => "manual_publish",
     }

@@ -28,6 +28,8 @@ struct Mem {
     crates_io: HashSet<String>,
     commit_lookups: RefCell<usize>,
     next_id: RefCell<u64>,
+    /// GitHub's OIDC key set; the testkit's when `None`.
+    jwks: Option<Value>,
 }
 
 impl Remote for Mem {
@@ -50,7 +52,7 @@ impl Remote for Mem {
         Ok(self.assets[&id].clone())
     }
     fn jwks(&self) -> Result<JwkSet, RemoteError> {
-        Ok(serde_json::from_value(oidc_jwks()).unwrap())
+        Ok(serde_json::from_value(self.jwks.clone().unwrap_or_else(oidc_jwks)).unwrap())
     }
     fn crates_io_exists(&self, name: &str) -> Result<bool, RemoteError> {
         Ok(self.crates_io.contains(name))
@@ -655,7 +657,30 @@ fn forged_or_misused_provenance_is_reported() {
         append_v3(&repo, &mut mem, Some(jwt), None);
         let e = errors(&run(&repo, &mem, &State::default()));
         assert!(e.iter().any(|e| e.contains(expected)), "{case}: {e:?}");
+        assert!(
+            !e.iter().any(|e| e.contains("no longer publishes")),
+            "{case}: {e:?}"
+        );
     }
+}
+
+#[test]
+fn a_version_signed_by_a_key_github_no_longer_publishes_is_reported_apart_from_a_forgery() {
+    let (repo, mut mem) = published();
+    mem.jwks = Some(json!({ "keys": [] }));
+    let report = run(&repo, &mem, &State::default());
+    let e = errors(&report);
+    assert_eq!(e.len(), 2, "{e:?}");
+    for (e, version) in e.iter().zip(["0.1.0", "0.2.0"]) {
+        assert!(
+            e.starts_with(&format!("story_engine {version}: "))
+                && e.contains("fake-oidc-key")
+                && e.contains("no longer publishes")
+                && !e.contains("invalid"),
+            "{e}"
+        );
+    }
+    assert!(report.state.versions.is_empty());
 }
 
 #[test]
