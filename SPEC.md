@@ -115,10 +115,10 @@ App's web flow; the session is an encrypted cookie holding the user's token, so 
 
 Onboarding (`/account`) walks an organisation administrator through installing the Apps, creating the storage
 repository, turning on its immutable releases, choosing a slug (the storage App then *creates* `privatecrates.toml`;
-it may never change it afterwards) and starting the subscription. A slug is free to choose only when no organisation
-holds it, whether or not it is served. Neither App can read the immutable-releases setting
-(it needs repository administration, §6.1), so the checklist marks that step `unchecked`, links to the repository's
-settings, and ticks it once the index holds a version: a version's index line is written only after its release was
+it may never change it afterwards) and starting the subscription. A slug is free to choose only when no other
+organisation holds it, whether or not it is served. Neither App can read the immutable-releases setting (it needs
+repository administration, §6.1), so the checklist marks that step `unchecked`, links to the repository's settings,
+and ticks it once the index holds a version: a version's index line is written only after its release was
 confirmed immutable (§6). An `unchecked` step holds nothing back. `cargo privatecrates setup` checks the setting with
 the admin's own `gh` login whenever that login can read it, after the first publish too, so a setting turned off later
 shows as a step to do before the next publish is refused.
