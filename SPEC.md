@@ -708,7 +708,7 @@ guarantee delivery, so the TTLs in §8 remain the upper bound on staleness. Ever
 | `member` (collaborator added, removed, edited) | reader | drop that user's cached repository sets |
 | `repository` (renamed, transferred, deleted, visibility changed) | reader | handle owning repositories deleted or moved out (§6.2); drop the tenant's caches. Owners files are not rewritten: `repository_id` is authoritative, and the storage App may never change an existing owners file |
 | `github_app_authorization` (revoked) | reader | drop that user's cached repository sets |
-| `push` to the storage repository | storage | reload `privatecrates.toml`, `owners/` and changed index files; update the search index. For a storage repository no organisation is served from, a push to its default branch that changes `privatecrates.toml` runs discovery at once |
+| `push` to the storage repository | storage | reload `privatecrates.toml`, `owners/` and changed index files; update the search index. For a storage repository no organisation is served from, a push to its default branch that changes `privatecrates.toml` asks for a discovery of that organisation; discoveries start at most every 10 s |
 
 To drop a user's cached sets, the permission cache keeps a secondary index from GitHub user ID to token hashes.
 
