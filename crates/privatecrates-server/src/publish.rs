@@ -631,6 +631,20 @@ async fn check_dependencies(
     publisher: &Publisher,
     meta: &PublishMetadata,
 ) -> Result<(), ApiError> {
+    // A workflow reads its dependencies as its registry token would: by the tenant's `ci_read`.
+    let workflow;
+    let caller = match publisher {
+        Publisher::Workflow { claims, .. } => {
+            workflow = Caller::Ci {
+                repository_id: claims
+                    .repository_id()
+                    .ok_or(ApiError::OidcRepositoryMissing)?,
+                actor: claims.actor_id().map(|id| (claims.actor.clone(), id)),
+            };
+            &workflow
+        }
+        Publisher::User { caller, .. } => caller,
+    };
     for dep in &meta.deps {
         match dep.registry.as_deref() {
             Some(registry) if is_crates_io(registry) => {}
@@ -648,14 +662,7 @@ async fn check_dependencies(
                 if tenant.file_sha(&index_path(&dep.name)).is_none() {
                     return Err(missing());
                 }
-                let readable = match publisher {
-                    // CI reads follow the tenant's `ci_read` policy.
-                    Publisher::Workflow { .. } => true,
-                    Publisher::User { caller, .. } => {
-                        resolver.can_read(caller, owner.repository_id).await?
-                    }
-                };
-                if !readable {
+                if !resolver.can_read(caller, owner.repository_id).await? {
                     return Err(missing());
                 }
             }

@@ -20,6 +20,9 @@ use privatecrates_server::{
 use privatecrates_testkit::{FakeGitHub, Org, READER_APP_ID, STORAGE_APP_ID, stripe::FakeStripe};
 use serde_json::{Value, json};
 
+/// The key the server signs registry tokens with.
+pub const REGISTRY_TOKEN_SECRET: &[u8] = b"a test secret that is long enough to sign with";
+
 /// Each App signs its webhooks with its own secret.
 pub const READER_WEBHOOK_SECRET: &[u8] = b"the reader App's webhook secret";
 pub const STORAGE_WEBHOOK_SECRET: &[u8] = b"the storage App's webhook secret";
@@ -129,7 +132,7 @@ impl Harness {
                 id: STORAGE_APP_ID,
                 private_key_pem: privatecrates_testkit::app_private_key().as_bytes().to_vec(),
             },
-            registry_token_secret: b"a test secret that is long enough to sign with".to_vec(),
+            registry_token_secret: REGISTRY_TOKEN_SECRET.to_vec(),
             webhook_secrets: vec![
                 READER_WEBHOOK_SECRET.to_vec(),
                 STORAGE_WEBHOOK_SECRET.to_vec(),

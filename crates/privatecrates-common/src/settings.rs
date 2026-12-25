@@ -63,11 +63,15 @@ pub enum NameClash {
     Warn,
 }
 
+/// What a GitHub Actions workflow may read with a registry token (SPEC §6.4).
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum CiRead {
-    /// An Actions OIDC token from any repository in the organisation may read every crate.
+    /// A crate whose owning repository is the workflow's own, or one the run's actor can read.
     #[default]
+    #[serde(rename = "same-access")]
+    SameAccess,
+    /// Any workflow in the organisation reads every crate: an Actions OIDC token from any of its repositories.
     Organisation,
 }
 
@@ -95,7 +99,7 @@ mod tests {
     fn settings() {
         let s = parse_settings(b"slug = \"acme\"\n").unwrap();
         assert_eq!(s.name_clash, NameClash::Refuse);
-        assert_eq!(s.ci_read, CiRead::Organisation);
+        assert_eq!(s.ci_read, CiRead::SameAccess);
         assert!(!s.allow_manual_publish);
         assert!(
             parse_settings(b"slug = \"acme\"\nallow_manual_publish = true\n")
@@ -127,6 +131,19 @@ mod tests {
         assert!(parse_settings(b"slug = \"a.b\"").is_err());
         assert!(parse_settings(b"slug = \"acme\"\nunknown = 1").is_err());
         assert!(parse_settings(b"slug = \"www\"").is_err());
+    }
+
+    #[test]
+    fn ci_read_takes_same_access_or_organisation() {
+        for (line, read) in [
+            ("ci_read = \"same-access\"", Some(CiRead::SameAccess)),
+            ("ci_read = \"organisation\"", Some(CiRead::Organisation)),
+            ("ci_read = \"sameaccess\"", None),
+            ("ci_read = \"same_access\"", None),
+        ] {
+            let parsed = parse_settings(format!("slug = \"acme\"\n{line}\n").as_bytes());
+            assert_eq!(parsed.ok().map(|s| s.ci_read), read, "{line}");
+        }
     }
 
     #[test]
