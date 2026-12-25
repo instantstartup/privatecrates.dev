@@ -79,7 +79,7 @@ pub(super) fn storage_access_step(
         ),
         StorageReaders::Read(Ok(readers)) => {
             let who = match readers.non_admins() {
-                _ if readers.truncated => "More than 1000 accounts can read".to_owned(),
+                _ if readers.truncated => "More than 1000 accounts, not all of them checked, can read".to_owned(),
                 0 => return Step::new("storage_access", true, "").action_for(github, repo),
                 1 => "1 account that is not an admin can read".to_owned(),
                 n => format!("{n} accounts that are not admins can read"),
@@ -174,7 +174,7 @@ mod tests {
                 step(false, Some(REPO), &listed(1000, 0, true)),
                 json!({
                     "id": "storage_access", "status": "unchecked",
-                    "warning": "More than 1000 accounts can read acme/crates-store, which holds every crate's files.",
+                    "warning": "More than 1000 accounts, not all of them checked, can read acme/crates-store, which holds every crate's files.",
                     "detail": ORG_FIX, "action_url": ACCESS,
                 }),
             ),
