@@ -76,6 +76,14 @@ use crate::{
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum StartError {
+    #[error(
+        "REGISTRY_TOKEN_SECRET can't be used as a signing key: set it to at least 32 random bytes"
+    )]
+    #[diagnostic(code(start::registry_tokens))]
+    RegistryTokens {
+        #[from]
+        source: jsonwebtoken::errors::Error,
+    },
     #[error("setting up GitHub failed")]
     #[diagnostic(code(start::github))]
     GitHub {
@@ -148,7 +156,7 @@ impl AppState {
             blobs: tenant::blob_cache(),
             permissions: PermissionCache::new(config.permission_ttl, config.new_tokens),
             oidc: Oidc::new(config.oidc_issuer.clone(), config.oidc_jwks_url.clone()),
-            registry_tokens: RegistryTokens::new(&config.registry_token_secret),
+            registry_tokens: RegistryTokens::new(&config.registry_token_secret)?,
             crates_io: CratesIo::new(config.crates_io_api.clone()),
             asset_ids: moka::future::Cache::builder()
                 .max_capacity(1_000_000)
