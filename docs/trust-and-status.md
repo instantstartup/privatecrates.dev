@@ -86,7 +86,7 @@ event type and nothing about who sent it.
 
 ## 3. Trust centre: `/trust` (website, public)
 
-- **What we hold**: durably, only terms acceptance records (`docs/preview.md`) and fingerprints of verified provenance.
+- **What we hold**: durably, only the records SPEC §10.1 lists, rendered from `durable-records.json`.
   What passes through us (tokens in transit, crate bytes during publish), what we cache in memory (permissions by token
   hash, index files, member counts), what we log (GitHub organisation and user ids, crate versions, how each was
   published, and error codes; never names or tokens) and for how long (30 days at the most, at Railway alone).
