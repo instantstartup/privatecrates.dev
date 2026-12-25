@@ -76,9 +76,7 @@ use crate::{
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum StartError {
-    #[error(
-        "REGISTRY_TOKEN_SECRET can't be used as a signing key: set it to at least 32 random bytes"
-    )]
+    #[error("REGISTRY_TOKEN_SECRET was refused as a registry-token signing key")]
     #[diagnostic(code(start::registry_tokens))]
     RegistryTokens {
         #[from]
