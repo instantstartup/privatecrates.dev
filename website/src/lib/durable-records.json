@@ -20,6 +20,16 @@
 		"onDeletionRequest": null
 	},
 	{
+		"table": "index_blobs",
+		"what": "a SHA-256 fingerprint, naming no crate, of each index file version the registry judged, and whether it wrote it, so it serves only index files it wrote",
+		"short": "fingerprints of the index files the registry wrote",
+		"title": "Fingerprints of index files",
+		"detail": "Before the registry commits an index file to your storage repository, it records a SHA-256 fingerprint of the repository’s ID, the file’s path and its git blob sha, and serves an index file only when its fingerprint is one it recorded. An index file from before this record is judged once, by its history, and the verdict is kept the same way. A fingerprint names no crate and cannot be turned back into one.",
+		"personal": null,
+		"kept": "for as long as the service runs; a fingerprint names no crate and no person",
+		"onDeletionRequest": null
+	},
+	{
 		"table": "slug_holders",
 		"what": "which organisation holds each registry name, since when, and when it stopped using PrivateCrates",
 		"short": "which organisation holds each registry name",
