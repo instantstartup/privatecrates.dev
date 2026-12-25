@@ -65,6 +65,37 @@ impl ActionsClaims {
     }
 }
 
+/// An Actions OIDC token whose signature, issuer and expiry are valid, from [`Oidc::validate_identity`]. Its claims
+/// say who it is from; that it is for this request is still to be checked, by [`Self::for_audience`].
+#[derive(Debug, Deserialize)]
+pub struct VerifiedToken {
+    #[serde(flatten)]
+    pub claims: ActionsClaims,
+    aud: Audience,
+}
+
+/// A JWT's `aud`: one audience, or several.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Audience {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl VerifiedToken {
+    /// The claims, if the token was issued for exactly `audience`.
+    pub fn for_audience(self, audience: &str) -> Result<ActionsClaims, OidcError> {
+        let matches = match &self.aud {
+            Audience::One(aud) => aud == audience,
+            Audience::Many(auds) => auds.iter().any(|aud| aud == audience),
+        };
+        if !matches {
+            return Err(OidcError::invalid("InvalidAudience"));
+        }
+        Ok(self.claims)
+    }
+}
+
 #[derive(Debug, Error, Diagnostic)]
 pub enum OidcError {
     #[error("{reason}")]
@@ -116,6 +147,12 @@ impl Oidc {
 
     /// Validates an Actions OIDC token's signature, issuer, expiry and exact audience.
     pub async fn validate(&self, token: &str, audience: &str) -> Result<ActionsClaims, OidcError> {
+        self.validate_identity(token).await?.for_audience(audience)
+    }
+
+    /// Validates an Actions OIDC token's signature, issuer and expiry: who it is from, before what it is for is
+    /// known. Its audience is checked with [`VerifiedToken::for_audience`].
+    pub async fn validate_identity(&self, token: &str) -> Result<VerifiedToken, OidcError> {
         let header =
             jsonwebtoken::decode_header(token).map_err(|e| OidcError::invalid(e.to_string()))?;
         let kid = header.kid.ok_or_else(|| OidcError::invalid("no key ID"))?;
@@ -129,9 +166,9 @@ impl Oidc {
         let key = DecodingKey::from_jwk(&jwk).map_err(|e| OidcError::invalid(e.to_string()))?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[&self.issuer]);
-        validation.set_audience(&[audience]);
+        validation.validate_aud = false;
         validation.set_required_spec_claims(&["exp", "iss", "aud"]);
-        jsonwebtoken::decode::<ActionsClaims>(token, &key, &validation)
+        jsonwebtoken::decode::<VerifiedToken>(token, &key, &validation)
             .map(|data| data.claims)
             .map_err(|e| OidcError::invalid(e.to_string()))
     }
@@ -296,6 +333,46 @@ mod tests {
             "acme/story-engine/.github/workflows/release.yml@refs/heads/main",
         );
         assert_eq!(prefix_trick.own_workflow_file(), None);
+    }
+
+    /// An Actions token for `audience`, and an [`Oidc`] that trusts its signer.
+    async fn signed(audience: &str) -> (privatecrates_testkit::FakeGitHub, Oidc, String) {
+        let fake = privatecrates_testkit::FakeGitHub::start().await;
+        let org = fake.add_org("acme", "acme");
+        let claims = fake.actions_claims(&org, "acme/story-engine", 5, "release.yml");
+        let token = fake.oidc_token(audience, &claims);
+        let oidc = Oidc::new(fake.oidc_issuer(), fake.oidc_jwks_url().parse().unwrap());
+        (fake, oidc, token)
+    }
+
+    #[tokio::test]
+    async fn identity_is_checked_apart_from_the_audience() {
+        let (_fake, oidc, token) = signed("https://acme.example/publish").await;
+        let verified = oidc.validate_identity(&token).await.unwrap();
+        assert_eq!(verified.claims.repository_id(), Some(5));
+        assert!(verified.for_audience("https://elsewhere.example").is_err());
+        let verified = oidc.validate_identity(&token).await.unwrap();
+        assert!(
+            verified
+                .for_audience("https://acme.example/publish")
+                .is_ok()
+        );
+        assert!(oidc.validate_identity("eyJ.not.signed").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn validate_still_needs_the_exact_audience() {
+        let (_fake, oidc, token) = signed("https://acme.example/publish").await;
+        assert!(
+            oidc.validate(&token, "https://acme.example/publish")
+                .await
+                .is_ok()
+        );
+        let refused = oidc.validate(&token, "https://acme.example/read").await;
+        assert!(
+            matches!(refused, Err(OidcError::Invalid { .. })),
+            "{refused:?}"
+        );
     }
 
     #[test]
