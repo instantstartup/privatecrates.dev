@@ -1,6 +1,7 @@
 // Facts shared by the trust centre, the security policy and the DPA template, so they cannot drift apart.
 
 import { PREVIEW } from '$lib/site';
+import { listed } from './prose';
 import records from './durable-records.json';
 
 /** Where security reports go (also in static/.well-known/security.txt). */
@@ -15,11 +16,16 @@ export interface DurableRecord {
 	table: string;
 	/** What a row records, as a phrase that completes "The durable records are". */
 	what: string;
+	/** What it records, as a noun phrase that completes "We store"; `storedSummary` joins them. */
+	short: string;
 	/** Whether it holds personal data. */
 	personal: boolean;
 }
 
 export const durableRecords: DurableRecord[] = records;
+
+/** Everything the service stores durably, as a phrase that completes "We store". */
+export const storedSummary = listed(durableRecords.map((record) => record.short));
 
 export interface Subprocessor {
 	name: string;
@@ -35,9 +41,8 @@ export interface Subprocessor {
 export const subprocessors: Subprocessor[] = [
 	{
 		name: 'Railway',
-		purpose:
-			'Hosts the PrivateCrates service: it runs the server, terminates TLS for our domains, keeps its logs, and runs the Postgres database (with backups) that holds terms acceptances and fingerprints of verified provenance.',
-		data: 'Everything in transit through the service (tokens, crate files during publishing), the in-memory caches, the service’s logs, the terms acceptance records, and the provenance fingerprints.',
+		purpose: `Hosts the PrivateCrates service: it runs the server, terminates TLS for our domains, keeps its logs, and runs the Postgres database (with backups) where we store ${storedSummary}.`,
+		data: `Everything in transit through the service (tokens, crate files during publishing), the in-memory caches, the service’s logs, and our durable records: ${storedSummary}.`,
 		location: 'European Union, europe-west4 (Netherlands) region',
 		url: 'https://railway.com/legal/privacy'
 	},

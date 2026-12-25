@@ -420,8 +420,9 @@ Backups, in each environment's Postgres service → **Backups** [R7][R8]:
      `restore_trial`, never `railway`, which is the live database. Then do steps 4 and 5 of
      the dump to keep it offsite, or delete it with `rm /tmp/terms.dump` and do step 5.
 
-  Run on dev on 2026-12-24 ([readiness.md](launch/readiness.md#launch-proofs)): every table (`_sqlx_migrations`,
-  `provenance_verdicts`, `terms_acceptances`) had the same row count and checksum in the copy as in the original.
+  Run on dev on 2026-12-24 ([readiness.md](launch/readiness.md#launch-proofs)): every table then standing
+  (`_sqlx_migrations` and the durable tables of SPEC §10.1 at that date) had the same row count and checksum in
+  the copy as in the original.
   The database was about 7.8 MB; the dump took about 1.4 s and the restore about 1.6 s.
 
 ## 7. Environment variables

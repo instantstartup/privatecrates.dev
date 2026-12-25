@@ -4,7 +4,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { MIGRATIONS, problems, readMigrations, specTables, standingTables } from './check-durable-records.js';
+import {
+	handWrittenSummaries,
+	MIGRATIONS,
+	outsideTrustBoundary,
+	problems,
+	readMigrations,
+	readSummarySources,
+	specTables,
+	standingTables,
+	summaryProblems
+} from './check-durable-records.js';
 
 /** Each case: the migrations, and the tables they leave standing. */
 const cases = [
@@ -102,6 +112,44 @@ for (const [name, spec] of withoutTable) {
 		assert.throws(() => specTables(spec), /§10.1 has no table whose first column is headed "Table"/);
 	});
 }
+
+/** Each case: a text, and the lines where it names durable records by hand. */
+const summaries = [
+	['terms, then provenance', 'We keep terms acceptances and provenance fingerprints.', [1]],
+	['provenance, then terms', 'One line.\nWe keep provenance fingerprints and terms acceptances.', [2]],
+	['table names', '`terms_acceptances` and `provenance_verdicts` are kept in Postgres.', [1]],
+	['table names, provenance first', 'every table (`provenance_verdicts`, `terms_acceptances`)', [1]],
+	['who accepted our terms', 'a record of who accepted our terms, and fingerprints of', [1]],
+	['across lines and tags', '<p>\nwho accepted the terms\n<br /> and who holds each registry name.', [2]],
+	['a dot inside a word', 'who accepted our terms (`docs/x.md`) and fingerprints', [1]],
+	['one record alone', '<h3>Stored: terms acceptances</h3>\n<p>We record the admin’s login.</p>', []],
+	['two sentences', 'Terms acceptances. Provenance fingerprints.', []],
+	['a registry name beside the terms', 'Pick the registry name once an admin accepted the terms.', []]
+];
+
+for (const [name, text, lines] of summaries)
+	test(`hand-written summaries, ${lines.length > 0 ? 'found' : 'passes'}: ${name}`, () => {
+		assert.deepEqual(handWrittenSummaries(text), lines);
+	});
+
+test('a SPEC summary inside §10.1 passes, and the same summary outside it is found', () => {
+	const summary = 'We store terms acceptances and provenance fingerprints.';
+	const inside = ['### 10.1 Trust boundary', summary, '### 10.2 Next', 'Other text.'].join('\n');
+	const outside = ['## 1. Purpose', summary, '### 10.1 Trust boundary', 'The table.'].join('\n');
+	assert.deepEqual(handWrittenSummaries(outsideTrustBoundary(inside)), []);
+	assert.deepEqual(handWrittenSummaries(outsideTrustBoundary(outside)), [2]);
+});
+
+test('a hand-written summary is named by file and line', () => {
+	const found = summaryProblems([{ name: 'docs/a.md', text: 'x\nterms acceptances and provenance' }]);
+	assert.deepEqual(found, [
+		'durable-records: docs/a.md:2 names durable records by hand; render them from src/lib/durable-records.json (or point at SPEC §10.1)'
+	]);
+});
+
+test('the website, SPEC.md and docs name no durable records by hand', () => {
+	assert.deepEqual(summaryProblems(readSummarySources()), []);
+});
 
 test('SPEC.md lists the three durable tables', () => {
 	const spec = readFileSync(new URL('../../SPEC.md', import.meta.url), 'utf8');

@@ -1,6 +1,6 @@
 # PrivateCrates: a hosted private Cargo registry that is a thin wrapper over GitHub
 
-Status: specification, revised 27 September 2026 for a hosted, paid product. Nothing is built yet.
+Status: specification, revised 27 September 2026 for a hosted, paid product.
 
 ## 1. Purpose
 
@@ -21,9 +21,8 @@ separate accounts, keys or access lists.
 - **Security is GitHub's.** Authentication, SAML SSO, SCIM provisioning and offboarding all apply with nothing to
   configure, because every permission decision is GitHub's. Competitors charge heavily for SSO; here it is included.
 - **We hold nothing that matters.** Customer data lives in the customer's own organisation. The tokens we see are
-  narrow (§6), and everything we write is an auditable, verifiable commit in the customer's repository (§10). All we
-  store ourselves is the record of who accepted our terms, for which organisation, and when (`docs/preview.md`),
-  and fingerprints of the provenance we have verified; no registry data, code or tokens.
+  narrow (§6), and everything we write is an auditable, verifiable commit in the customer's repository (§10). What we
+  store ourselves is listed in §10.1: no registry data, code or tokens.
 - **Don't trust us, verify us.** Every version is an immutable GitHub release carrying GitHub-signed proof of the
   workflow that built it. Even a fully compromised PrivateCrates cannot publish or alter a crate without the
   customer's own verifier noticing (§10.3).
@@ -791,7 +790,9 @@ write to each tenant's storage repository, through the storage App.
 This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`
 mirrors it for the website, and `website/scripts/check-durable-records.js` (run by `pnpm lint`) fails unless this
 table, that file and the tables the migrations in `crates/privatecrates-server/migrations` leave standing all name
-the same tables.
+the same tables. It also fails on a sentence outside this section (in the website's source, this file or `docs/`)
+that names two of these records together by hand: pages render them from `durable-records.json`, and documents
+point here.
 
 Threats this design has to survive, and how:
 
