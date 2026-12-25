@@ -88,9 +88,18 @@ struct Change<'a> {
     commit: &'a str,
     path: &'a str,
     old: Option<&'a str>,
-    new: Option<&'a str>,
-    /// The line of the first byte that is not UTF-8, when the commit left the file so; `new` is then `None`.
-    new_not_utf8: Option<usize>,
+    new: NewFile<'a>,
+}
+
+/// A file as one commit left it.
+#[derive(Clone, Copy)]
+enum NewFile<'a> {
+    Deleted,
+    Text(&'a str),
+    /// Not UTF-8, first at this line.
+    NotUtf8 {
+        line: usize,
+    },
 }
 
 /// The owners of a crate when a version was appended, and whether it was the crate's first version.
@@ -190,46 +199,44 @@ pub fn verify(
             if path == SETTINGS_PATH {
                 settings.clone_from(&bytes);
             }
-            let new = match bytes.map(String::from_utf8).transpose() {
-                Ok(new) => new,
+            // Ok: the text, or None when deleted. Err: the line of the first byte that is not UTF-8.
+            let decoded = match bytes.map(String::from_utf8).transpose() {
+                Ok(new) => Ok(new),
                 // check_settings reports privatecrates.toml.
                 Err(_) if path == SETTINGS_PATH => continue,
                 Err(e) => {
                     let valid = &e.as_bytes()[..e.utf8_error().valid_up_to()];
-                    let line = valid.iter().filter(|b| **b == b'\n').count() + 1;
-                    if path.starts_with(INDEX_DIR) {
-                        let change = Change {
-                            checking,
-                            by_app,
-                            commit: short,
-                            path: &path,
-                            old: files.get(&path).map(String::as_str),
-                            new: None,
-                            new_not_utf8: Some(line),
-                        };
-                        v.index_change(&change, &files, &mut appended);
-                    }
-                    not_utf8.insert(path, line);
-                    continue;
+                    Err(valid.iter().filter(|b| **b == b'\n').count() + 1)
                 }
             };
-            not_utf8.remove(&path);
             if path.starts_with(INDEX_DIR) {
+                let new = match &decoded {
+                    Ok(None) => NewFile::Deleted,
+                    Ok(Some(text)) => NewFile::Text(text),
+                    Err(line) => NewFile::NotUtf8 { line: *line },
+                };
                 let change = Change {
                     checking,
                     by_app,
                     commit: short,
                     path: &path,
                     old: files.get(&path).map(String::as_str),
-                    new: new.as_deref(),
-                    new_not_utf8: None,
+                    new,
                 };
                 v.index_change(&change, &files, &mut appended);
             }
-            match new {
-                Some(content) => files.insert(path, content),
-                None => files.remove(&path),
-            };
+            match decoded {
+                Ok(new) => {
+                    not_utf8.remove(&path);
+                    match new {
+                        Some(content) => files.insert(path, content),
+                        None => files.remove(&path),
+                    };
+                }
+                Err(line) => {
+                    not_utf8.insert(path, line);
+                }
+            }
         }
         if state.commit.as_ref() == Some(commit) {
             checking = true;
@@ -321,7 +328,6 @@ impl Verifier<'_> {
             path,
             old,
             new,
-            new_not_utf8,
         } = change;
         if checking && !by_app {
             self.report(
@@ -330,16 +336,22 @@ impl Verifier<'_> {
                 format!("commit {commit} changed the index but was not made by the storage App"),
             );
         }
-        if let Some(line) = new_not_utf8 {
-            if checking {
-                self.report(
-                    Severity::Error,
-                    path,
-                    format!("commit {commit} left an index file that is not UTF-8 at line {line}"),
-                );
+        let new = match new {
+            NewFile::Deleted => None,
+            NewFile::Text(text) => Some(text),
+            NewFile::NotUtf8 { line } => {
+                if checking {
+                    self.report(
+                        Severity::Error,
+                        path,
+                        format!(
+                            "commit {commit} left an index file that is not UTF-8 at line {line}"
+                        ),
+                    );
+                }
+                return;
             }
-            return;
-        }
+        };
         let parse = |text: Option<&str>| text.map(IndexFile::parse).transpose();
         let (old_file, new_file) = match (parse(old), parse(new)) {
             (Ok(o), Ok(n)) => (o, n),
