@@ -89,11 +89,6 @@ impl Domain {
     }
 }
 
-/// The sparse index URL Cargo uses for a registry.
-pub fn index_url(base: &str) -> String {
-    format!("sparse+{}/index/", base.trim_end_matches('/'))
-}
-
 /// An HTTP client for `base`. Names under `localhost` always mean this machine (RFC 6761), as they do for Cargo, so
 /// a local server works even where the system resolver does not know them.
 pub fn http(base: &str) -> Result<Client, Error> {

@@ -12,8 +12,8 @@ use std::{
 use clap::{CommandFactory, Parser, error::ErrorKind as UsageError};
 use privatecrates_common::storage::SETTINGS_PATH;
 use privatecrates_verify::{
-    Finding, Options, Severity, State, VerifyError, git::Git, has_errors, remote::GitHub,
-    settings::check_settings, verify,
+    Finding, Options, Severity, State, VerifyError, git::Git, has_errors,
+    lockfile::verify_lockfiles, remote::GitHub, settings::check_settings, verify,
 };
 
 #[derive(Parser)]
@@ -29,9 +29,15 @@ struct Args {
     /// A token that can read the storage repository. Needed unless `--settings-only` is given.
     #[arg(long, env = "GITHUB_TOKEN", hide_env_values = true)]
     token: Option<String>,
-    /// The local clone, with full history.
+    /// The local clone of the storage repository: with full history to verify it, its working tree alone with
+    /// `--lockfile` or `--settings-only`.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
+    /// A Cargo.lock a build used: every package it has from `--registry` must be in the storage repository's index
+    /// in `--clone`, with the same checksum. Give it once per Cargo.lock. Needs `--registry`, but no `--repo`,
+    /// `--token` or network.
+    #[arg(long, value_name = "PATH", conflicts_with = "settings_only")]
+    lockfile: Vec<PathBuf>,
     /// Where to keep what has been verified, so later runs check only what is new.
     #[arg(
         long,
@@ -82,6 +88,22 @@ fn main() -> ExitCode {
             Ok(content) => check_settings(content.as_deref()).into_iter().collect(),
             Err(e) => {
                 eprintln!("error: could not read {SETTINGS_PATH}: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    } else if !args.lockfile.is_empty() {
+        let Some(registry) = &args.registry else {
+            Args::command()
+                .error(
+                    UsageError::MissingRequiredArgument,
+                    "--registry is needed with --lockfile, e.g. --registry https://acme.privatecrates.dev",
+                )
+                .exit();
+        };
+        match verify_lockfiles(&args.clone, &args.lockfile, registry) {
+            Ok(findings) => findings,
+            Err(e) => {
+                eprintln!("error: {e}");
                 return ExitCode::from(2);
             }
         }

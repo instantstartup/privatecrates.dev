@@ -10,13 +10,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use privatecrates_common::audience;
 use serde::Serialize;
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use crate::{
     error::Error,
     project::{self, Project},
-    target,
 };
 
 /// The credential provider, as `.cargo/config.toml` names it.
@@ -220,7 +220,7 @@ pub fn run(dir: &Path, options: &Options<'_>) -> Result<(Report, Staged), Error>
     }
     let mut warnings = Vec::new();
     let mut staged = Staged::default();
-    let index = target::index_url(options.url);
+    let index = audience::index_url(options.url);
     let configure = |staged: &mut Staged, root: &Path| {
         let config = root.join(".cargo/config.toml");
         edit_toml(staged, &config, |doc| {
