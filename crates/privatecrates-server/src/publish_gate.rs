@@ -14,7 +14,7 @@ use bytes::Bytes;
 
 use crate::{
     AppState,
-    auth::{Caller, Credential, Resolver, token_hash},
+    auth::{Caller, Credential, PersonCredential},
     config::Config,
     error::ApiError,
     oidc::VerifiedToken,
@@ -87,35 +87,31 @@ pub async fn identify(
         }
         Credential::Registry(_) => Err(ApiError::RegistryTokenReadOnly),
         Credential::AppUser(token) => {
-            let resolver = resolver(state, tenant);
-            let access = resolver.app_user(&token).await?;
-            let user_id = access.user_id;
-            let caller = Caller::User { access, token };
-            may_use_registry(&resolver, &caller).await?;
-            Ok(Identified::User { caller, user_id })
+            identify_person(state, tenant, PersonCredential::AppUser(token)).await
         }
         Credential::GitHub(token) => {
-            let resolver = resolver(state, tenant);
-            let hash = token_hash(&token);
-            let caller = Caller::GitHubToken {
-                token: token.clone(),
-                hash,
-            };
-            may_use_registry(&resolver, &caller).await?;
-            let user_id = resolver.github_token_user_id(&token, hash).await?;
-            Ok(Identified::User { caller, user_id })
+            identify_person(state, tenant, PersonCredential::GitHub(token)).await
         }
     }
 }
 
-/// Refuses a person who may not use this registry, before anything about its settings or organisation is looked
-/// at: an outsider learns nothing more.
-async fn may_use_registry(resolver: &Resolver<'_>, caller: &Caller) -> Result<(), ApiError> {
-    if resolver.can_use_registry(caller).await? {
-        Ok(())
-    } else {
-        Err(ApiError::NoAccess)
+/// A person who may use this registry, refused before anything about its settings or organisation is looked at: an
+/// outsider learns nothing more.
+async fn identify_person(
+    state: &AppState,
+    tenant: &Tenant,
+    credential: PersonCredential,
+) -> Result<Identified, ApiError> {
+    let resolver = resolver(state, tenant);
+    let person = resolver.person(credential).await?;
+    if !resolver.can_use_registry(&person.caller).await? {
+        return Err(ApiError::NoAccess);
     }
+    let user_id = resolver.person_id(&person).await?;
+    Ok(Identified::User {
+        caller: person.caller,
+        user_id,
+    })
 }
 
 /// Reads a publish's body. Its size is capped at [`body_limit`] by the router's body layer, which answers a body cut

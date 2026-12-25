@@ -74,7 +74,7 @@ impl Credential {
 }
 
 /// A hash of a token, the only form in which tokens are kept, as cache keys (SPEC §10.2).
-pub(crate) fn token_hash(token: &str) -> [u8; 32] {
+fn token_hash(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
 
@@ -272,6 +272,23 @@ fn denial(e: GitHubError) -> Result<CachedDenial, ApiError> {
     }
 }
 
+/// A credential that stands for a person: an App user token, or another GitHub token.
+pub enum PersonCredential {
+    AppUser(String),
+    GitHub(String),
+}
+
+/// A person's resolved credential, from [`Resolver::person`]; their user ID from [`Resolver::person_id`].
+pub struct Person {
+    pub caller: Caller,
+    id: PersonId,
+}
+
+enum PersonId {
+    Known(u64),
+    OfToken { token: String, hash: [u8; 32] },
+}
+
 /// An authenticated caller of one tenant.
 pub enum Caller {
     User {
@@ -301,8 +318,7 @@ impl Resolver<'_> {
     pub async fn caller(&self, credential: Credential) -> Result<Caller, ApiError> {
         match credential {
             Credential::AppUser(token) => {
-                let access = self.app_user(&token).await?;
-                Ok(Caller::User { access, token })
+                Ok(self.person(PersonCredential::AppUser(token)).await?.caller)
             }
             Credential::Registry(token) => {
                 let claims = self
@@ -317,14 +333,43 @@ impl Resolver<'_> {
             }
             Credential::Oidc(_) => Err(ApiError::OidcTokenForPublishing),
             Credential::GitHub(token) => {
-                let hash = token_hash(&token);
-                Ok(Caller::GitHubToken { token, hash })
+                Ok(self.person(PersonCredential::GitHub(token)).await?.caller)
             }
         }
     }
 
-    /// The user an App user token belongs to, and what they can reach.
-    pub(crate) async fn app_user(&self, token: &str) -> Result<Arc<UserAccess>, ApiError> {
+    /// Resolves a person's credential: the one way a person's caller is built, for reading and publishing alike.
+    pub async fn person(&self, credential: PersonCredential) -> Result<Person, ApiError> {
+        match credential {
+            PersonCredential::AppUser(token) => {
+                let access = self.user(&token).await?;
+                Ok(Person {
+                    id: PersonId::Known(access.user_id),
+                    caller: Caller::User { access, token },
+                })
+            }
+            PersonCredential::GitHub(token) => {
+                let hash = token_hash(&token);
+                Ok(Person {
+                    id: PersonId::OfToken {
+                        token: token.clone(),
+                        hash,
+                    },
+                    caller: Caller::GitHubToken { token, hash },
+                })
+            }
+        }
+    }
+
+    /// The person's GitHub user ID: known already for an App user, looked up once per token otherwise.
+    pub async fn person_id(&self, person: &Person) -> Result<u64, ApiError> {
+        match &person.id {
+            PersonId::Known(id) => Ok(*id),
+            PersonId::OfToken { token, hash } => Ok(self.token_user(token, *hash).await?.0),
+        }
+    }
+
+    async fn user(&self, token: &str) -> Result<Arc<UserAccess>, ApiError> {
         let key = (token_hash(token), self.tenant.reader_installation);
         let entry = self
             .cache
@@ -535,15 +580,6 @@ impl Resolver<'_> {
             Caller::Ci { repository_id } => Ok(format!("ci:repository:{repository_id}")),
             Caller::GitHubToken { token, hash } => Ok(self.token_user(token, *hash).await?.1),
         }
-    }
-
-    /// The ID of the user a non-App GitHub token belongs to; `hash` is the token's [`token_hash`].
-    pub(crate) async fn github_token_user_id(
-        &self,
-        token: &str,
-        hash: [u8; 32],
-    ) -> Result<u64, ApiError> {
-        Ok(self.token_user(token, hash).await?.0)
     }
 
     /// The ID and login of the user a non-App GitHub token belongs to.
