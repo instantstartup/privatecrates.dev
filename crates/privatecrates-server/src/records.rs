@@ -141,7 +141,7 @@ pub struct Accepted {
     pub statement: String,
 }
 
-/// An organisation now holds `slug`, in place of any registry name it held before.
+/// An organisation now holds `slug`, beside any registry name it held before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HolderChange {
     pub slug: String,
@@ -202,9 +202,8 @@ pub trait Records: Send + Sync {
     /// Which organisation holds each registry name: slug → its holder.
     async fn slug_holders(&self) -> Result<HashMap<String, Holder>, RecordsError>;
 
-    /// Applies `changes` in order, all or none: each organisation's earlier row goes and its new one is added, as
-    /// using PrivateCrates. A slug another organisation holds is refused with [`RecordsError::SlugHeld`], and nothing
-    /// is changed.
+    /// Adds a row for each change, as using PrivateCrates, all or none. A slug already held is refused with
+    /// [`RecordsError::SlugHeld`], and nothing is changed.
     async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError>;
 
     /// Applies `lapse`, all or none: each holder that left is recorded as leaving at `now` unless it had left
@@ -397,10 +396,6 @@ impl Records for Postgres {
     async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError> {
         let mut transaction = self.pool.begin().await?;
         for change in changes {
-            sqlx::query("delete from slug_holders where org_id = $1")
-                .bind(change.org_id.cast_signed())
-                .execute(&mut *transaction)
-                .await?;
             sqlx::query("insert into slug_holders (slug, org_id) values ($1, $2)")
                 .bind(&change.slug)
                 .bind(change.org_id.cast_signed())
@@ -642,7 +637,6 @@ impl Records for Memory {
         // Changed on a copy, kept only when every change applies, as the database's transaction does.
         let mut changed = holders.clone();
         for change in changes {
-            changed.retain(|_, holder| holder.org_id != change.org_id);
             if changed.contains_key(&change.slug) {
                 return Err(RecordsError::SlugHeld);
             }
@@ -1080,7 +1074,7 @@ mod tests {
     async fn lapse_marks_clears_and_frees() {
         let records = Memory::default();
         records
-            .set_slug_holders(&[hold("acme", 1), hold("globex", 2)])
+            .set_slug_holders(&[hold("acme", 1), hold("acme-2", 1), hold("globex", 2)])
             .await
             .unwrap();
         let left = OffsetDateTime::UNIX_EPOCH;
@@ -1095,6 +1089,7 @@ mod tests {
         records.record_lapse(&leaving(&[1]), later).await.unwrap();
         let found = records.slug_holders().await.unwrap();
         assert_eq!(found["acme"].left_at, Some(left));
+        assert_eq!(found["acme-2"].left_at, Some(left));
         assert_eq!(found["globex"].left_at, Some(left));
 
         let lapse = Lapse {
@@ -1115,13 +1110,19 @@ mod tests {
             )])
         );
 
-        // A freed name is another organisation's to take.
-        records.set_slug_holders(&[hold("acme", 3)]).await.unwrap();
-        assert_eq!(held(&records).await, holders(&[("acme", 3), ("globex", 2)]));
+        // Every name of a freed holder is another organisation's to take.
+        records
+            .set_slug_holders(&[hold("acme", 3), hold("acme-2", 3)])
+            .await
+            .unwrap();
+        assert_eq!(
+            held(&records).await,
+            holders(&[("acme", 3), ("acme-2", 3), ("globex", 2)])
+        );
     }
 
     #[tokio::test]
-    async fn slug_holders_are_set_moved_and_never_shared() {
+    async fn slug_holders_are_added_kept_and_never_shared() {
         let records = Memory::default();
         assert_eq!(held(&records).await, holders(&[]));
 
@@ -1131,27 +1132,26 @@ mod tests {
             .unwrap();
         assert_eq!(held(&records).await, holders(&[("acme", 1), ("globex", 2)]));
 
-        // An organisation's row moves: its old slug is free for another in the same change.
+        // An organisation's new slug is added beside the one it holds.
         records
-            .set_slug_holders(&[hold("acme-2", 1), hold("acme", 3)])
+            .set_slug_holders(&[hold("acme-2", 1)])
             .await
             .unwrap();
-        assert_eq!(
-            held(&records).await,
-            holders(&[("acme-2", 1), ("globex", 2), ("acme", 3)])
-        );
+        let kept = holders(&[("acme", 1), ("acme-2", 1), ("globex", 2)]);
+        assert_eq!(held(&records).await, kept);
 
-        // A slug another organisation holds is refused, and the changes before it in the batch are not kept.
-        let refused = records
-            .set_slug_holders(&[hold("initech", 4), hold("globex", 1)])
-            .await;
-        assert!(
-            matches!(refused, Err(RecordsError::SlugHeld)),
-            "{refused:?}"
-        );
-        assert_eq!(
-            held(&records).await,
-            holders(&[("acme-2", 1), ("globex", 2), ("acme", 3)])
-        );
+        // A slug already held is refused, also one its holder no longer names, and the changes before it in the batch
+        // are not kept.
+        for batch in [
+            vec![hold("acme", 3)],
+            vec![hold("initech", 4), hold("globex", 1)],
+        ] {
+            let refused = records.set_slug_holders(&batch).await;
+            assert!(
+                matches!(refused, Err(RecordsError::SlugHeld)),
+                "{batch:?}: {refused:?}"
+            );
+            assert_eq!(held(&records).await, kept, "{batch:?}");
+        }
     }
 }

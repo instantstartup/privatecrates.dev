@@ -376,8 +376,8 @@ The server runs its migrations (embedded in the binary, `crates/privatecrates-se
 there is nothing to run by hand. `DATABASE_URL` is the private-network URL, so the server's queries never leave
 Railway. Its tables are the durable records of SPEC §10.1. `terms_acceptances` is append-only (§1): nobody should
 update or delete its rows, not even by hand, except to honour a legal obligation, and then with a note of why. The
-server deletes a `slug_holders` row itself 6 years after its holder stops using PrivateCrates (has installed neither
-App), which frees the registry name; support deletes one sooner on its holder's request (§6.4).
+server deletes a holder's `slug_holders` rows itself 6 years after it stops using PrivateCrates (has installed neither
+App), which frees every registry name it held; support deletes them sooner on its holder's request (§6.4).
 
 Backups, in each environment's Postgres service → **Backups** [R7][R8]:
 
@@ -455,9 +455,9 @@ Backups, in each environment's Postgres service → **Backups** [R7][R8]:
 
 ### 6.4 Deleting a registry name's holder on request
 
-An organisation (or a personal account) may ask support to delete the record of the registry name it holds before
-the 6 years after it stopped using PrivateCrates end (SPEC §10.1). Deleting it frees the name for any other
-organisation to take.
+An organisation (or a personal account) may ask support to delete the records of the registry names it holds before
+the 6 years after it stopped using PrivateCrates end (SPEC §10.1). Deleting them frees every name it held for any
+other organisation to take.
 
 1. Email the requester a random code, for instance from `openssl rand -hex 8`.
 2. They prove they control the GitHub account by putting the code in its public profile: for an organisation, in
@@ -471,9 +471,9 @@ organisation to take.
 
 4. Check whether either of our Apps is still installed on the account (the App's settings on GitHub →
    **Install App** lists every installation). If one is, stop here: the account still uses PrivateCrates, and the
-   record is what keeps its name its own. Deleting it would free the name to whichever organisation naming it
+   records are what keep its names its own. Deleting them would free each name to whichever organisation naming it
    installed the storage App first, which may be another. Tell them to uninstall both Apps first, then ask again.
-5. Delete the row in production: do steps 1 and 2 of §6.3's dump (key, SSH to the Postgres service), then inside
+5. Delete the rows in production: do steps 1 and 2 of §6.3's dump (key, SSH to the Postgres service), then inside
    the container run
 
    ```sh
@@ -481,11 +481,11 @@ organisation to take.
      -c 'delete from index_heads where org_id = <id>;'
    ```
 
-   It answers the name freed, or no row when the account held none, then how many of its index files' records it
+   It answers the names freed, or no row when the account held none, then how many of its index files' records it
    deleted; both go in one transaction. Then do step 5 of the dump (remove the key).
-6. Reply within one month of the request, saying the record is deleted and the name is free. Railway's backups keep
-   the row until they expire, at most 89 days later (§6.3), and an offsite dump taken earlier keeps it until that
-   dump is deleted.
+6. Reply within one month of the request, saying the records are deleted and the names are free. Railway's backups
+   keep the rows until they expire, at most 89 days later (§6.3), and an offsite dump taken earlier keeps them until
+   that dump is deleted.
 
 ## 7. Environment variables
 
