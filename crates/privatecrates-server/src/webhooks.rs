@@ -180,14 +180,33 @@ struct Payload {
     member: Option<Id>,
     /// Who caused the event; for `github_app_authorization`, the user who revoked it.
     sender: Option<Id>,
-    repository: Option<Id>,
+    repository: Option<Repository>,
     #[serde(rename = "ref")]
     git_ref: Option<String>,
+    /// `push` events: the commits pushed, with the files each changed.
+    #[serde(default)]
+    commits: Vec<PushCommit>,
 }
 
 #[derive(Deserialize)]
 struct Id {
     id: u64,
+}
+
+#[derive(Deserialize)]
+struct Repository {
+    id: u64,
+    default_branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PushCommit {
+    #[serde(default)]
+    added: Vec<String>,
+    #[serde(default)]
+    modified: Vec<String>,
+    #[serde(default)]
+    removed: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +223,29 @@ impl Payload {
             "github_app_authorization" => self.sender.as_ref().map(|u| u.id),
             _ => None,
         }
+    }
+
+    /// Whether a push to a storage repository no organisation is served from calls for discovery: it is to the
+    /// repository's default branch and changes `privatecrates.toml`, so it may fix the settings that kept the
+    /// organisation from being served. Anything the payload leaves out counts as no.
+    fn unserved_push_rediscovers(&self) -> bool {
+        let default_branch = self
+            .repository
+            .as_ref()
+            .and_then(|r| r.default_branch.as_deref());
+        let pushed_branch = self
+            .git_ref
+            .as_deref()
+            .and_then(|r| r.strip_prefix("refs/heads/"));
+        let on_default_branch = default_branch.is_some() && pushed_branch == default_branch;
+        on_default_branch
+            && self.commits.iter().any(|c| {
+                c.added
+                    .iter()
+                    .chain(&c.modified)
+                    .chain(&c.removed)
+                    .any(|path| path == SETTINGS_PATH)
+            })
     }
 
     /// The tenant of the App installation that sent the event.
@@ -265,6 +307,11 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
                 .into_iter()
                 .find(|t| pushed == Some(t.storage_repo_id))
             else {
+                // Only the storage App, installed on storage repositories alone, receives pushes: this one is to an
+                // organisation's storage repository that is not served, perhaps for settings that did not load.
+                if payload.unserved_push_rediscovers() {
+                    state.discover().await?;
+                }
                 return Ok(());
             };
             if payload.git_ref != Some(format!("refs/heads/{}", tenant.branch)) {
@@ -373,6 +420,61 @@ mod tests {
             serde_json::from_str(r#"{"action":"revoked","sender":{"id":9}}"#).unwrap();
         assert_eq!(payload.user("github_app_authorization"), Some(9));
         assert_eq!(payload.user("team"), None);
+    }
+
+    #[test]
+    fn an_unserved_push_rediscovers_only_when_it_changes_the_settings_on_the_default_branch() {
+        let repository = r#""repository":{"id":5,"default_branch":"main"}"#;
+        for (case, json, rediscovers) in [
+            (
+                "modifies the settings",
+                format!(
+                    r#"{{"ref":"refs/heads/main",{repository},"commits":[{{"modified":["index/st/or/story_engine"]}},{{"modified":["privatecrates.toml"]}}]}}"#
+                ),
+                true,
+            ),
+            (
+                "adds the settings",
+                format!(
+                    r#"{{"ref":"refs/heads/main",{repository},"commits":[{{"added":["privatecrates.toml"],"modified":[],"removed":[]}}]}}"#
+                ),
+                true,
+            ),
+            (
+                "another branch",
+                format!(
+                    r#"{{"ref":"refs/heads/draft",{repository},"commits":[{{"modified":["privatecrates.toml"]}}]}}"#
+                ),
+                false,
+            ),
+            (
+                "a tag named like the default branch",
+                format!(
+                    r#"{{"ref":"refs/tags/main",{repository},"commits":[{{"modified":["privatecrates.toml"]}}]}}"#
+                ),
+                false,
+            ),
+            (
+                "index files only",
+                format!(
+                    r#"{{"ref":"refs/heads/main",{repository},"commits":[{{"added":["index/st/or/story_engine"],"modified":["owners/story_engine.toml"]}}]}}"#
+                ),
+                false,
+            ),
+            (
+                "no commits",
+                format!(r#"{{"ref":"refs/heads/main",{repository}}}"#),
+                false,
+            ),
+            (
+                "no default branch",
+                r#"{"ref":"refs/heads/main","repository":{"id":5},"commits":[{"modified":["privatecrates.toml"]}]}"#.to_owned(),
+                false,
+            ),
+        ] {
+            let payload: Payload = serde_json::from_str(&json).unwrap();
+            assert_eq!(payload.unserved_push_rediscovers(), rediscovers, "{case}");
+        }
     }
 
     #[test]

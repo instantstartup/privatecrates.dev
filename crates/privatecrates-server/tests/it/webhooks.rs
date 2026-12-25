@@ -261,10 +261,25 @@ async fn a_deleted_owning_repository_leaves_the_crate_to_organisation_owners() {
 
 /// Delivers a push to a branch of the storage repository.
 async fn push(h: &Harness, delivery: &str, branch: &str) -> reqwest::StatusCode {
+    push_changing(h, delivery, branch, &[]).await
+}
+
+/// Delivers a push to a branch of the storage repository, of one commit modifying `paths`.
+async fn push_changing(
+    h: &Harness,
+    delivery: &str,
+    branch: &str,
+    paths: &[&str],
+) -> reqwest::StatusCode {
     let payload = json!({
         "ref": format!("refs/heads/{branch}"),
-        "repository": { "id": h.org.storage_repo, "full_name": "acme/crates-store" },
+        "repository": {
+            "id": h.org.storage_repo,
+            "full_name": "acme/crates-store",
+            "default_branch": "main",
+        },
         "installation": { "id": h.org.storage_installation },
+        "commits": [{ "added": [], "modified": paths, "removed": [] }],
     });
     h.github_webhook(STORAGE_WEBHOOK_SECRET, "push", delivery, &payload)
         .await
@@ -309,6 +324,33 @@ async fn a_push_to_the_storage_repository_reloads_it() {
         .await
         .unwrap();
     assert_eq!(moved.status(), 200);
+}
+
+#[tokio::test]
+async fn a_push_that_fixes_an_unserved_organisations_settings_serves_it_again() {
+    let h = Harness::start().await;
+    let serving = |slug: &str| h.state.tenants.get(slug).unwrap().map(|t| t.org_id);
+    h.fake
+        .write_file(h.org.storage_repo, "privatecrates.toml", "slug = \n");
+    h.state.discover().await.unwrap();
+    assert_eq!(serving("acme"), None);
+
+    h.fake.write_file(
+        h.org.storage_repo,
+        "privatecrates.toml",
+        "slug = \"acme\"\n",
+    );
+    // A push that leaves the settings alone does not look again.
+    assert_eq!(
+        push_changing(&h, "d-1", "main", &["index/st/or/story_engine"]).await,
+        204
+    );
+    assert_eq!(serving("acme"), None);
+    assert_eq!(
+        push_changing(&h, "d-2", "main", &["privatecrates.toml"]).await,
+        204
+    );
+    assert_eq!(serving("acme"), Some(h.org.id));
 }
 
 #[tokio::test]
