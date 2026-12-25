@@ -208,7 +208,7 @@ permissions:
 steps:
   - uses: actions/checkout@v5
   - uses: instantstartup/privatecrates.dev/actions/install@<full commit sha>
-    with: { version: "0.3.0" }
+    with: { version: "0.4.0" }
   - run: cargo build --locked
 ```
 
@@ -217,7 +217,7 @@ For organisations that allow no third-party actions, the same check runs as a pl
 
 ```yaml
   - name: Install cargo-credential-privatecrates (checksummed and attested)
-    env: { GH_TOKEN: "${{ github.token }}", VERSION: "0.3.0" }
+    env: { GH_TOKEN: "${{ github.token }}", VERSION: "0.4.0" }
     run: |   # the release's archive for this runner, checked against SHA256SUMS and its build attestation
       …
 ```

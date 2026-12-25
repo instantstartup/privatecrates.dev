@@ -6,14 +6,14 @@
 # github.token. Pin it by full commit sha, never by tag:
 #
 #   - uses: instantstartup/privatecrates.dev/actions/install@<full commit sha>
-#     with: { version: "0.3.0" }
+#     with: { version: "0.4.0" }
 name: Install a PrivateCrates tool
 description: >-
   Installs cargo-credential-privatecrates, cargo-privatecrates or privatecrates-verify from a PrivateCrates release,
   checked against the release's SHA256SUMS and its build attestation.
 inputs:
   version:
-    description: The release version, without the leading v, for example 0.3.0.
+    description: The release version, without the leading v, for example 0.4.0.
     required: true
   tool:
     description: One of cargo-credential-privatecrates, cargo-privatecrates, privatecrates-verify.
@@ -38,7 +38,7 @@ runs:
             ;;
         esac
         if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          echo "::error::version must be a release version without the leading v, for example version: 0.3.0; got '$VERSION'"
+          echo "::error::version must be a release version without the leading v, for example version: 0.4.0; got '$VERSION'"
           exit 1
         fi
         if [ "$RUNNER_OS" != Linux ]; then
