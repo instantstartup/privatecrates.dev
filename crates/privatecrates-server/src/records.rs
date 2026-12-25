@@ -261,9 +261,7 @@ pub trait Records: Send + Sync {
     ) -> Result<Option<IndexHead>, RecordsError>;
 }
 
-/// The columns an index row is read from, in [`head_from_row`]'s order.
-const INDEX_HEAD_COLUMNS: &str = "blob_sha, source, pending_sha";
-
+/// Reads an `index_heads` row returned as `blob_sha, source, pending_sha`.
 fn head_from_row(row: &sqlx::postgres::PgRow) -> Result<IndexHead, RecordsError> {
     let source: String = row.try_get("source")?;
     let source = IndexBlobSource::parse(&source).ok_or_else(|| {
@@ -439,9 +437,9 @@ impl Records for Postgres {
         repo_id: u64,
         path: &str,
     ) -> Result<Option<IndexHead>, RecordsError> {
-        let row = sqlx::query(&format!(
-            "select {INDEX_HEAD_COLUMNS} from index_heads where fingerprint = $1"
-        ))
+        let row = sqlx::query(
+            "select blob_sha, source, pending_sha from index_heads where fingerprint = $1",
+        )
         .bind(index_head_fingerprint(repo_id, path).as_slice())
         .fetch_optional(&self.pool)
         .await?;
@@ -455,13 +453,13 @@ impl Records for Postgres {
         path: &str,
         sha: &str,
     ) -> Result<IndexHead, RecordsError> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(
             "insert into index_heads (fingerprint, org_id, source, pending_sha) \
              values ($1, $2, 'refused', $3) \
              on conflict (fingerprint) do update \
              set org_id = excluded.org_id, pending_sha = excluded.pending_sha, recorded_at = now() \
-             returning {INDEX_HEAD_COLUMNS}"
-        ))
+             returning blob_sha, source, pending_sha",
+        )
         .bind(index_head_fingerprint(repo_id, path).as_slice())
         .bind(org_id.cast_signed())
         .bind(sha)
@@ -477,14 +475,14 @@ impl Records for Postgres {
         path: &str,
         sha: &str,
     ) -> Result<IndexHead, RecordsError> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(
             "insert into index_heads (fingerprint, org_id, blob_sha, source) \
              values ($1, $2, $3, 'written') \
              on conflict (fingerprint) do update \
              set org_id = excluded.org_id, blob_sha = excluded.blob_sha, source = 'written', \
              pending_sha = null, recorded_at = now() \
-             returning {INDEX_HEAD_COLUMNS}"
-        ))
+             returning blob_sha, source, pending_sha",
+        )
         .bind(index_head_fingerprint(repo_id, path).as_slice())
         .bind(org_id.cast_signed())
         .bind(sha)
@@ -499,12 +497,12 @@ impl Records for Postgres {
         path: &str,
         sha: &str,
     ) -> Result<Option<IndexHead>, RecordsError> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(
             "update index_heads \
              set blob_sha = pending_sha, source = 'written', pending_sha = null, recorded_at = now() \
              where fingerprint = $1 and pending_sha = $2 \
-             returning {INDEX_HEAD_COLUMNS}"
-        ))
+             returning blob_sha, source, pending_sha",
+        )
         .bind(index_head_fingerprint(repo_id, path).as_slice())
         .bind(sha)
         .fetch_optional(&self.pool)
@@ -523,14 +521,14 @@ impl Records for Postgres {
         sha: &str,
         source: IndexBlobSource,
     ) -> Result<Option<IndexHead>, RecordsError> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(
             "insert into index_heads (fingerprint, org_id, blob_sha, source) \
              values ($1, $2, $3, $4) \
              on conflict (fingerprint) do update \
              set blob_sha = excluded.blob_sha, source = excluded.source, recorded_at = now() \
              where index_heads.source = 'refused' \
-             returning {INDEX_HEAD_COLUMNS}"
-        ))
+             returning blob_sha, source, pending_sha",
+        )
         .bind(index_head_fingerprint(repo_id, path).as_slice())
         .bind(org_id.cast_signed())
         .bind(sha)
