@@ -718,8 +718,9 @@ guarantee delivery, so the TTLs in §8 remain the upper bound on staleness. Ever
 
 To drop a user's cached sets, the permission cache keeps a secondary index from GitHub user ID to token hashes.
 
-With these, removing someone from the organisation or a team cuts off their access within seconds, not at the end
-of the cache TTL.
+With these, removing someone from the organisation or a team cuts off their access usually within seconds; without
+the webhook, a developer's access ends at the cache TTL (`PERMISSION_TTL_SECS`, 5 minutes by default) at most, and a
+CI token already issued (`pcr_`) ends within the hour (§6.4).
 
 Stripe webhooks (`checkout.session.completed`, `customer.subscription.created|updated|deleted`) arrive at
 `POST /webhooks/stripe`, verified with `Stripe-Signature`, and update the tenant's billing state.

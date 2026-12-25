@@ -111,8 +111,9 @@
 					<h3>GitHub is your identity provider</h3>
 					<p>
 						Every permission decision is GitHub’s. SAML SSO, SCIM provisioning and offboarding apply with
-						nothing to configure: remove someone from a team and their access to its crates ends within
-						seconds. SSO is part of the one price, with no SSO tax.
+						nothing to configure: remove someone from a team and their access to its crates ends, usually
+						within seconds; a developer’s access ends within 5 minutes at most, and a CI token already issued
+						ends within the hour. SSO is part of the one price, with no SSO tax.
 					</p>
 				</div>
 				<div>
