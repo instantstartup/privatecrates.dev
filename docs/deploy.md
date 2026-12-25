@@ -452,10 +452,10 @@ organisation to take.
 
    ```sh
    psql "$DATABASE_URL" -1 -c 'delete from slug_holders where org_id = <id> returning slug;' \
-     -c 'delete from index_blobs where org_id = <id>;'
+     -c 'delete from index_heads where org_id = <id>;'
    ```
 
-   It answers the name freed, or no row when the account held none, then how many of its index files' verdicts it
+   It answers the name freed, or no row when the account held none, then how many of its index files' records it
    deleted; both go in one transaction. Then do step 5 of the dump (remove the key).
 6. Reply within one month of the request, saying the record is deleted and the name is free. Railway's backups keep
    the row until they expire, at most 89 days later (§6.3), and an offsite dump taken earlier keeps it until that

@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use privatecrates_server::{
     github::APP_CALL_CONCURRENCY,
     records::{
-        Acceptance, Accepted, Holder, HolderChange, IndexBlobSource, Lapse, Memory, Records,
-        RecordsError,
+        Acceptance, Accepted, Holder, HolderChange, IndexBlobSource, IndexHead, Lapse, Memory,
+        Records, RecordsError,
     },
     tenant::{DiscoveryError, NotDiscovered, Tenants},
 };
@@ -359,23 +359,56 @@ impl Records for Watched<'_> {
         self.records.record_lapse(lapse, now).await
     }
 
-    async fn index_blob(
+    async fn index_head(&self, _: u64, _: &str) -> Result<Option<IndexHead>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn clear_pending(
         &self,
         _: u64,
         _: &str,
         _: &str,
-    ) -> Result<Option<IndexBlobSource>, RecordsError> {
+    ) -> Result<Option<IndexHead>, RecordsError> {
         Err(unreachable())
     }
 
-    async fn record_index_blob(
+    async fn record_pending(
+        &self,
+        _: u64,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<IndexHead, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_committed(
+        &self,
+        _: u64,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<IndexHead, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn promote_pending(
+        &self,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_judged(
         &self,
         _: u64,
         _: u64,
         _: &str,
         _: &str,
         _: IndexBlobSource,
-    ) -> Result<(), RecordsError> {
+    ) -> Result<Option<IndexHead>, RecordsError> {
         Err(unreachable())
     }
 }
@@ -421,23 +454,56 @@ impl Records for Unreachable {
         Err(unreachable())
     }
 
-    async fn index_blob(
+    async fn clear_pending(
         &self,
         _: u64,
         _: &str,
         _: &str,
-    ) -> Result<Option<IndexBlobSource>, RecordsError> {
+    ) -> Result<Option<IndexHead>, RecordsError> {
         Err(unreachable())
     }
 
-    async fn record_index_blob(
+    async fn index_head(&self, _: u64, _: &str) -> Result<Option<IndexHead>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_pending(
+        &self,
+        _: u64,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<IndexHead, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_committed(
+        &self,
+        _: u64,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<IndexHead, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn promote_pending(
+        &self,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_judged(
         &self,
         _: u64,
         _: u64,
         _: &str,
         _: &str,
         _: IndexBlobSource,
-    ) -> Result<(), RecordsError> {
+    ) -> Result<Option<IndexHead>, RecordsError> {
         Err(unreachable())
     }
 }

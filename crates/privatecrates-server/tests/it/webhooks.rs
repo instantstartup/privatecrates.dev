@@ -388,7 +388,7 @@ async fn a_push_to_the_storage_repository_reloads_it() {
     let index = h.get(path, Some(&alice)).await.text().await.unwrap();
     assert!(index.contains("\"yanked\":false"));
 
-    // Another instance of the server yanks the version, with the storage App's commit.
+    // A commit changes the index file, which the registry then refuses to serve as it is not the registry's write.
     let edited = index.replace("\"yanked\":false", "\"yanked\":true");
     h.fake.commit_as_storage_app(
         h.org.storage_repo,
@@ -401,12 +401,11 @@ async fn a_push_to_the_storage_repository_reloads_it() {
     assert_eq!(push(&h, "d-1", "draft").await, 204);
     assert_eq!(h.get(path, Some(&alice)).await.text().await.unwrap(), index);
     assert_eq!(push(&h, "d-2", "main").await, 204);
-    assert_eq!(
-        h.get(path, Some(&alice)).await.text().await.unwrap(),
-        edited
-    );
+    assert_eq!(h.get(path, Some(&alice)).await.status(), 409);
 
-    // A changed slug takes effect at once.
+    // A changed slug takes effect at once, with the index file restored.
+    h.fake
+        .write_file(h.org.storage_repo, "index/st/or/story_engine", &index);
     h.fake.write_file(
         h.org.storage_repo,
         "privatecrates.toml",

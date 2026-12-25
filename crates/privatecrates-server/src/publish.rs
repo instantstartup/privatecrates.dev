@@ -822,35 +822,75 @@ async fn append_index(
         }
         file.append(line);
         let content = Bytes::from(file.render());
-        index_trust::record_written(state, tenant, &path, &content).await?;
-        match state
-            .gh
-            .put_file(
-                &token,
-                &tenant.storage_repo,
-                Some(&tenant.branch),
-                FileWrite {
-                    path: &path,
-                    content: &content,
-                    sha: sha.as_deref(),
-                    message,
-                },
-            )
-            .await
-        {
-            Ok(new_sha) => {
-                tenant
-                    .record_write(&state.blobs, &path, new_sha, content)
-                    .await;
-                return Ok(());
-            }
-            Err(GitHubError::Conflict) => {
-                tenant.refresh(&state.gh, &state.blobs).await?;
-            }
-            Err(e) => return Err(e.into()),
+        let write = IndexWrite {
+            path: &path,
+            base: sha.as_deref(),
+            message,
+        };
+        match commit_index(state, tenant, &token, write, content).await? {
+            IndexCommit::Made => return Ok(()),
+            IndexCommit::Conflicted => tenant.refresh(&state.gh, &state.blobs).await?,
         }
     }
     Err(ApiError::IndexContention)
+}
+
+/// A commit of an index file: its path, the blob it replaces (`None` for a new file) and its message.
+struct IndexWrite<'a> {
+    path: &'a str,
+    base: Option<&'a str>,
+    message: &'a str,
+}
+
+/// How a commit of an index file ended, when GitHub answered.
+enum IndexCommit {
+    Made,
+    /// The file is no longer the blob it was to replace.
+    Conflicted,
+}
+
+/// Commits `content` as `write` says, recorded as pending first. When GitHub's answer shows the commit was not made,
+/// it is no longer pending, so nothing serves it; when the outcome is unknown, it stays pending, and the next read
+/// serves it if it is there. A failure to record the commit once made leaves it pending, which the next read records.
+async fn commit_index(
+    state: &AppState,
+    tenant: &Tenant,
+    token: &str,
+    write: IndexWrite<'_>,
+    content: Bytes,
+) -> Result<IndexCommit, ApiError> {
+    let pending = index_trust::record_pending(state, tenant, write.path, &content).await?;
+    let made = state
+        .gh
+        .put_file(
+            token,
+            &tenant.storage_repo,
+            Some(&tenant.branch),
+            FileWrite {
+                path: write.path,
+                content: &content,
+                sha: write.base,
+                message: write.message,
+            },
+        )
+        .await;
+    match made {
+        Ok(sha) => {
+            tenant
+                .record_write(&state.blobs, write.path, sha.clone(), content)
+                .await;
+            index_trust::record_committed(state, tenant, write.path, &sha).await?;
+            Ok(IndexCommit::Made)
+        }
+        Err(e) if e.write_refused() => {
+            index_trust::clear_pending(state, tenant, write.path, &pending).await?;
+            match e {
+                GitHubError::Conflict => Ok(IndexCommit::Conflicted),
+                e => Err(e.into()),
+            }
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Sets or clears `yanked` on a version (SPEC §4.5).
@@ -880,32 +920,14 @@ pub async fn set_yanked(
         if content == before.as_bytes() {
             return Ok(());
         }
-        index_trust::record_written(state, tenant, &path, &content).await?;
-        match state
-            .gh
-            .put_file(
-                &token,
-                &tenant.storage_repo,
-                Some(&tenant.branch),
-                FileWrite {
-                    path: &path,
-                    content: &content,
-                    sha: Some(&sha),
-                    message: &message,
-                },
-            )
-            .await
-        {
-            Ok(new_sha) => {
-                tenant
-                    .record_write(&state.blobs, &path, new_sha, content)
-                    .await;
-                return Ok(());
-            }
-            Err(GitHubError::Conflict) => {
-                tenant.refresh(&state.gh, &state.blobs).await?;
-            }
-            Err(e) => return Err(e.into()),
+        let write = IndexWrite {
+            path: &path,
+            base: Some(&sha),
+            message: &message,
+        };
+        match commit_index(state, tenant, &token, write, content).await? {
+            IndexCommit::Made => return Ok(()),
+            IndexCommit::Conflicted => tenant.refresh(&state.gh, &state.blobs).await?,
         }
     }
     Err(ApiError::IndexContention)

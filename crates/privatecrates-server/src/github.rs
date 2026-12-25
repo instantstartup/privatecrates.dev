@@ -122,6 +122,26 @@ impl GitHubError {
             _ => false,
         }
     }
+
+    /// GitHub's answer shows that a write it was asked for did not happen. A failure to reach GitHub, a 5xx or an
+    /// answer that could not be read leaves it unknown: the write may have been made.
+    pub fn write_refused(&self) -> bool {
+        match self {
+            Self::Status { status, .. } => !status.is_server_error(),
+            Self::Http { .. } | Self::Unexpected { .. } => false,
+            Self::Sso { .. }
+            | Self::Unauthorized
+            | Self::AppRefused { .. }
+            | Self::ClientSecretRefused
+            | Self::CodeRejected
+            | Self::NotFound
+            | Self::Conflict
+            | Self::RateLimited { .. }
+            | Self::TooLarge { .. }
+            | Self::Jwt { .. }
+            | Self::Kms { .. } => true,
+        }
+    }
 }
 
 impl From<reqwest::Error> for GitHubError {
@@ -2089,6 +2109,26 @@ mod tests {
             (GitHubError::Unauthorized, false),
         ] {
             assert_eq!(e.is_unavailable(), unavailable, "{e}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_is_known_refused_unless_github_failed_or_its_answer_was_lost() {
+        let status = |code: u16| GitHubError::Status {
+            status: StatusCode::from_u16(code).unwrap(),
+            request_id: RequestId(None),
+        };
+        for (e, refused) in [
+            (GitHubError::Conflict, true),
+            (status(403), true),
+            (status(422), true),
+            (GitHubError::RateLimited { retry_after: 60 }, true),
+            (status(500), false),
+            (status(502), false),
+            (GitHubError::from(refused_request().await), false),
+            (GitHubError::from(undecodable_answer().await), false),
+        ] {
+            assert_eq!(e.write_refused(), refused, "{e}");
         }
     }
 

@@ -20,14 +20,14 @@
 		"onDeletionRequest": null
 	},
 	{
-		"table": "index_blobs",
-		"what": "a SHA-256 fingerprint, naming no crate, of each index file version the registry judged, and whether it wrote it, so it serves only index files it wrote",
-		"short": "fingerprints of the index files the registry wrote",
-		"title": "Fingerprints of index files",
-		"detail": "Before the registry commits an index file to your storage repository, it records a SHA-256 fingerprint of the repository’s ID, the file’s path and its git blob sha, and serves an index file only when its fingerprint is one it recorded. An index file from before this record is judged once, by its history, and the verdict is kept the same way. A fingerprint names no crate and cannot be turned back into one. Each is kept with the GitHub ID of the organisation owning the repository, and deleted with the record of the registry name it holds.",
+		"table": "index_heads",
+		"what": "for each index file, keyed by a SHA-256 fingerprint naming no crate, the git blob sha the registry last wrote there, so it serves an index file only as it last wrote it",
+		"short": "the blob of each index file the registry last wrote",
+		"title": "Last writes of index files",
+		"detail": "For each index file in your storage repository, the registry keeps the git blob sha it last committed there, and serves the file only while it holds that blob. It notes a commit’s blob just before making it, so that a commit interrupted before it is recorded is still served. An index file from before this record is judged once, by its history, and the verdict is kept the same way. Each row is keyed by a SHA-256 fingerprint of the repository’s ID and the file’s path, which names no crate and cannot be turned back into one; a blob sha names no crate either. Each is kept with the GitHub ID of the organisation owning the repository, and deleted with the record of the registry name it holds.",
 		"personal": "the GitHub ID of the account owning the storage repository (a person's own ID for a personal account); the fingerprint names no crate",
 		"kept": "until 6 years after the organisation stops using PrivateCrates, or on its deletion request; names no crate",
-		"onDeletionRequest": "Nothing is kept: the verdicts go with the record of the registry name the account holds, deleted on its request once it has stopped using PrivateCrates."
+		"onDeletionRequest": "Nothing is kept: the rows go with the record of the registry name the account holds, deleted on its request once it has stopped using PrivateCrates."
 	},
 	{
 		"table": "slug_holders",
