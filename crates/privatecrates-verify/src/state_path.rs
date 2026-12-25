@@ -55,7 +55,13 @@ mod tests {
     fn state_path_is_outside_the_clone() {
         let cwd = Path::new("/work/repo");
         // (--state, RUNNER_TEMP, --clone, the state file, or `None` when refused)
-        let rows: [(Option<&str>, Option<&str>, &str, Option<Option<&str>>); 9] = [
+        type Row = (
+            Option<&'static str>,
+            Option<&'static str>,
+            &'static str,
+            Option<Option<&'static str>>,
+        );
+        let rows: [Row; 9] = [
             (Some(".privatecrates-verify.json"), None, ".", None),
             (
                 Some("/tmp/x.json"),

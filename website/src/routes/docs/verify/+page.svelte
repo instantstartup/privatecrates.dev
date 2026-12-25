@@ -37,9 +37,8 @@
 	for changes to releases, which are not pushes. It needs the full git history (<code>fetch-depth: 0</code>)
 	and uses the job’s own <code>GITHUB_TOKEN</code> with <code>contents: read</code>. A cache keeps a small
 	state file of the versions already verified, in the runner’s temporary directory outside the checkout, so
-	each run checks only what is new. The verifier is installed
-	from its pinned release, with its checksum and build attestation checked. A run takes about a minute of
-	Actions time.
+	each run checks only what is new. The verifier is installed from its pinned release, with its checksum and
+	build attestation checked. A run takes about a minute of Actions time.
 </p>
 <p>
 	It also runs, with <code>--settings-only</code>, on a pull request that changes
@@ -153,11 +152,10 @@
 				</td>
 			</tr>
 			<tr>
-				<td><code>--state</code></td><td>
-					<code>$RUNNER_TEMP/privatecrates-verify.json</code> in GitHub Actions, none elsewhere
-				</td><td>
-					Where to record what has been verified. Refused inside the checkout, where a commit could change
-					it. With none, every version is checked and nothing is saved.
+				<td><code>--state</code></td><td><code>$RUNNER_TEMP/privatecrates-verify.json</code></td><td>
+					Where to record what has been verified. The default applies in GitHub Actions; elsewhere there is
+					none, so every version is checked and nothing is saved. Refused inside the checkout, where a commit
+					could change it.
 				</td>
 			</tr>
 			<tr><td><code>--json</code></td><td>off</td><td>Print findings as JSON.</td></tr>
