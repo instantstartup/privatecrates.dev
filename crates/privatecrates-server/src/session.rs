@@ -110,17 +110,34 @@ pub struct Session {
 impl Session {
     /// The request's session: from `Authorization: Bearer ghu_…` when the header is present (never falling back to
     /// the cookie then), otherwise from the session cookie. `None` when signed out.
-    pub fn from_headers(state: &AppState, headers: &HeaderMap) -> Result<Option<Self>, ApiError> {
+    pub async fn from_headers(
+        state: &AppState,
+        headers: &HeaderMap,
+    ) -> Result<Option<Self>, ApiError> {
         if headers.contains_key(header::AUTHORIZATION) {
             // Only reader App user tokens, as the device flow gives: other GitHub tokens are usually far broader
-            // than we need, and we do not want them sent to us.
-            return match Credential::from_headers(headers) {
-                Some(Credential::AppUser(token)) => Ok(Some(Self {
-                    token,
-                    bearer: true,
-                })),
-                _ => Err(ApiError::AccountTokenNotAccepted),
+            // than we need, and we do not want them sent to us. A `ghu_` prefix alone does not say which App issued
+            // the token, so GitHub is asked. A cookie's token needs no such check: our own sign-in obtained it.
+            let Some(Credential::AppUser(token)) = Credential::from_headers(headers) else {
+                return Err(ApiError::AccountTokenNotAccepted);
             };
+            let config = &state.config;
+            let for_reader_app = state
+                .permissions
+                .token_is_for_app(
+                    &state.gh,
+                    &config.reader_client_id,
+                    &config.reader_client_secret,
+                    &token,
+                )
+                .await?;
+            if !for_reader_app {
+                return Err(ApiError::AccountTokenNotAccepted);
+            }
+            return Ok(Some(Self {
+                token,
+                bearer: true,
+            }));
         }
         Ok(cookies(headers, SESSION_COOKIE).find_map(|value| {
             let plaintext = state.sealer.open(SESSION_COOKIE, value)?;
@@ -140,7 +157,9 @@ impl FromRequestParts<Arc<AppState>> for Session {
         parts: &mut Parts,
         state: &Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
-        Self::from_headers(state, &parts.headers)?.ok_or(ApiError::SignInRequired)
+        Self::from_headers(state, &parts.headers)
+            .await?
+            .ok_or(ApiError::SignInRequired)
     }
 }
 

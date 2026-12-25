@@ -1106,6 +1106,31 @@ impl GitHub {
         check(response).await.map(|_| ())
     }
 
+    /// Whether GitHub issued `token` to the App with OAuth client ID `client_id`. A token of another App, or one GitHub
+    /// no longer knows (expired or revoked), is `false`; a refusal of the client credentials is
+    /// [`GitHubError::ClientSecretRefused`], never a verdict on the token.
+    pub async fn token_is_for_app(
+        &self,
+        client_id: &str,
+        client_secret: &str,
+        token: &str,
+    ) -> Result<bool, GitHubError> {
+        let response = self
+            .http
+            .post(self.url(&format!("/applications/{client_id}/token")))
+            .basic_auth(client_id, Some(client_secret))
+            .header(header::ACCEPT, "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .json(&serde_json::json!({ "access_token": token }))
+            .send_via(self)
+            .await?;
+        match response.status() {
+            StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => Ok(false),
+            StatusCode::UNAUTHORIZED => Err(GitHubError::ClientSecretRefused),
+            _ => check(response).await.map(|_| true),
+        }
+    }
+
     /// The repositories in an installation that the user behind a GitHub App user token can access, with their
     /// permissions (SPEC §6.3). A user with no access to the installation gets an empty list.
     pub async fn user_installation_repositories(
@@ -2008,6 +2033,32 @@ mod tests {
                 "{id} {secret} {code}: {e:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_token_is_for_the_app_only_when_github_says_it_issued_it() {
+        use privatecrates_testkit::{READER_CLIENT_ID, READER_CLIENT_SECRET};
+        let fake = FakeGitHub::start().await;
+        let gh = client(&fake);
+        let reader = fake.add_user("alice", "ghu_", &[]);
+        let other = fake.add_user_for_client("bob", "Iv1.other", &[]);
+        for (token, is_for_app) in [
+            (reader.as_str(), true),
+            (other.as_str(), false),
+            ("ghu_unknown", false),
+        ] {
+            let answer = gh
+                .token_is_for_app(READER_CLIENT_ID, READER_CLIENT_SECRET, token)
+                .await;
+            assert_eq!(answer.unwrap(), is_for_app, "{token}");
+        }
+        let refused = gh
+            .token_is_for_app(READER_CLIENT_ID, "wrong", &reader)
+            .await;
+        assert!(
+            matches!(refused, Err(GitHubError::ClientSecretRefused)),
+            "{refused:?}"
+        );
     }
 
     #[test]
