@@ -179,8 +179,8 @@
 <p>
 	Signs in with GitHub’s device flow for the reader App, the same sign-in and token store as the credential
 	provider. On GitHub the token reads repository metadata only; on the registry it is the developer’s
-	credential for up to 8 hours: it reads their crates, and yanks or publishes where they’re allowed.
-	Only enter a code that your own terminal printed just now: a code from anyone else would sign them in with your
+	credential for up to 8 hours: it reads their crates, and yanks or publishes where they’re allowed. Only
+	enter a code that your own terminal printed just now: a code from anyone else would sign them in with your
 	access.
 </p>
 <CodeBlock caption="shell" code={loginCli()} />

@@ -134,10 +134,10 @@
 <h3>3. Depend on private crates</h3>
 <CodeBlock caption="Cargo.toml" code={dependency('acme')} />
 <p>
-	The first time Cargo needs a token, the provider prints a code and opens GitHub’s device sign-in. Only enter a code
-	that your own terminal printed just now: a code from anyone else would sign them in with your access. Approve it
-	in the browser and you are done: the refresh token goes into your operating system’s keyring, and the 8-hour
-	access token is refreshed silently from then on. <a href="#per-os">Where each OS keeps it</a> is below.
+	The first time Cargo needs a token, the provider prints a code and opens GitHub’s device sign-in. Only enter
+	a code that your own terminal printed just now: a code from anyone else would sign them in with your access.
+	Approve it in the browser and you are done: the refresh token goes into your operating system’s keyring, and
+	the 8-hour access token is refreshed silently from then on. <a href="#per-os">Where each OS keeps it</a> is below.
 </p>
 <CodeBlock caption="shell" code={loginCommands('acme')} />
 
