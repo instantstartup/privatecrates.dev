@@ -595,8 +595,8 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
                 .await?;
             let storage = storage(state, &org.login, membership.personal).await?;
             let settings = match &storage {
-                Some(storage) if storage.repos.len() == 1 => {
-                    let repo = &storage.repos[0];
+                Some(storage) if storage.listing.repos.len() == 1 => {
+                    let repo = &storage.listing.repos[0];
                     settings_file(state, &storage.token, repo)
                         .await?
                         .map(|content| (repo.full_name.clone(), content))
@@ -620,11 +620,11 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             };
             let readers = match &storage {
                 _ if !admin => StorageReaders::NotAdmin,
-                Some(storage) if storage.repos.len() == 1 => {
+                Some(storage) if storage.listing.repos.len() == 1 => {
                     StorageReaders::read(
                         &state.gh,
                         Ok(storage.token.clone()),
-                        &storage.repos[0].full_name,
+                        &storage.listing.repos[0].full_name,
                     )
                     .await
                 }
