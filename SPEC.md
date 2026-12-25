@@ -167,8 +167,9 @@ The provider picks the credential from its environment:
 
 On a developer's machine, the first time a token is needed the provider runs GitHub's device flow for the **reader
 App** (§6.1): it prints a code, the developer approves it in the browser, and the provider stores the refresh token
-in the operating system's keyring. The resulting user access token (`ghu_…`) can do only what the reader App is
-allowed to do, which is read repository metadata. It expires after 8 hours and is refreshed silently.
+in the operating system's keyring. On GitHub, the resulting user access token (`ghu_…`) can do only what the reader
+App is allowed to do, which is read repository metadata; the registry accepts it as the developer's credential
+(§6.1). It expires after 8 hours and is refreshed silently.
 `cargo login --registry acme` runs the device flow on demand; `cargo logout --registry acme` deletes the stored
 tokens.
 
@@ -514,8 +515,13 @@ crates' repositories, could write to all of them. So there are two:
 | **reader** | all repositories (or those owning crates) | metadata read; organisation members read | user sign-in (device flow), permission lookups, most webhooks |
 | **storage** | the storage repository only | contents read and write | index and release reads and writes, signed download URLs, push webhooks |
 
-A developer's `ghu_` token comes from the reader App, so if it is stolen it can list repository metadata and nothing
-more.
+A developer's `ghu_` token comes from the reader App, so on GitHub it can list repository metadata and nothing more.
+The registry accepts it as that developer's credential: it reads every crate the developer can read, yanks where
+they have push, and publishes where the crate allows manual publishing and they have push (§3.4). It expires after
+8 hours, and the refresh token the credential provider keeps renews it. Signing out everywhere on the account page
+has GitHub revoke the developer's authorisation of the reader App, refresh tokens included, and the
+`github_app_authorization` webhook (§7) drops their cached access; access removed on GitHub ends it the same way, or
+at the latest when the cache period ends (§8).
 
 ### 6.2 Owning repository
 
@@ -786,7 +792,7 @@ Threats this design has to survive, and how:
 
 | Threat | Outcome |
 |---|---|
-| A developer's `ghu_` token is stolen | The thief can list repository metadata. Nothing else. |
+| A developer's `ghu_` token is stolen | On GitHub, the thief can list repository metadata. Through the registry it is the developer's credential: for up to 8 hours it reads every crate that developer can read, yanks where they have push, and publishes where the crate allows manual publishing and they have push; the refresh token, if taken too, renews it. Signing out everywhere ends it within seconds; access removed on GitHub ends it within the cache period (§6.1). |
 | A `pcr_` token is stolen | The thief can read the tenant's crates for under an hour. |
 | The storage App key is stolen, or the service is compromised | Published bytes cannot be changed (immutable releases). A malicious new version has no valid provenance, and a changed owners file or rewritten index line is not an App-authored append; the verifier reports all three. The exception is a crate that allows manual publishing: there, a forged version looks like a manual publish, which is why manual publishing is off by default and the verifier lists every manual publish for review. Deleting releases breaks downloads (availability) and is reported. |
 | GitHub itself is compromised | Out of scope: GitHub is the root of trust by design. |
@@ -794,8 +800,8 @@ Threats this design has to survive, and how:
 ### 10.2 Controls
 
 - **Tokens:** never logged, never stored, never forwarded to anything other than GitHub's API.
-- **Narrow tokens by default:** developers hold reader App tokens (metadata read); CI holds one-hour registry tokens
-  with no GitHub access at all.
+- **Narrow tokens by default:** developers hold reader App tokens, which read only metadata on GitHub and act as the
+  developer on the registry for up to 8 hours; CI holds one-hour registry tokens with no GitHub access at all.
 - **App keys in a KMS:** both Apps' private keys, and the key that signs registry tokens, live in a cloud KMS. The
   service asks the KMS to sign App JWTs and registry tokens; the keys never exist in the environment or on Railway.
   A leaked storage App key could write to every tenant's storage repository. Immutable releases and provenance
