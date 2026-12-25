@@ -59,8 +59,8 @@
 		files, so per-crate read limits hold only while nobody else can. Give nobody else access to it, and set the
 		organisation’s base permission to No permission; the account page checks who can read it. Only admins should
 		be able to write to it as well: an index file changed by anything but the registry, or set back to an earlier
-		version, is not served, and its crate can’t be published or yanked until an admin restores the file as the
-		registry last wrote it.
+		version, is not served, and its crate can’t be published or yanked until an admin restores the file as the registry
+		last wrote it.
 	</li>
 	<li>
 		<strong>Install the storage App</strong> on that one repository only. It has contents write there, which it
