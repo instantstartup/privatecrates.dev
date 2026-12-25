@@ -3,8 +3,10 @@
 	// turn on immutable releases, which PrivateCrates cannot read, so it asks until a version is published. After it:
 	// the verifier workflow, until the storage repository has one (SPEC §10.3); before then it has nothing to check.
 	// The admin adds it with their own GitHub account, on GitHub's new-file page filled in by the server: our storage
-	// App cannot write workflows, and should not maintain what checks it.
-	import { api, type Step, type Verifier } from '$lib/api';
+	// App cannot write workflows, and should not maintain what checks it. When the document cannot be loaded, the error
+	// is shown with a retry: without it the immutable-releases prompt would be missing with no word why.
+	import { api, toApiError, type ApiError, type Step, type Verifier } from '$lib/api';
+	import ErrorNotice from './ErrorNotice.svelte';
 	import { IMMUTABLE_RELEASES } from './steps';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import { cli } from '$lib/snippets';
@@ -20,15 +22,17 @@
 	let immutable = $state<Step | null>(null);
 	let checking = $state(false);
 	let checked = $state(false);
+	let error = $state<ApiError | null>(null);
 
 	async function load() {
 		checking = true;
+		error = null;
 		try {
 			const doc = await api.onboarding(org);
 			verifier = doc.verifier ?? null;
 			immutable = doc.steps.find((s) => s.id === 'immutable_releases' && s.status === 'unchecked') ?? null;
-		} catch {
-			// Only a recommendation: without it the page is still complete.
+		} catch (e) {
+			error = toApiError(e);
 		} finally {
 			checking = false;
 		}
@@ -44,6 +48,12 @@
 		checked = true;
 	}
 </script>
+
+{#if error}
+	<ErrorNotice {error} title="Your registry's next steps could not be loaded">
+		<p><button class="btn btn-quiet" type="button" onclick={load} disabled={checking}>Try again</button></p>
+	</ErrorNotice>
+{/if}
 
 {#if immutable?.action_url}
 	<section class="card" aria-labelledby="immutable-{org}">
