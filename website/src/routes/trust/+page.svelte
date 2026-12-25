@@ -525,19 +525,6 @@
 	.nothing {
 		border-top: 0;
 	}
-	.nothing strong {
-		display: inline-block;
-		font-family: var(--font-display);
-		font-size: var(--text-lead);
-		line-height: 1;
-		padding: var(--space-1) var(--space-3) var(--space-2);
-		margin-bottom: var(--space-2);
-		margin-right: var(--space-2);
-		border: var(--border-strong) solid var(--ok);
-		border-radius: var(--radius-inline);
-		color: var(--ok);
-		transform: rotate(-2deg);
-	}
 
 	.body {
 		margin-top: var(--space-11);
