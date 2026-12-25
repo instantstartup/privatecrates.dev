@@ -64,6 +64,7 @@ use crate::{
     billing::{Billing, BillingError, OrgPlan, Standing},
     config::{Config, HostKind, SessionKey},
     crates_io::CratesIo,
+    discovery::{DEMAND_WAIT, Demand, Waited},
     error::ApiError,
     github::{GitHub, GitHubError},
     kms::{Kms, KmsError},
@@ -71,7 +72,7 @@ use crate::{
     publish_gate::PublishLimiter,
     records::{Memory, Postgres, Records, RecordsError, Terms},
     session::Sealer,
-    tenant::{BlobCache, DiscoveryError, Tenant, Tenants},
+    tenant::{BlobCache, DiscoveryError, Scope, Tenant, Tenants},
     website::Website,
 };
 
@@ -116,6 +117,8 @@ pub struct AppState {
     pub config: Config,
     pub gh: GitHub,
     pub tenants: Tenants,
+    /// The discoveries requests ask for: see [`AppState::discover_for`].
+    pub discovery: Demand,
     pub blobs: BlobCache,
     pub permissions: PermissionCache,
     pub oidc: Oidc,
@@ -166,6 +169,7 @@ impl AppState {
         Ok(Self {
             gh,
             tenants: Tenants::default(),
+            discovery: Demand::default(),
             blobs: tenant::blob_cache(),
             permissions: PermissionCache::new(
                 config.permission_ttl,
@@ -205,8 +209,20 @@ impl AppState {
         })
     }
 
-    /// Discovers tenants and loads their storage repositories; [`Tenants`] records the outcome.
-    pub async fn discover(&self) -> Result<(), DiscoveryError> {
+    /// Asks for a discovery that loads `scope`'s organisations, and waits for it at most [`DEMAND_WAIT`]: a run
+    /// starts at most once per `Config::discovery_interval`, whoever asks. [`Waited::Pending`] when it has not ended
+    /// by then; the caller goes on with the tenants known, and the run still loads them.
+    pub async fn discover_for(&self, scope: Scope) -> Result<Waited, DiscoveryError> {
+        let run = self.discovery.request(scope);
+        match tokio::time::timeout(DEMAND_WAIT, self.discovery.ended(run)).await {
+            Ok(outcome) => outcome.map(|()| Waited::Ended),
+            Err(_elapsed) => Ok(Waited::Pending),
+        }
+    }
+
+    /// One discovery, loading `scope`'s tenants and those whose installations changed; [`Tenants`] records the
+    /// outcome.
+    async fn discover_once(&self, scope: Scope) -> Result<(), DiscoveryError> {
         let discovered = self
             .tenants
             .discover(
@@ -214,7 +230,7 @@ impl AppState {
                 &self.blobs,
                 self.terms.records(),
                 time::OffsetDateTime::now_utc(),
-                &tenant::Scope::All,
+                &scope,
             )
             .await?;
         if discovered.first {
@@ -539,6 +555,22 @@ fn tenant_router(state: Arc<AppState>) -> Router {
     discovery::waits_for_tenants(registry, &state).with_state(state)
 }
 
+/// Starts the one task that runs discoveries, [`discovery::keep_discovering`], for as long as the process runs. It
+/// runs none until a request or its timer asks.
+pub fn spawn_discovery(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        let state = &*state;
+        discovery::keep_discovering(
+            &state.discovery,
+            |scope| state.discover_once(scope),
+            |error, retry_in| discovery::log_failure(&state.gh, error, retry_in),
+            state.config.tenant_refresh,
+            state.config.discovery_interval,
+        )
+        .await
+    });
+}
+
 /// Discovers tenants, at once and then retrying until it succeeds (see [`discovery::keep_discovering`]), and keeps
 /// them, their storage snapshots, subscriptions and member counts fresh, and starts the trials of tenants that grew
 /// past the free member limit. Webhooks (SPEC §7, and Stripe's) make most of this unnecessary; the timers remain as
@@ -580,16 +612,8 @@ pub fn spawn_refresh(state: Arc<AppState>) {
         let state = sign_in.clone();
         async move { sign_in_check::check_once(&state).await }
     }));
-    let every = state.config.tenant_refresh;
-    let logged = state.clone();
-    tokio::spawn(discovery::keep_discovering(
-        move || {
-            let state = state.clone();
-            async move { state.discover().await }
-        },
-        move |error, retry_in| discovery::log_failure(&logged.gh, error, retry_in),
-        every,
-    ));
+    state.discovery.request(Scope::All);
+    spawn_discovery(state);
 }
 
 #[cfg(test)]

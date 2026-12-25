@@ -275,7 +275,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
                     .forget_installation(tenant.reader_installation)
                     .await;
             }
-            state.discover().await?;
+            state.discover_for(crate::tenant::Scope::All).await?;
         }
         "organization" | "membership" | "member" | "github_app_authorization" => {
             let payload = payload()?;
@@ -310,7 +310,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
                 // Only the storage App, installed on storage repositories alone, receives pushes: this one is to an
                 // organisation's storage repository that is not served, perhaps for settings that did not load.
                 if payload.unserved_push_rediscovers() {
-                    state.discover().await?;
+                    state.discover_for(crate::tenant::Scope::All).await?;
                 }
                 return Ok(());
             };
@@ -322,7 +322,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
             state.compliance.invalidate(tenant.storage_repo_id).await;
             // A changed slug or other setting takes effect only through discovery.
             if tenant.file_sha(SETTINGS_PATH) != settings {
-                state.discover().await?;
+                state.discover_for(crate::tenant::Scope::All).await?;
             }
         }
         _ => {}

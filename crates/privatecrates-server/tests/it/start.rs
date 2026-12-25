@@ -5,7 +5,7 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use crate::common::{Harness, READER_WEBHOOK_SECRET, error_code};
+use crate::common::{DiscoverAll, Harness, READER_WEBHOOK_SECRET, error_code};
 use futures_util::StreamExt;
 use privatecrates_common::{
     TERMS_VERSION,

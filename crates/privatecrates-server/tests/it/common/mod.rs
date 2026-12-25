@@ -13,8 +13,8 @@ use privatecrates_server::{
     AppState,
     config::{self, AppConfig, AppKey, Config, SessionKey, StripeConfig, StripeMode},
     records::{self, Acceptance, Via},
-    router,
-    tenant::DiscoveryError,
+    router, spawn_discovery,
+    tenant::{DiscoveryError, Scope},
     token_bucket::TokenBucketConfig,
 };
 use privatecrates_testkit::{FakeGitHub, Org, READER_APP_ID, STORAGE_APP_ID, stripe::FakeStripe};
@@ -40,6 +40,19 @@ pub const NEW_TOKENS_PER_ORGANISATION: TokenBucketConfig = TokenBucketConfig {
     per_second: 0.001,
     ..config::NEW_TOKENS_PER_ORGANISATION
 };
+
+/// A discovery of every organisation by the server's runner, awaited to its end: what a test that changed the fake
+/// GitHub runs before it reads.
+pub trait DiscoverAll {
+    fn discover(&self) -> impl std::future::Future<Output = Result<(), DiscoveryError>> + Send;
+}
+
+impl DiscoverAll for AppState {
+    async fn discover(&self) -> Result<(), DiscoveryError> {
+        let run = self.discovery.request(Scope::All);
+        self.discovery.ended(run).await
+    }
+}
 
 pub struct Harness {
     pub fake: FakeGitHub,
@@ -92,7 +105,8 @@ impl Harness {
     }
 
     /// Starts the server serving, once `prepare` has set up the fake GitHub and the config, with no discovery run:
-    /// the caller runs the first one (`state.discover()`), as the server's own start-up does while it serves.
+    /// the caller asks for the first one ([`DiscoverAll::discover`]), as the server's own start-up does while it
+    /// serves.
     pub async fn start_undiscovered(prepare: impl FnOnce(&FakeGitHub, &mut Config)) -> Self {
         let harness = Self::serve(Options::default(), prepare).await;
         harness.state.billing.load().await.unwrap();
@@ -169,9 +183,11 @@ impl Harness {
             tenant_refresh: Duration::from_secs(600),
             storage_refresh: Duration::from_secs(60),
             first_discovery_wait: config::FIRST_DISCOVERY_WAIT,
+            discovery_interval: Duration::ZERO,
         };
         prepare(&fake, &mut config);
         let state = Arc::new(AppState::new(config).await.unwrap());
+        spawn_discovery(state.clone());
         let app = router(state.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
         let local = SocketAddr::from(([127, 0, 0, 1], port));

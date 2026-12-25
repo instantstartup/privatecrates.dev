@@ -13,7 +13,7 @@ use privatecrates_testkit::{FakeGitHub, ratelimit::Principal};
 use tokio::task::JoinHandle;
 
 use super::world::{SMALL, Size, Timed, VERSION, crate_name, mib, ms, resident_kib, seed, timed};
-use crate::common::{Crate, Harness};
+use crate::common::{Crate, DiscoverAll, Harness};
 
 /// Requests in each latency measurement, or as many as the organisation has crates when it has fewer.
 const SAMPLES: usize = 200;

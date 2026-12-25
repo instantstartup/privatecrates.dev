@@ -20,7 +20,7 @@ use privatecrates_common::{
     storage_file::{Line, StorageFile, StorageFileError, parse_storage_toml},
 };
 use time::OffsetDateTime;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::watch;
 
 use crate::github::{AppKind, Conditional, GitHub, GitHubError, Repo};
 use crate::records::{Records, RecordsError};
@@ -464,7 +464,9 @@ impl From<&DiscoveryError> for NotDiscovered {
 }
 
 /// Why a discovery failed as a whole. An organisation whose own load fails is no failure of discovery.
-#[derive(Debug, Error, Diagnostic)]
+///
+/// Clone, so that every request waiting on one run gets its error: the source that is not Clone is shared.
+#[derive(Debug, Clone, Error, Diagnostic)]
 pub enum DiscoveryError {
     #[error("a call to GitHub failed")]
     #[diagnostic(code(tenant::github))]
@@ -476,9 +478,17 @@ pub enum DiscoveryError {
     #[error("reading or recording which organisation holds each registry name failed")]
     #[diagnostic(code(tenant::slug_holders))]
     Records {
-        #[from]
-        source: RecordsError,
+        #[source]
+        source: Arc<RecordsError>,
     },
+}
+
+impl From<RecordsError> for DiscoveryError {
+    fn from(source: RecordsError) -> Self {
+        Self::Records {
+            source: Arc::new(source),
+        }
+    }
 }
 
 /// The organisations a discovery loads afresh. A tenant outside it whose two installations GitHub still lists
@@ -543,9 +553,6 @@ pub struct Tenants {
     known: watch::Sender<Result<Known, NotDiscovered>>,
     /// How many [`Tenants::first_discovery`] calls are waiting now.
     waiting: watch::Sender<usize>,
-    /// Held by a discovery from its start to its recorded outcome: each one starts from the outcome of the one
-    /// before, and none records over a later one.
-    discovering: Mutex<()>,
 }
 
 impl Default for Tenants {
@@ -553,7 +560,6 @@ impl Default for Tenants {
         Self {
             known: watch::Sender::new(Err(NotDiscovered::Discovering)),
             waiting: watch::Sender::new(0),
-            discovering: Mutex::new(()),
         }
     }
 }
@@ -635,7 +641,8 @@ impl Tenants {
 
     /// Rebuilds the tenant list from our Apps' installations and the slug holders in `records`, loading the tenants
     /// `scope` names, and records the outcome: a failure keeps the last known tenants, or before any success records
-    /// why they are unknown. Waits for a discovery already running to end first.
+    /// why they are unknown. Each discovery starts from the one before's outcome, so two at once could record over a
+    /// later state: the server's one caller is [`crate::discovery::keep_discovering`], which runs one at a time.
     pub async fn discover(
         &self,
         gh: &GitHub,
@@ -644,7 +651,6 @@ impl Tenants {
         now: OffsetDateTime,
         scope: &Scope,
     ) -> Result<Discovered, DiscoveryError> {
-        let _one_at_a_time = self.discovering.lock().await;
         match self.assign(gh, blobs, records, now, scope).await {
             Ok(Assigned {
                 served, holders, ..
