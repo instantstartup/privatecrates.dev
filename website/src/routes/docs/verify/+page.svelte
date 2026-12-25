@@ -64,22 +64,21 @@
 		A <code>privatecrates.toml</code> the registry can’t be served from, checked with the service’s own parser.
 	</li>
 	<li>
-		Run on a build’s <code>Cargo.lock</code>, any package from your registry that the storage repository does not
-		hold with the same checksum (see below).
+		Run on a build’s <code>Cargo.lock</code>, any package from your registry that the storage repository does
+		not hold with the same checksum (see below).
 	</li>
 </ul>
 
 <h2 id="builds">Check what your builds used</h2>
+<p>This check needs a verifier release newer than 0.3.0; the release notes name the first one that has it.</p>
 <p>
-	This check needs a verifier release newer than 0.3.0; the release notes name the first one that has it.
-</p>
-<p>
-	The checks above read the storage repository, so they cannot see a version handed to a build that is not in it.
-	A compromised PrivateCrates could serve one. To catch that, add these steps to a crate repository’s build
-	workflow, after the build. They check out the storage repository into <code>storage</code>, then check that
-	every package in <code>Cargo.lock</code> that comes from your registry is in its index with the same checksum.
-	This needs no history, no state file and no network beyond the checkout. Give <code>--lockfile</code> once for
-	each <code>Cargo.lock</code>.
+	The checks above read the storage repository, so they cannot see a version handed to a build that is not in
+	it. A compromised PrivateCrates could serve one. To catch that, add these steps to a crate repository’s
+	build workflow, after the build. They check out the storage repository into <code>storage</code>, then check
+	that every package in <code>Cargo.lock</code> that comes from your registry is in its index with the same
+	checksum. This needs no history, no state file and no network beyond the checkout. Give
+	<code>--lockfile</code>
+	once for each <code>Cargo.lock</code>.
 </p>
 <CodeBlock
 	caption="story-engine/.github/workflows/ci.yml, steps after the build"
