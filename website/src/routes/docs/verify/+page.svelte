@@ -71,6 +71,9 @@
 
 <h2 id="builds">Check what your builds used</h2>
 <p>
+	This check needs a verifier release newer than 0.3.0; the release notes name the first one that has it.
+</p>
+<p>
 	The checks above read the storage repository, so they cannot see a version handed to a build that is not in it.
 	A compromised PrivateCrates could serve one. To catch that, add these steps to a crate repository’s build
 	workflow, after the build. They check out the storage repository into <code>storage</code>, then check that
