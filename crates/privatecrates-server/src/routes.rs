@@ -4,11 +4,11 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json,
+    body::Body,
     extract::{FromRequestParts, Path, State},
     http::{HeaderMap, StatusCode, Uri, header, request::Parts},
     response::{Html, IntoResponse, Response},
 };
-use bytes::Bytes;
 use privatecrates_common::{
     audience,
     index::name_from_path,
@@ -21,7 +21,7 @@ use crate::{
     auth::{Caller, Credential, Resolver},
     billing::Standing,
     error::ApiError,
-    publish,
+    publish, publish_gate,
     tenant::{Tenant, index_path},
 };
 
@@ -381,13 +381,16 @@ pub async fn publish(
     State(state): State<Arc<AppState>>,
     TenantHost(tenant): TenantHost,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    // Who sends it is known before any of the body is read.
     let credential = credential(&state, &tenant, &headers)?;
-    if !state.publish_limiter.allow(&headers).await {
+    let publisher = publish_gate::identify(&state, &tenant, credential).await?;
+    if !state.publish_limiter.allow(publisher.key()).await {
         return Err(ApiError::PublishRateLimited);
     }
-    publish::publish(&state, &tenant, credential, body).await
+    let body = publish_gate::read_body(body).await?;
+    publish::publish(&state, &tenant, publisher, body).await
 }
 
 pub async fn yank(
