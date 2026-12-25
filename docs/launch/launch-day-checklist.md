@@ -201,8 +201,9 @@ No. Your public dependencies still come from crates.io. Search shows your privat
 results.
 
 **Dependency confusion?**
-Publishing a private crate whose name exists on crates.io is refused by default, and we check daily for names
-claimed on crates.io later. For names that matter, reserve them on crates.io.
+Publishing a private crate whose name exists on crates.io is refused by default, and names claimed on crates.io
+later show in search, in the compliance report and in your verifier's daily run. For names that matter, reserve them on
+crates.io.
 
 **How do I move existing crates in?**
 There's no import tool. Run `cargo privatecrates init` in each crate's repository and publish from its workflow.
@@ -239,5 +240,5 @@ trust page.
 | GitHub.com only, no GHES, no mirror | SPEC.md l.50 and non-goals |
 | Fine-grained read-only token for Railway/Render | website/src/routes/docs/deploy/+page.svelte |
 | Search: private first, then crates.io | SPEC.md §9.2 |
-| Name clash refused by default; daily check | website/src/routes/docs/publishing/+page.svelte l.202–207 |
+| Name clash refused by default; checked again in the compliance tab and by the verifier | website/src/routes/docs/publishing/+page.svelte l.202–207 |
 | No import tool | SPEC.md l.848 |
