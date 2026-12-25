@@ -500,6 +500,14 @@ pub enum Scope {
     Orgs(BTreeSet<u64>),
 }
 
+/// Whether a discovery of `scope` keeps `earlier` as the last discovery loaded it, at no GitHub call, now that GitHub
+/// lists its organisation's installations as `reader` and `storage`.
+fn kept_unloaded(earlier: &Tenant, scope: &Scope, reader: u64, storage: u64) -> bool {
+    !scope.covers(earlier.org_id)
+        && earlier.reader_installation == reader
+        && earlier.storage_installation == storage
+}
+
 impl Scope {
     pub fn org(org_id: u64) -> Self {
         Self::Orgs(BTreeSet::from([org_id]))
@@ -759,11 +767,10 @@ impl Tenants {
                 .iter()
                 .find(|t| t.org_id == storage.account.id)
                 .cloned();
-            match existing.clone().filter(|t| {
-                !scope.covers(t.org_id)
-                    && t.reader_installation == reader
-                    && t.storage_installation == storage.id
-            }) {
+            match existing
+                .clone()
+                .filter(|t| kept_unloaded(t, scope, reader, storage.id))
+            {
                 Some(tenant) => claimants.push(Claimant {
                     tenant,
                     installed_at: storage.created_at,
@@ -1029,6 +1036,27 @@ pub(crate) mod tests {
         Known {
             served: HashMap::from([("acme".to_owned(), Arc::new(tenant("acme")))]),
             holders: HashMap::from([("acme".to_owned(), 100)]),
+        }
+    }
+
+    /// The fixture is organisation 100, reader installation 1, storage installation 2.
+    #[test]
+    fn a_tenant_outside_the_scope_is_kept_unloaded_only_while_its_installations_are_unchanged() {
+        let earlier = tenant("acme");
+        let others = Scope::Orgs(BTreeSet::from([7, 8]));
+        for (scope, reader, storage, kept) in [
+            (&others, 1, 2, true),
+            (&others, 3, 2, false),
+            (&others, 1, 3, false),
+            (&Scope::org(100), 1, 2, false),
+            (&Scope::Orgs(BTreeSet::from([7, 100])), 1, 2, false),
+            (&Scope::All, 1, 2, false),
+        ] {
+            assert_eq!(
+                kept_unloaded(&earlier, scope, reader, storage),
+                kept,
+                "{scope:?}, reader {reader}, storage {storage}"
+            );
         }
     }
 
