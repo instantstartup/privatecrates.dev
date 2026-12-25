@@ -2,6 +2,11 @@
 //! repository's index with the same checksum (SPEC §10.3). The history check reads only the storage repository, so it
 //! cannot see a version the service hands to a build without writing it there; this check can.
 
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+
 use privatecrates_common::{audience, index::IndexFile, name::CrateName, storage::index_path};
 use serde::Deserialize;
 
@@ -12,6 +17,36 @@ pub enum LockfileError {
     /// The file's text is left out: a Cargo.lock names private crates.
     #[error("{path} is not a valid Cargo.lock; give --lockfile the Cargo.lock your build used")]
     Invalid { path: String },
+    #[error("could not read {path}")]
+    Read {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// Checks each Cargo.lock in `lockfiles` against the index in `clone`, a checkout of the storage repository, read at
+/// its working tree. It needs no network and keeps no state.
+pub fn verify_lockfiles(
+    clone: &Path,
+    lockfiles: &[PathBuf],
+    registry: &str,
+) -> Result<Vec<Finding>, LockfileError> {
+    let read_index = |path: &str| match std::fs::read(clone.join(path)) {
+        Ok(content) => Ok(Some(content)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    let mut findings = Vec::new();
+    for lockfile in lockfiles {
+        let path = lockfile.display().to_string();
+        let text = std::fs::read_to_string(lockfile).map_err(|source| LockfileError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        findings.extend(check_lockfile(&path, &text, registry, read_index)?);
+    }
+    Ok(findings)
 }
 
 #[derive(Deserialize)]
