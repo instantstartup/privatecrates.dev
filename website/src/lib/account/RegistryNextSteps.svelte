@@ -24,15 +24,18 @@
 	let checked = $state(false);
 	let error = $state<ApiError | null>(null);
 
-	async function load() {
+	/** Whether the document loaded: a failed load is shown by `error`, never as a finished check. */
+	async function load(): Promise<boolean> {
 		checking = true;
 		error = null;
 		try {
 			const doc = await api.onboarding(org);
 			verifier = doc.verifier ?? null;
 			immutable = doc.steps.find((s) => s.id === 'immutable_releases' && s.status === 'unchecked') ?? null;
+			return true;
 		} catch (e) {
 			error = toApiError(e);
+			return false;
 		} finally {
 			checking = false;
 		}
@@ -44,8 +47,8 @@
 	});
 
 	async function recheck() {
-		await load();
-		checked = true;
+		// "Not found yet" speaks only for a check that ran.
+		checked = await load();
 	}
 </script>
 
