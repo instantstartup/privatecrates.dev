@@ -207,16 +207,19 @@ struct App {
 
 enum AppSigner {
     Local(EncodingKey),
-    Kms(Arc<Kms>, KmsKeyVersion),
+    /// Each App asks KMS with its own access token.
+    Kms(Kms, KmsKeyVersion),
 }
 
 impl App {
-    fn new(config: &AppConfig, kms: Option<&Arc<Kms>>) -> Result<Self, GitHubError> {
+    /// `http` carries KMS's calls, for a key in KMS.
+    fn new(config: &AppConfig, http: &reqwest::Client) -> Result<Self, GitHubError> {
         let signer = match &config.key {
             AppKey::Pem(pem) => AppSigner::Local(EncodingKey::from_rsa_pem(pem)?),
-            AppKey::Kms(version) => {
-                AppSigner::Kms(kms.ok_or(KmsError::NoCredentials)?.clone(), version.clone())
-            }
+            AppKey::Kms { version, kms } => AppSigner::Kms(
+                Kms::new(http.clone(), kms.api.clone(), kms.credentials.clone()),
+                version.clone(),
+            ),
         };
         Ok(Self {
             id: config.id,
@@ -244,20 +247,12 @@ impl App {
             exp: now + 9 * 60,
             iss: self.id.to_string(),
         };
+        let header = Header::new(Algorithm::RS256);
         let jwt = match &self.signer {
-            AppSigner::Local(key) => {
-                jsonwebtoken::encode(&Header::new(Algorithm::RS256), &claims, key)?
-            }
+            AppSigner::Local(key) => jsonwebtoken::encode(&header, &claims, key)?,
             AppSigner::Kms(kms, version) => {
                 let base64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-                let input = format!(
-                    "{}.{}",
-                    base64.encode(r#"{"alg":"RS256","typ":"JWT"}"#),
-                    base64.encode(format!(
-                        r#"{{"iat":{},"exp":{},"iss":"{}"}}"#,
-                        claims.iat, claims.exp, claims.iss
-                    ))
-                );
+                let input = format!("{}.{}", base64_json(&header)?, base64_json(&claims)?);
                 let digest: [u8; 32] = Sha256::digest(input.as_bytes()).into();
                 let signature = kms.asymmetric_sign(version, digest, now).await?;
                 format!("{input}.{}", base64.encode(signature))
@@ -266,6 +261,13 @@ impl App {
         *last = Some((jwt.clone(), claims.exp));
         Ok(jwt)
     }
+}
+
+/// `value`'s JSON, base64url-encoded as a JWT's header and claims are: the same serialization
+/// `jsonwebtoken::encode` signs, so both signers sign one set of claims.
+fn base64_json(value: &impl Serialize) -> Result<String, GitHubError> {
+    let json = serde_json::to_vec(value).map_err(jsonwebtoken::errors::Error::from)?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json))
 }
 
 /// Whether an App JWT expiring at `exp` is still sent at `now` (Unix seconds): a minute's margin, so none lapses on
@@ -594,16 +596,9 @@ impl GitHub {
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        let kms = config.kms.as_ref().map(|kms| {
-            Arc::new(Kms::new(
-                http.clone(),
-                kms.api.clone(),
-                kms.credentials.clone(),
-            ))
-        });
         Ok(Self {
-            reader: App::new(&config.reader_app, kms.as_ref())?,
-            storage: App::new(&config.storage_app, kms.as_ref())?,
+            reader: App::new(&config.reader_app, &http)?,
+            storage: App::new(&config.storage_app, &http)?,
             http,
             no_redirect,
             api: config.github_api.clone(),

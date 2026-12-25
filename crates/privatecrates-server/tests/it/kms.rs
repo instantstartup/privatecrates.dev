@@ -18,17 +18,20 @@ const STORAGE_KEY: &str =
 
 /// Both Apps' keys held by the fake KMS, and named in the config in place of their PEMs.
 fn signed_by(kms: &FakeKms, config: &mut Config) {
+    let settings = KmsConfig {
+        api: kms.url.parse().unwrap(),
+        credentials: KmsCredentials::parse(&kms.credentials_json()).unwrap(),
+    };
     for (app, name) in [
         (&mut config.reader_app, READER_KEY),
         (&mut config.storage_app, STORAGE_KEY),
     ] {
         kms.register_app_key(name);
-        app.key = AppKey::Kms(KmsKeyVersion::parse(name).unwrap());
+        app.key = AppKey::Kms {
+            version: KmsKeyVersion::parse(name).unwrap(),
+            kms: settings.clone(),
+        };
     }
-    config.kms = Some(KmsConfig {
-        api: kms.url.parse().unwrap(),
-        credentials: KmsCredentials::parse(&kms.credentials_json()).unwrap(),
-    });
 }
 
 /// Discovery runs on JWTs the fake GitHub checks against the Apps' public key, signed by KMS alone.
@@ -39,7 +42,7 @@ async fn app_calls_are_signed_by_kms() {
     discovered.unwrap();
 
     for app in [&h.state.config.reader_app, &h.state.config.storage_app] {
-        assert!(matches!(app.key, AppKey::Kms(_)), "no PEM is held");
+        assert!(matches!(app.key, AppKey::Kms { .. }), "no PEM is held");
     }
     assert_eq!(h.state.tenants.status(), Ok(()));
     assert!(kms.sign_calls() >= 1);
@@ -47,7 +50,7 @@ async fn app_calls_are_signed_by_kms() {
     assert!(!installations.is_empty());
 }
 
-/// An App's JWT is signed once and sent again while fresh, and one access token serves both Apps.
+/// An App's JWT is signed once and sent again while fresh, and each App's access token is fetched once.
 #[tokio::test]
 async fn an_app_jwt_is_signed_once_for_many_calls() {
     let kms = FakeKms::start().await;
@@ -58,7 +61,7 @@ async fn an_app_jwt_is_signed_once_for_many_calls() {
             h.state.gh.installations(app).await.unwrap();
         }
         assert_eq!(kms.sign_calls(), signed, "{app}");
-        assert_eq!(kms.token_calls(), 1, "{app}");
+        assert_eq!(kms.token_calls(), signed, "{app}");
     }
 }
 

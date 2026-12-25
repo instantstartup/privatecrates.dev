@@ -20,6 +20,8 @@ const SCOPE: &str = "https://www.googleapis.com/auth/cloudkms";
 const ASSERTION_SECS: u64 = 3600;
 /// An access token is replaced this long before it expires, so none is sent as it lapses.
 const TOKEN_MARGIN_SECS: u64 = 5 * 60;
+/// The longest an access token from Google lasts.
+const TOKEN_MAX_SECS: u64 = 3600;
 
 /// A Cloud KMS key version's full name, `projects/P/locations/L/keyRings/R/cryptoKeys/K/cryptoKeyVersions/N`, its
 /// shape checked: each value is letters, digits, `-` or `_`, so the name is a URL path as it stands.
@@ -112,10 +114,6 @@ pub enum KmsError {
         #[source]
         source: Arc<jsonwebtoken::errors::Error>,
     },
-    /// A key is to be signed with in KMS, but no service account was configured to ask it.
-    #[error("a KMS key is set, but KMS_CREDENTIALS is not")]
-    #[diagnostic(code(kms::no_credentials))]
-    NoCredentials,
 }
 
 impl KmsError {
@@ -125,7 +123,7 @@ impl KmsError {
         match self {
             Self::Token { status } | Self::Sign { status } => status.is_server_error(),
             Self::Http { source } => source.is_unreachable(),
-            Self::Malformed { .. } | Self::Assertion { .. } | Self::NoCredentials => false,
+            Self::Malformed { .. } | Self::Assertion { .. } => false,
         }
     }
 }
@@ -251,7 +249,10 @@ impl Kms {
             "the token answer has no access_token or expires_in",
         )
         .await?;
-        *cached = Some((token.access_token.clone(), now + token.expires_in));
+        *cached = Some((
+            token.access_token.clone(),
+            token_expires_at(now, token.expires_in),
+        ));
         Ok(token.access_token)
     }
 }
@@ -263,6 +264,12 @@ async fn answer<T: DeserializeOwned>(
 ) -> Result<T, KmsError> {
     let body = response.bytes().await?;
     serde_json::from_slice(&body).map_err(|_| KmsError::Malformed { reason })
+}
+
+/// When a token Google says lasts `expires_in` seconds expires: never past the hour Google grants at most, so no
+/// answer keeps a token longer, nor overflows.
+fn token_expires_at(now: u64, expires_in: u64) -> u64 {
+    now + expires_in.min(TOKEN_MAX_SECS)
 }
 
 /// Whether an access token expiring at `expires_at` is still sent at `now` (Unix seconds).
@@ -289,6 +296,24 @@ mod tests {
                 reusable,
                 "{}",
                 expires_at as i64 - now as i64
+            );
+        }
+    }
+
+    #[test]
+    fn a_token_lasts_at_most_an_hour() {
+        let now = 1_800_000_000;
+        for (expires_in, expires_at) in [
+            (0, now),
+            (3599, now + 3599),
+            (3600, now + 3600),
+            (3601, now + 3600),
+            (u64::MAX, now + 3600),
+        ] {
+            assert_eq!(
+                token_expires_at(now, expires_in),
+                expires_at,
+                "{expires_in}"
             );
         }
     }

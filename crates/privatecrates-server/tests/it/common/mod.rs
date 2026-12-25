@@ -132,7 +132,6 @@ impl Harness {
                 id: STORAGE_APP_ID,
                 key: AppKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
             },
-            kms: None,
             registry_token_secret: REGISTRY_TOKEN_SECRET.to_vec(),
             webhook_secrets: vec![
                 READER_WEBHOOK_SECRET.to_vec(),
