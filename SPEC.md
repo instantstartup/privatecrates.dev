@@ -442,6 +442,14 @@ One private **storage repository** per tenant, created by the customer (conventi
 **immutable releases enabled**. Only the storage App is installed on it. Neither App has repository administration
 permission, so the service cannot turn immutability off.
 
+Only the storage repository's admins should be able to read it. It holds every crate's files, so per-crate read
+limits (§6) hold only while the storage repository is readable by its admins alone: an outside collaborator, a team or
+the organisation's base permission that reads it reads every crate. GitHub grants that read, not the service, so the
+set-up checklist checks it: on each view by an admin, its `storage_access` step lists the repository's collaborators
+(`GET /repos/{owner}/{repo}/collaborators?affiliation=all`, with the storage App's token, which reads metadata) and
+warns while any account that is not an admin can read it, naming the fix (no access there, and a base permission of
+No permission). The warning holds nothing back: the registry keeps serving.
+
 ```
 crates-store/
   privatecrates.toml              # tenant settings
@@ -539,7 +547,9 @@ Every read check (index, download, search, `config.json`) is answered from that 
 GitHub calls per cache period, however many crates they build or search.
 
 For other token types (personal access tokens, `gh` OAuth tokens), which cannot list installation repositories, the
-service falls back to `GET /repos/{owner}/{repo}` per owning repository, cached per (token hash, repository).
+service falls back to `GET /repos/{owner}/{repo}` per owning repository, cached per (token hash, repository). Such a
+token uses the registry when it reads at least one owning repository; reading the storage repository does not count
+(§5).
 
 ### 6.4 CI: Actions OIDC
 
