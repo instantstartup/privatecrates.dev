@@ -11,7 +11,7 @@ use bytes::Bytes;
 use privatecrates_common::{TERMS_VERSION, audience, sha256_hex};
 use privatecrates_server::{
     AppState,
-    config::{self, AppConfig, Config, StripeConfig, StripeMode},
+    config::{self, AppConfig, AppKey, Config, StripeConfig, StripeMode},
     records::{self, Acceptance, Via},
     router,
     tenant::DiscoveryError,
@@ -126,12 +126,13 @@ impl Harness {
             storage_app_slug: "privatecrates-storage".into(),
             reader_app: AppConfig {
                 id: READER_APP_ID,
-                private_key_pem: privatecrates_testkit::app_private_key().as_bytes().to_vec(),
+                key: AppKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
             },
             storage_app: AppConfig {
                 id: STORAGE_APP_ID,
-                private_key_pem: privatecrates_testkit::app_private_key().as_bytes().to_vec(),
+                key: AppKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
             },
+            kms: None,
             registry_token_secret: REGISTRY_TOKEN_SECRET.to_vec(),
             webhook_secrets: vec![
                 READER_WEBHOOK_SECRET.to_vec(),

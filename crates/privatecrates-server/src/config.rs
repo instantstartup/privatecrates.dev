@@ -6,7 +6,10 @@ use apollo_errors::Error;
 use miette::Diagnostic;
 use url::Url;
 
-use crate::token_bucket::TokenBucketConfig;
+use crate::{
+    kms::{KmsCredentials, KmsKeyVersion},
+    token_bucket::TokenBucketConfig,
+};
 use privatecrates_common::settings::is_reserved;
 
 /// The production apex; any other `BASE_DOMAIN` is kept out of search engines.
@@ -44,6 +47,8 @@ pub struct Config {
     pub storage_app_slug: String,
     pub reader_app: AppConfig,
     pub storage_app: AppConfig,
+    /// Google Cloud KMS, which holds the Apps' keys whose [`AppKey`] is `Kms`; set exactly when one is.
+    pub kms: Option<KmsConfig>,
     /// Secret for signing read-only registry tokens (`pcr_…`).
     pub registry_token_secret: Vec<u8>,
     /// Secrets for verifying GitHub webhooks, one per App: each App has its own. Empty if webhooks are off.
@@ -85,9 +90,40 @@ pub struct Config {
 #[derive(Clone)]
 pub struct AppConfig {
     pub id: u64,
-    /// PEM-encoded RSA private key. Milestone 4 moves this into a KMS (SPEC §10.2).
-    pub private_key_pem: Vec<u8>,
+    pub key: AppKey,
 }
+
+/// Where an App's RSA private key is, which signs its JWTs: exactly one of `*_PRIVATE_KEY` and `*_KMS_KEY`.
+#[derive(Clone)]
+pub enum AppKey {
+    /// The key itself, PEM-encoded: for local development and tests.
+    Pem(Vec<u8>),
+    /// A Cloud KMS key version that signs for us; the server never holds the key.
+    Kms(KmsKeyVersion),
+}
+
+#[derive(Clone)]
+pub struct KmsConfig {
+    /// `https://cloudkms.googleapis.com`.
+    pub api: Url,
+    pub credentials: KmsCredentials,
+}
+
+/// The two variables that can hold one App's key.
+#[derive(Clone, Copy)]
+struct AppKeyVars {
+    pem: &'static str,
+    kms: &'static str,
+}
+
+const READER_APP_KEY: AppKeyVars = AppKeyVars {
+    pem: "READER_APP_PRIVATE_KEY",
+    kms: "READER_APP_KMS_KEY",
+};
+const STORAGE_APP_KEY: AppKeyVars = AppKeyVars {
+    pem: "STORAGE_APP_PRIVATE_KEY",
+    kms: "STORAGE_APP_KMS_KEY",
+};
 
 #[derive(Clone)]
 pub struct StripeConfig {
@@ -157,6 +193,26 @@ impl Config {
             }
             None => None,
         };
+        let reader_key = app_key(
+            READER_APP_KEY,
+            optional(READER_APP_KEY.pem),
+            optional(READER_APP_KEY.kms),
+        )?;
+        let storage_key = app_key(
+            STORAGE_APP_KEY,
+            optional(STORAGE_APP_KEY.pem),
+            optional(STORAGE_APP_KEY.kms),
+        )?;
+        let kms = match [&reader_key, &storage_key]
+            .iter()
+            .any(|key| matches!(key, AppKey::Kms(_)))
+        {
+            true => Some(KmsConfig {
+                api: url_or("KMS_API_URL", "https://cloudkms.googleapis.com")?,
+                credentials: kms_credentials(&required("KMS_CREDENTIALS")?)?,
+            }),
+            false => None,
+        };
         Ok(Self {
             bind: SocketAddr::from(([0, 0, 0, 0], port)),
             base_domain,
@@ -169,12 +225,13 @@ impl Config {
             storage_app_slug: required("STORAGE_APP_SLUG")?,
             reader_app: AppConfig {
                 id: parse_required("READER_APP_ID")?,
-                private_key_pem: required("READER_APP_PRIVATE_KEY")?.into_bytes(),
+                key: reader_key,
             },
             storage_app: AppConfig {
                 id: parse_required("STORAGE_APP_ID")?,
-                private_key_pem: required("STORAGE_APP_PRIVATE_KEY")?.into_bytes(),
+                key: storage_key,
             },
+            kms,
             registry_token_secret: secret("REGISTRY_TOKEN_SECRET")?,
             // Comma-separated, e.g. `WEBHOOK_SECRET=reader-secret,storage-secret`: a delivery signed with any of
             // them is accepted. The secrets themselves cannot contain commas.
@@ -294,6 +351,38 @@ fn check_stripe_mode(base_domain: &str, mode: StripeMode) -> Result<(), ConfigEr
     })
 }
 
+/// An App's key from exactly one of its two variables, `pem` and `kms` their values.
+fn app_key(
+    vars: AppKeyVars,
+    pem: Option<String>,
+    kms: Option<String>,
+) -> Result<AppKey, ConfigError> {
+    match (pem, kms) {
+        (Some(_), Some(_)) => Err(ConfigError::Invalid {
+            name: vars.kms,
+            reason: format!("set {} or {}, not both", vars.kms, vars.pem),
+        }),
+        (None, None) => Err(ConfigError::Missing { name: vars.kms }),
+        (Some(pem), None) => Ok(AppKey::Pem(pem.into_bytes())),
+        (None, Some(kms)) => kms_key_version(vars.kms, &kms).map(AppKey::Kms),
+    }
+}
+
+fn kms_key_version(name: &'static str, value: &str) -> Result<KmsKeyVersion, ConfigError> {
+    KmsKeyVersion::parse(value).ok_or_else(|| ConfigError::Invalid {
+        name,
+        reason: format!("expected {}", KmsKeyVersion::SHAPE),
+    })
+}
+
+/// The error never holds the value: it is a private key.
+fn kms_credentials(value: &str) -> Result<KmsCredentials, ConfigError> {
+    KmsCredentials::parse(value).map_err(|reason| ConfigError::Invalid {
+        name: "KMS_CREDENTIALS",
+        reason: reason.into(),
+    })
+}
+
 fn secret(name: &'static str) -> Result<Vec<u8>, ConfigError> {
     let value = required(name)?.into_bytes();
     if value.len() < 32 {
@@ -370,12 +459,13 @@ pub(crate) mod tests {
             storage_app_slug: "privatecrates-storage".into(),
             reader_app: AppConfig {
                 id: 1,
-                private_key_pem: vec![],
+                key: AppKey::Pem(vec![]),
             },
             storage_app: AppConfig {
                 id: 2,
-                private_key_pem: vec![],
+                key: AppKey::Pem(vec![]),
             },
+            kms: None,
             registry_token_secret: vec![7; 32],
             webhook_secrets: Vec::new(),
             session_secret: vec![8; 32],
@@ -535,6 +625,37 @@ pub(crate) mod tests {
                     assert!(!text.contains(&key), "seed {seed:#x}: {key:?} in {text}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn app_key_takes_exactly_one_source() {
+        let name = "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1";
+        let some = |v: &str| Some(v.to_owned());
+        assert!(matches!(
+            app_key(READER_APP_KEY, some("pem"), None),
+            Ok(AppKey::Pem(pem)) if pem == b"pem"
+        ));
+        assert!(matches!(
+            app_key(READER_APP_KEY, None, some(name)),
+            Ok(AppKey::Kms(version)) if version.as_str() == name
+        ));
+        for (pem, kms, shown) in [
+            (
+                some("pem"),
+                some(name),
+                "READER_APP_KMS_KEY is invalid: set READER_APP_KMS_KEY or READER_APP_PRIVATE_KEY, not both",
+            ),
+            (None, None, "READER_APP_KMS_KEY is not set"),
+            (
+                None,
+                some("projects/p"),
+                "READER_APP_KMS_KEY is invalid: expected \
+                 projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N",
+            ),
+        ] {
+            let error = app_key(READER_APP_KEY, pem, kms).err().expect("refused");
+            assert_eq!(error.to_string(), shown);
         }
     }
 

@@ -11,6 +11,7 @@ mod common;
 mod compliance;
 mod concurrency;
 mod credential_e2e;
+mod kms;
 mod limits;
 mod load;
 mod log_fields;

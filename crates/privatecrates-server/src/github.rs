@@ -21,8 +21,9 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::{
-    config::{AppConfig, Config},
+    config::{AppConfig, AppKey, Config},
     http_error::HttpError,
+    kms::{Kms, KmsError, KmsKeyVersion},
     metrics::{Metrics, Outcome},
 };
 
@@ -101,16 +102,23 @@ pub enum GitHubError {
         #[source]
         source: Arc<jsonwebtoken::errors::Error>,
     },
+    #[error("Cloud KMS could not sign the App JWT")]
+    #[diagnostic(code(github::kms))]
+    Kms {
+        #[from]
+        source: KmsError,
+    },
 }
 
 impl GitHubError {
-    /// GitHub itself is failing: it could not be reached, or answered 5xx (a 502, 503 or 504 only after `send`'s
-    /// retries, for methods safe to repeat). Nothing about the request was wrong, so a caller can try the same request
-    /// again later.
+    /// GitHub itself is failing, or Cloud KMS signing for it: it could not be reached, or answered 5xx (GitHub's 502,
+    /// 503 or 504 only after `send`'s retries, for methods safe to repeat). Nothing about the request was wrong, so a
+    /// caller can try the same request again later.
     pub fn is_unavailable(&self) -> bool {
         match self {
             Self::Status { status, .. } => status.is_server_error(),
             Self::Http { source } => source.is_unreachable(),
+            Self::Kms { source } => source.is_unavailable(),
             _ => false,
         }
     }
@@ -191,18 +199,33 @@ impl std::fmt::Display for AppKind {
 
 struct App {
     id: u64,
-    key: EncodingKey,
+    signer: AppSigner,
+    /// The last JWT and its `exp` (Unix seconds), sent again while [`jwt_reusable`]. Held across a signing, so
+    /// concurrent callers make one.
+    last: tokio::sync::Mutex<Option<(String, u64)>>,
+}
+
+enum AppSigner {
+    Local(EncodingKey),
+    Kms(Arc<Kms>, KmsKeyVersion),
 }
 
 impl App {
-    fn new(config: &AppConfig) -> Result<Self, jsonwebtoken::errors::Error> {
+    fn new(config: &AppConfig, kms: Option<&Arc<Kms>>) -> Result<Self, GitHubError> {
+        let signer = match &config.key {
+            AppKey::Pem(pem) => AppSigner::Local(EncodingKey::from_rsa_pem(pem)?),
+            AppKey::Kms(version) => {
+                AppSigner::Kms(kms.ok_or(KmsError::NoCredentials)?.clone(), version.clone())
+            }
+        };
         Ok(Self {
             id: config.id,
-            key: EncodingKey::from_rsa_pem(&config.private_key_pem)?,
+            signer,
+            last: tokio::sync::Mutex::new(None),
         })
     }
 
-    fn jwt(&self) -> Result<String, jsonwebtoken::errors::Error> {
+    async fn jwt(&self) -> Result<String, GitHubError> {
         #[derive(Serialize)]
         struct Claims {
             iat: u64,
@@ -210,16 +233,45 @@ impl App {
             iss: String,
         }
         let now = now_secs();
-        jsonwebtoken::encode(
-            &Header::new(Algorithm::RS256),
-            &Claims {
-                iat: now - 60,
-                exp: now + 9 * 60,
-                iss: self.id.to_string(),
-            },
-            &self.key,
-        )
+        let mut last = self.last.lock().await;
+        if let Some((jwt, exp)) = last.as_ref()
+            && jwt_reusable(*exp, now)
+        {
+            return Ok(jwt.clone());
+        }
+        let claims = Claims {
+            iat: now - 60,
+            exp: now + 9 * 60,
+            iss: self.id.to_string(),
+        };
+        let jwt = match &self.signer {
+            AppSigner::Local(key) => {
+                jsonwebtoken::encode(&Header::new(Algorithm::RS256), &claims, key)?
+            }
+            AppSigner::Kms(kms, version) => {
+                let base64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+                let input = format!(
+                    "{}.{}",
+                    base64.encode(r#"{"alg":"RS256","typ":"JWT"}"#),
+                    base64.encode(format!(
+                        r#"{{"iat":{},"exp":{},"iss":"{}"}}"#,
+                        claims.iat, claims.exp, claims.iss
+                    ))
+                );
+                let digest: [u8; 32] = Sha256::digest(input.as_bytes()).into();
+                let signature = kms.asymmetric_sign(version, digest, now).await?;
+                format!("{input}.{}", base64.encode(signature))
+            }
+        };
+        *last = Some((jwt.clone(), claims.exp));
+        Ok(jwt)
     }
+}
+
+/// Whether an App JWT expiring at `exp` is still sent at `now` (Unix seconds): a minute's margin, so none lapses on
+/// its way to GitHub.
+fn jwt_reusable(exp: u64, now: u64) -> bool {
+    exp > now + 60
 }
 
 pub struct GitHub {
@@ -542,13 +594,20 @@ impl GitHub {
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
+        let kms = config.kms.as_ref().map(|kms| {
+            Arc::new(Kms::new(
+                http.clone(),
+                kms.api.clone(),
+                kms.credentials.clone(),
+            ))
+        });
         Ok(Self {
+            reader: App::new(&config.reader_app, kms.as_ref())?,
+            storage: App::new(&config.storage_app, kms.as_ref())?,
             http,
             no_redirect,
             api: config.github_api.clone(),
             web: config.github_web.clone(),
-            reader: App::new(&config.reader_app)?,
-            storage: App::new(&config.storage_app)?,
             installation_tokens: moka::future::Cache::builder()
                 .max_capacity(100_000)
                 // Installation tokens last an hour; refresh well before that.
@@ -689,7 +748,7 @@ impl GitHub {
             .acquire()
             .await
             .expect("the App-call bound is never closed");
-        let jwt = self.app(kind).jwt()?;
+        let jwt = self.app(kind).jwt().await?;
         let request = self.request(method, path, &jwt).query(query);
         app_json(kind, request.send_via(self).await?).await
     }
@@ -1724,9 +1783,28 @@ mod tests {
         config.github_api = fake.url.parse().unwrap();
         config.github_web = fake.url.parse().unwrap();
         let key = privatecrates_testkit::app_private_key().as_bytes().to_vec();
-        config.reader_app.private_key_pem = key.clone();
-        config.storage_app.private_key_pem = key;
+        config.reader_app.key = AppKey::Pem(key.clone());
+        config.storage_app.key = AppKey::Pem(key);
         GitHub::new(&config).unwrap()
+    }
+
+    #[test]
+    fn jwt_reusable_until_a_minute_before_expiry() {
+        let now = 1_800_000_000;
+        for (exp, reusable) in [
+            (now + 9 * 60, true),
+            (now + 61, true),
+            (now + 60, false),
+            (now, false),
+            (now - 10, false),
+        ] {
+            assert_eq!(
+                jwt_reusable(exp, now),
+                reusable,
+                "{}",
+                exp as i64 - now as i64
+            );
+        }
     }
 
     #[tokio::test]
