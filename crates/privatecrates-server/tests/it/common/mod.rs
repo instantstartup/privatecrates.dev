@@ -35,6 +35,12 @@ pub const NEW_TOKENS: TokenBucketConfig = TokenBucketConfig {
     ..config::NEW_TOKENS
 };
 
+/// Each organisation's share of [`NEW_TOKENS`], the production share refilling as slowly.
+pub const NEW_TOKENS_PER_ORGANISATION: TokenBucketConfig = TokenBucketConfig {
+    per_second: 0.001,
+    ..config::NEW_TOKENS_PER_ORGANISATION
+};
+
 pub struct Harness {
     pub fake: FakeGitHub,
     pub stripe: Option<FakeStripe>,
@@ -159,6 +165,7 @@ impl Harness {
             publish_rate_per_minute: 1000,
             permission_ttl: Duration::from_secs(300),
             new_tokens: NEW_TOKENS,
+            new_tokens_per_organisation: NEW_TOKENS_PER_ORGANISATION,
             tenant_refresh: Duration::from_secs(600),
             storage_refresh: Duration::from_secs(60),
             first_discovery_wait: config::FIRST_DISCOVERY_WAIT,

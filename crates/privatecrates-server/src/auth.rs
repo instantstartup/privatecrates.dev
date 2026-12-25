@@ -154,7 +154,11 @@ impl<K, T> moka::Expiry<K, Cached<T>> for Expiry {
 }
 
 impl PermissionCache {
-    pub fn new(ttl: Duration, new_tokens: TokenBucketConfig) -> Self {
+    pub fn new(
+        ttl: Duration,
+        new_tokens: TokenBucketConfig,
+        new_tokens_per_organisation: TokenBucketConfig,
+    ) -> Self {
         Self {
             users: moka::future::Cache::builder()
                 .max_capacity(100_000)
@@ -184,7 +188,7 @@ impl PermissionCache {
                 .max_capacity(10_000)
                 .time_to_live(ttl)
                 .build(),
-            new_tokens: NewTokens::new(new_tokens),
+            new_tokens: NewTokens::new(new_tokens, new_tokens_per_organisation),
             actors: moka::future::Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(ttl.min(ACTOR_TTL))
@@ -220,11 +224,13 @@ impl PermissionCache {
             .await;
     }
 
-    /// Whether the token with this hash, not cached, may be checked with GitHub now
-    /// ([`Config::new_tokens`](crate::config::Config::new_tokens)).
-    fn admit_new_token(&self, hash: &[u8; 32]) -> Result<(), ApiError> {
+    /// Whether the token with this hash, not cached, sent to the organisation `org_id`'s registry, may be checked
+    /// with GitHub now ([`Config::new_tokens`](crate::config::Config::new_tokens),
+    /// [`Config::new_tokens_per_organisation`](crate::config::Config::new_tokens_per_organisation)).
+    async fn admit_new_token(&self, hash: &[u8; 32], org_id: u64) -> Result<(), ApiError> {
         self.new_tokens
-            .admit(hash)
+            .admit(hash, org_id)
+            .await
             .map_err(|seconds| ApiError::TooManyNewTokens {
                 seconds,
                 retry_after: HeaderValue::from(seconds),
@@ -347,7 +353,9 @@ impl Resolver<'_> {
             .users
             .entry(key)
             .or_try_insert_with(async {
-                self.cache.admit_new_token(&key.0)?;
+                self.cache
+                    .admit_new_token(&key.0, self.tenant.org_id)
+                    .await?;
                 let lookup = async {
                     let user = self.gh.user(token).await?;
                     let repos = self
@@ -389,7 +397,9 @@ impl Resolver<'_> {
         self.cache
             .repos
             .try_get_with(key, async {
-                self.cache.admit_new_token(&hash)?;
+                self.cache
+                    .admit_new_token(&hash, self.tenant.org_id)
+                    .await?;
                 let cached = match self.gh.repository_by_id(token, repository_id).await {
                     Ok(repo) => Ok(repo.map(|r| r.permissions.is_some_and(|p| p.push || p.admin))),
                     Err(e) => Err(denial(e)?),

@@ -211,11 +211,11 @@ async fn a_flood_of_made_up_tokens_does_not_reach_github() {
             refused += 1;
         }
     }
-    // The harness's limit refills too slowly for any token to come back during the loop: exactly the burst is
-    // admitted, whatever the runner's speed.
-    let burst = crate::common::NEW_TOKENS.burst as usize;
+    // The harness's limits refill too slowly for any token to come back during the loop: exactly the organisation's
+    // share is admitted, whatever the runner's speed.
+    let burst = crate::common::NEW_TOKENS_PER_ORGANISATION.burst as usize;
     assert_eq!(refused, 250 - burst, "{refused}");
-    // Only the burst's worth went to GitHub: each admitted token is checked once, by asking whether it can read
+    // Only the share's worth went to GitHub: each admitted token is checked once, by asking whether it can read
     // the storage repository, and GitHub's 401 ends the request there.
     let checks = h
         .fake
@@ -273,6 +273,58 @@ async fn a_known_token_is_served_while_new_tokens_wait() {
             .any(|c| c.starts_with("GET /user/installations/")),
         "{:?}",
         h.fake.calls()
+    );
+}
+
+/// One organisation's new tokens past its share are refused; another organisation's new tokens are still checked,
+/// and the first organisation's known tokens still served.
+#[tokio::test]
+async fn one_organisation_spending_its_new_tokens_leaves_another_served() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    let alice = h.fake.add_user("alice", "ghu_", &[(repo, false)]);
+    let globex = h.fake.add_org("globex", "globex");
+    h.state.discover().await.unwrap();
+    let tools = h.fake.add_repo(&globex, "tools");
+    let gina = h.fake.add_user("gina", "ghu_", &[(tools, false)]);
+    assert_eq!(
+        h.get("/index/config.json", Some(&alice)).await.status(),
+        200
+    );
+
+    // Alice's first check took one of acme's share; made-up tokens take the rest, and the next is refused.
+    let share = crate::common::NEW_TOKENS_PER_ORGANISATION.burst;
+    for i in 1..share {
+        let response = h
+            .get("/index/config.json", Some(&format!("gho_madeup{i:04}")))
+            .await;
+        assert_ne!(response.status(), 429, "token {i}");
+    }
+    let response = h.get("/index/config.json", Some("gho_madeuplast")).await;
+    assert_eq!(response.status(), 429);
+    assert_eq!(error_code(response).await, "auth::too_many_new_tokens");
+
+    // Globex's new token is checked and served.
+    let response = h
+        .client
+        .get(format!(
+            "http://globex.localhost:{}/index/config.json",
+            h.port
+        ))
+        .header("Authorization", &gina)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    // Acme's known token, its cached access dropped, is checked again and served.
+    h.state
+        .permissions
+        .forget_installation(h.org.reader_installation)
+        .await;
+    assert_eq!(
+        h.get("/index/config.json", Some(&alice)).await.status(),
+        200
     );
 }
 
