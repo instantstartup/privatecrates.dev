@@ -6,7 +6,9 @@
 	import TableScroll from '$lib/components/TableScroll.svelte';
 	import TocLayout from '$lib/components/TocLayout.svelte';
 	import Lighthouse from '$lib/illustrations/Lighthouse.svelte';
-	import { SECURITY_EMAIL, STATUS_URL, subprocessors } from '$lib/trust';
+	import { durableRecords, SECURITY_EMAIL, STATUS_URL, storedSummary, subprocessors } from '$lib/trust';
+
+	const description = `What PrivateCrates holds (${storedSummary}), where it runs, who else touches your data, our security controls, certifications, incident response and vulnerability disclosure.`;
 
 	/**
 	 * docs/preview.md §4, in order: [item, why, once billing is on]. The third, when given, is what is left of the item in
@@ -56,11 +58,7 @@
 	];
 </script>
 
-<Seo
-	title="Trust centre"
-	description="What PrivateCrates holds (records of who accepted the terms, and fingerprints of verified provenance), where it runs, who else touches your data, our security controls, certifications, incident response and vulnerability disclosure."
-	path="/trust"
-/>
+<Seo title="Trust centre" {description} path="/trust" />
 
 <div class="page">
 	<header class="hero">
@@ -68,8 +66,7 @@
 			<h1>Trust centre</h1>
 			<p class="lede">
 				What we hold, who else touches it, and how you can check us. The short answer: your crates live in
-				your own GitHub organisation. We store only a record of who accepted our terms, and fingerprints of
-				the provenance we have verified.
+				your own GitHub organisation. We store only {storedSummary}.
 			</p>
 		</div>
 		<Lighthouse class="hero-art" />
@@ -82,9 +79,12 @@
 			<div class="row nothing">
 				<dt>Stored durably</dt>
 				<dd>
-					<strong>Terms acceptances and provenance fingerprints</strong><br />Which organisation, which GitHub
-					user, which terms version, when; and a SHA-256 fingerprint of each version whose provenance we
-					verified. No registry data, no code, no tokens.
+					<ul>
+						{#each durableRecords as record (record.table)}
+							<li>{record.what}</li>
+						{/each}
+					</ul>
+					No registry data, no code, no tokens.
 				</dd>
 			</div>
 			<div class="row">
@@ -114,8 +114,7 @@
 			<p>
 				PrivateCrates runs the Cargo registry protocol in front of a repository your organisation owns. The
 				index and every crate file are stored there, by GitHub, as commits and immutable releases. The service
-				itself keeps records of terms acceptances and fingerprints of the provenance it has verified;
-				everything else it knows is on GitHub, or can be rebuilt from it.
+				itself keeps {storedSummary}; everything else it knows is on GitHub, or can be rebuilt from it.
 			</p>
 			<h3>Stored: terms acceptances</h3>
 			<p>
@@ -196,7 +195,7 @@
 							</td>
 						</tr>
 						<tr>
-							<th scope="row">Terms acceptances and provenance fingerprints</th>
+							<th scope="row">Our durable records ({storedSummary})</th>
 							<td>
 								A Postgres database at Railway, in the same project and region as the service, with Railway’s
 								backups.
@@ -423,7 +422,7 @@
 					{/if}
 				</li>
 				<li>
-					<strong>Limiting the damage:</strong> the only durable data is the terms acceptances and provenance fingerprints,
+					<strong>Limiting the damage:</strong> the only durable data is {storedSummary},
 					which hold no secrets. Your verifier reports any write we could not have made honestly. Rotating the token
 					signing key revokes every outstanding CI token at once.
 				</li>
