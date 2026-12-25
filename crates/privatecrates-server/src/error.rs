@@ -196,7 +196,9 @@ pub enum ApiError {
     #[http_status(400)]
     CrateFileInvalid { reason: String },
 
-    #[error("too many publishes with this token; please wait a minute")]
+    #[error(
+        "too many publishes by the same person or workflow repository in a minute; please wait a minute"
+    )]
     #[diagnostic(code(publish::rate_limited))]
     #[http_status(429)]
     PublishRateLimited,

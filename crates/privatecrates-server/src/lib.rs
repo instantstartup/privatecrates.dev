@@ -22,6 +22,7 @@ mod new_tokens;
 pub mod oidc;
 pub mod pricing;
 pub mod publish;
+mod publish_gate;
 pub mod records;
 mod request_limits;
 pub mod routes;
@@ -36,20 +37,14 @@ pub mod token_bucket;
 pub mod webhooks;
 pub mod website;
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use apollo_errors::Error;
 use apollo_opentelemetry::tower::ServiceBuilderExt;
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, Request},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    extract::Request,
+    http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -59,7 +54,6 @@ use opentelemetry::{
     KeyValue,
     trace::{SpanBuilder, SpanKind},
 };
-use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
 use crate::{
@@ -70,6 +64,7 @@ use crate::{
     error::ApiError,
     github::{GitHub, GitHubError},
     oidc::{Oidc, RegistryTokens},
+    publish_gate::PublishLimiter,
     records::{Memory, Postgres, Records, RecordsError, Terms},
     session::Sealer,
     tenant::{BlobCache, DiscoveryError, Tenant, Tenants},
@@ -315,50 +310,13 @@ impl AppState {
     }
 }
 
-/// A fixed-window limit on publishes per token (SPEC §10.2).
-pub struct PublishLimiter {
-    per_minute: u32,
-    counts: moka::future::Cache<[u8; 32], Arc<AtomicU32>>,
-}
-
-impl PublishLimiter {
-    fn new(per_minute: u32) -> Self {
-        Self {
-            per_minute,
-            counts: moka::future::Cache::builder()
-                .max_capacity(100_000)
-                .time_to_live(Duration::from_secs(60))
-                .build(),
-        }
-    }
-
-    pub async fn allow(&self, headers: &HeaderMap) -> bool {
-        let key: [u8; 32] = Sha256::digest(
-            headers
-                .get(header::AUTHORIZATION)
-                .map(|v| v.as_bytes())
-                .unwrap_or_default(),
-        )
-        .into();
-        let count = self
-            .counts
-            .get_with(key, async { Arc::new(AtomicU32::new(0)) })
-            .await;
-        count.fetch_add(1, Ordering::Relaxed) < self.per_minute
-    }
-}
-
-/// A publish's body beyond the `.crate` itself: the metadata JSON and the framing.
-const PUBLISH_OVERHEAD: u64 = 1024 * 1024;
-
 /// Routes each request by its `Host`: the apex serves the website and account API, `www.` redirects to the apex,
 /// and `{slug}.` serves that tenant's registry. `/healthz` answers on any host.
 pub fn router(state: Arc<AppState>) -> Router {
     let apex = apex_router(state.clone());
     let tenant = tenant_router(state.clone());
     let https = state.config.public_scheme == "https";
-    let max_body =
-        u64::try_from(state.config.max_crate_bytes).unwrap_or(u64::MAX) + PUBLISH_OVERHEAD;
+    let max_body = publish_gate::body_limit(&state.config);
     Router::new()
         .route("/healthz", get(routes::healthz))
         .with_state(state.clone())
@@ -497,7 +455,6 @@ fn apex_router(state: Arc<AppState>) -> Router {
 
 /// A tenant's registry, on `{slug}.{BASE_DOMAIN}`.
 fn tenant_router(state: Arc<AppState>) -> Router {
-    let publish_limit = state.config.max_crate_bytes + 10 * 1024 * 1024;
     let registry = Router::new()
         // Someone who opens the registry's address in a browser gets the page for developers.
         .route(
@@ -507,10 +464,7 @@ fn tenant_router(state: Arc<AppState>) -> Router {
         .route("/login", get(routes::login_page))
         .route("/index/config.json", get(routes::config_json))
         .route("/index/{*path}", get(routes::index_file))
-        .route(
-            "/api/v1/crates/new",
-            put(routes::publish).layer(DefaultBodyLimit::max(publish_limit)),
-        )
+        .route("/api/v1/crates/new", put(routes::publish))
         .route(
             "/api/v1/crates/{name}/{version}/download",
             get(routes::download),

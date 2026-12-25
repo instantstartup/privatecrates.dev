@@ -120,8 +120,8 @@ pub struct PermissionCache {
     by_user: moka::future::Cache<u64, Arc<HashSet<UserKey>>>,
     /// (token hash, reader installation, repository) → push permission if readable, for other GitHub tokens.
     repos: moka::future::Cache<([u8; 32], u64, u64), Cached<Option<bool>>>,
-    /// token hash → user, for other GitHub tokens.
-    logins: moka::future::Cache<[u8; 32], Cached<String>>,
+    /// token hash → the user's ID and login, for other GitHub tokens.
+    logins: moka::future::Cache<[u8; 32], Cached<(u64, String)>>,
     /// (token hash, reader installation) → whether the user is an owner of the organisation (SPEC §6.2).
     org_admins: moka::future::Cache<UserKey, Cached<bool>>,
     /// Reader installation → the repositories in it, to tell when an owning repository was deleted (SPEC §6.2).
@@ -299,6 +299,23 @@ fn denial(e: GitHubError) -> Result<CachedDenial, ApiError> {
     }
 }
 
+/// A credential that stands for a person: an App user token, or another GitHub token.
+pub enum PersonCredential {
+    AppUser(String),
+    GitHub(String),
+}
+
+/// A person's resolved credential, from [`Resolver::person`]; their user ID from [`Resolver::person_id`].
+pub struct Person {
+    pub caller: Caller,
+    id: PersonId,
+}
+
+enum PersonId {
+    Known(u64),
+    OfToken { token: String, hash: [u8; 32] },
+}
+
 /// An authenticated caller of one tenant.
 pub enum Caller {
     User {
@@ -330,8 +347,7 @@ impl Resolver<'_> {
     pub async fn caller(&self, credential: Credential) -> Result<Caller, ApiError> {
         match credential {
             Credential::AppUser(token) => {
-                let access = self.user(&token).await?;
-                Ok(Caller::User { access, token })
+                Ok(self.person(PersonCredential::AppUser(token)).await?.caller)
             }
             Credential::Registry(token) => {
                 let claims = self
@@ -349,9 +365,39 @@ impl Resolver<'_> {
             }
             Credential::Oidc(_) => Err(ApiError::OidcTokenForPublishing),
             Credential::GitHub(token) => {
-                let hash = token_hash(&token);
-                Ok(Caller::GitHubToken { token, hash })
+                Ok(self.person(PersonCredential::GitHub(token)).await?.caller)
             }
+        }
+    }
+
+    /// Resolves a person's credential: the one way a person's caller is built, for reading and publishing alike.
+    pub async fn person(&self, credential: PersonCredential) -> Result<Person, ApiError> {
+        match credential {
+            PersonCredential::AppUser(token) => {
+                let access = self.user(&token).await?;
+                Ok(Person {
+                    id: PersonId::Known(access.user_id),
+                    caller: Caller::User { access, token },
+                })
+            }
+            PersonCredential::GitHub(token) => {
+                let hash = token_hash(&token);
+                Ok(Person {
+                    id: PersonId::OfToken {
+                        token: token.clone(),
+                        hash,
+                    },
+                    caller: Caller::GitHubToken { token, hash },
+                })
+            }
+        }
+    }
+
+    /// The person's GitHub user ID: known already for an App user, looked up once per token otherwise.
+    pub async fn person_id(&self, person: &Person) -> Result<u64, ApiError> {
+        match &person.id {
+            PersonId::Known(id) => Ok(*id),
+            PersonId::OfToken { token, hash } => Ok(self.token_user(token, *hash).await?.0),
         }
     }
 
@@ -362,9 +408,6 @@ impl Resolver<'_> {
             .users
             .entry(key)
             .or_try_insert_with(async {
-                self.cache
-                    .admit_new_token(&key.0, self.tenant.org_id)
-                    .await?;
                 let lookup = async {
                     let user = self.gh.user(token).await?;
                     let repos = self
@@ -380,12 +423,7 @@ impl Resolver<'_> {
                             .collect(),
                     }))
                 };
-                let cached = match lookup.await {
-                    Ok(access) => Ok(access),
-                    Err(e) => Err(denial(e)?),
-                };
-                self.cache.new_tokens.checked(key.0, answer(&cached)).await;
-                Ok::<_, ApiError>(cached)
+                self.check_new_token(key.0, lookup).await
             })
             .await
             .map_err(Arc::unwrap_or_clone)?;
@@ -393,6 +431,25 @@ impl Resolver<'_> {
             self.cache.index_user(key, entry.value()).await;
         }
         entry.into_value().map_err(Into::into)
+    }
+
+    /// Asks GitHub about a token not cached, through `lookup`, once the new-token limits admit it
+    /// ([`PermissionCache::admit_new_token`]), and records GitHub's answer so that a token it accepted is known
+    /// next time. Every lookup of a token not cached goes through here, so none reaches GitHub past the limits.
+    async fn check_new_token<T>(
+        &self,
+        hash: [u8; 32],
+        lookup: impl Future<Output = Result<T, GitHubError>>,
+    ) -> Result<Cached<T>, ApiError> {
+        self.cache
+            .admit_new_token(&hash, self.tenant.org_id)
+            .await?;
+        let cached = match lookup.await {
+            Ok(value) => Ok(value),
+            Err(e) => Err(denial(e)?),
+        };
+        self.cache.new_tokens.checked(hash, answer(&cached)).await;
+        Ok(cached)
     }
 
     /// For a non-App GitHub token: whether it can read a repository, and if so whether it can push.
@@ -406,15 +463,13 @@ impl Resolver<'_> {
         self.cache
             .repos
             .try_get_with(key, async {
-                self.cache
-                    .admit_new_token(&hash, self.tenant.org_id)
-                    .await?;
-                let cached = match self.gh.repository_by_id(token, repository_id).await {
-                    Ok(repo) => Ok(repo.map(|r| r.permissions.is_some_and(|p| p.push || p.admin))),
-                    Err(e) => Err(denial(e)?),
+                let lookup = async {
+                    let repo = self.gh.repository_by_id(token, repository_id).await?;
+                    Ok::<_, GitHubError>(
+                        repo.map(|r| r.permissions.is_some_and(|p| p.push || p.admin)),
+                    )
                 };
-                self.cache.new_tokens.checked(hash, answer(&cached)).await;
-                Ok::<_, ApiError>(cached)
+                self.check_new_token(hash, lookup).await
             })
             .await
             .map_err(Arc::unwrap_or_clone)?
@@ -629,19 +684,24 @@ impl Resolver<'_> {
         match caller {
             Caller::User { access, .. } => Ok(access.login.clone()),
             Caller::Ci { repository_id, .. } => Ok(format!("ci:repository:{repository_id}")),
-            Caller::GitHubToken { token, hash } => self
-                .cache
-                .logins
-                .try_get_with(*hash, async {
-                    Ok::<_, ApiError>(match self.gh.user(token).await {
-                        Ok(user) => Ok(user.login),
-                        Err(e) => Err(denial(e)?),
-                    })
-                })
-                .await
-                .map_err(Arc::unwrap_or_clone)?
-                .map_err(Into::into),
+            Caller::GitHubToken { token, hash } => Ok(self.token_user(token, *hash).await?.1),
         }
+    }
+
+    /// The ID and login of the user a non-App GitHub token belongs to.
+    async fn token_user(&self, token: &str, hash: [u8; 32]) -> Result<(u64, String), ApiError> {
+        self.cache
+            .logins
+            .try_get_with(hash, async {
+                let lookup = async {
+                    let user = self.gh.user(token).await?;
+                    Ok::<_, GitHubError>((user.id, user.login))
+                };
+                self.check_new_token(hash, lookup).await
+            })
+            .await
+            .map_err(Arc::unwrap_or_clone)?
+            .map_err(Into::into)
     }
 }
 

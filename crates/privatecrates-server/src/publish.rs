@@ -16,12 +16,13 @@ use time::OffsetDateTime;
 
 use crate::{
     AppState,
-    auth::{Caller, Credential, Resolver},
+    auth::{Caller, Resolver},
     billing::Standing,
     crate_file,
     error::ApiError,
     github::{AppKind, FileWrite, GitHubError, Release},
     oidc::{ActionsClaims, OidcError},
+    publish_gate::Identified,
     tenant::{Owner, Tenant, index_path, owner_path},
 };
 use privatecrates_common::{
@@ -121,7 +122,7 @@ impl Publisher {
 pub async fn publish(
     state: &Arc<AppState>,
     tenant: &Arc<Tenant>,
-    credential: Credential,
+    publisher: Identified,
     body: Bytes,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let base_url = state.config.tenant_base_url(&tenant.slug);
@@ -151,7 +152,7 @@ pub async fn publish(
         cksum: &cksum,
         owner: existing_owner.as_ref(),
     };
-    let (publisher, new_owner) = authorize(state, tenant, &resolver, credential, &target).await?;
+    let (publisher, new_owner) = authorize(state, tenant, &resolver, publisher, &target).await?;
     // Checked only once the publisher is known to belong here, so that it says nothing to anyone else.
     match state.standing(tenant).await {
         Standing::Active => {}
@@ -288,7 +289,7 @@ async fn authorize(
     state: &Arc<AppState>,
     tenant: &Tenant,
     resolver: &Resolver<'_>,
-    credential: Credential,
+    publisher: Identified,
     target: &Target<'_>,
 ) -> Result<(Publisher, Option<Owner>), ApiError> {
     let Target {
@@ -305,10 +306,14 @@ async fn authorize(
         slug: tenant.slug.clone(),
         base_url: base_url.to_owned(),
     };
-    match credential {
-        Credential::Oidc(token) => {
+    match publisher {
+        Identified::Workflow {
+            token,
+            verified,
+            repository_id,
+        } => {
             let expected = audience::publish(base_url, name.as_str(), &meta.vers, cksum);
-            let claims = match state.oidc.validate(&token, &expected).await {
+            let claims = match verified.for_audience(&expected) {
                 Ok(claims) => claims,
                 Err(OidcError::Invalid { reason }) => {
                     return Err(ApiError::PublishTokenNotBound {
@@ -318,12 +323,6 @@ async fn authorize(
                 }
                 Err(e) => return Err(e.into()),
             };
-            if claims.owner_id() != Some(tenant.org_id) {
-                return Err(ApiError::WorkflowOutsideOrganisation);
-            }
-            let repository_id = claims
-                .repository_id()
-                .ok_or(ApiError::OidcRepositoryMissing)?;
             if !trigger::may_publish(&claims.event_name) {
                 return Err(ApiError::TriggerNotAllowed {
                     name: name.to_string(),
@@ -392,13 +391,8 @@ async fn authorize(
                 new_owner,
             ))
         }
-        Credential::Registry(_) => Err(ApiError::RegistryTokenReadOnly),
-        credential @ (Credential::AppUser(_) | Credential::GitHub(_)) => {
-            let caller = resolver.caller(credential).await?;
-            // Before anything about this registry's settings or organisation: an outsider learns nothing more.
-            if !resolver.can_use_registry(&caller).await? {
-                return Err(ApiError::NoAccess);
-            }
+        // `identify` has checked that they may use this registry.
+        Identified::User { caller, .. } => {
             let settings = &tenant.settings;
             let (repository_id, repository, new_owner) = match owner {
                 Some(owner) => {
