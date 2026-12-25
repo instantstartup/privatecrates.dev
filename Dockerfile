@@ -27,6 +27,8 @@ RUN pnpm build
 
 # ---- Rust: dependency caching with cargo-chef ------------------------------------------------------
 FROM ${RUST_IMAGE} AS chef
+# --version and --locked fix the tool and its dependencies; cargo checks each download against the crates.io
+# index's checksum.
 RUN cargo install cargo-chef --version 0.1.78 --locked
 WORKDIR /src
 
