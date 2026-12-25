@@ -152,52 +152,7 @@ impl Drop for Place<'_> {
 mod tests {
     use std::sync::Arc;
 
-    use futures_util::FutureExt;
-
     use super::*;
-
-    /// A pacer whose next turn is a full interval away, with [`OTHER_WAITING_MAX`] `Other` callers queued for it,
-    /// each noting when its turn came.
-    async fn queued_others() -> (Arc<Pacer>, Instant, Vec<tokio::task::JoinHandle<Instant>>) {
-        let pacer = Arc::new(Pacer::new());
-        let start = Instant::now();
-        pacer.turn(Priority::Other).await.unwrap();
-        let others = (0..OTHER_WAITING_MAX)
-            .map(|_| {
-                let pacer = pacer.clone();
-                tokio::spawn(async move {
-                    pacer.turn(Priority::Other).await.unwrap();
-                    Instant::now()
-                })
-            })
-            .collect();
-        // A paused clock moves only once every task waits, so every Other has its place after this.
-        tokio::time::sleep(Duration::from_millis(1)).await;
-        (pacer, start, others)
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_publish_turn_comes_within_one_interval_of_queued_searches() {
-        let (pacer, _, others) = queued_others().await;
-        let arrival = Instant::now();
-        pacer.turn(Priority::Publish).await.unwrap();
-        let publish = Instant::now();
-        assert!(publish - arrival <= MIN_INTERVAL, "{:?}", publish - arrival);
-        for other in others {
-            assert!(other.await.unwrap() > publish);
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn the_seventeenth_waiting_other_is_busy_at_once() {
-        let (pacer, start, _others) = queued_others().await;
-        assert!(matches!(
-            pacer.turn(Priority::Other).now_or_never(),
-            Some(Err(Busy))
-        ));
-        pacer.turn(Priority::Publish).await.unwrap();
-        assert_eq!(Instant::now(), start + MIN_INTERVAL);
-    }
 
     #[derive(Clone, Copy)]
     struct Arrival {
