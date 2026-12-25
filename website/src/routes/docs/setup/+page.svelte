@@ -139,8 +139,9 @@
 
 <Callout title="What that token can do">
 	<p>
-		The token comes from the reader App, so it can list repository metadata and nothing more. If it were
-		stolen, it could not read code, crates or anything else.
+		The token comes from the reader App, so on GitHub it can list repository metadata and nothing more. On
+		PrivateCrates it is your credential for up to 8 hours: it reads your crates, and yanks or publishes where
+		you’re allowed. Signing out ends it.
 	</p>
 </Callout>
 

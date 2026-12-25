@@ -12,7 +12,7 @@
 	const threats = [
 		[
 			'A developer’s token is stolen',
-			'On GitHub, the thief can list repository metadata, nothing else. Through PrivateCrates, they can read the crates that developer can read, until the developer signs out everywhere (see below), which ends it within seconds.'
+			'On GitHub, the thief can list repository metadata, nothing else. Through PrivateCrates the token is the developer’s credential for up to 8 hours: it reads the crates that developer can read, and yanks or publishes where they’re allowed, until the developer signs out everywhere (see below), which ends it within seconds.'
 		],
 		[
 			'A CI registry token is stolen',
@@ -180,8 +180,8 @@
 <ul>
 	<li><strong>Tokens</strong> are never logged, never stored and never sent anywhere but GitHub’s API.</li>
 	<li>
-		<strong>Narrow tokens by default:</strong> developers hold reader App tokens (metadata read); CI holds one-hour
-		registry tokens with no GitHub access at all.
+		<strong>Narrow tokens by default:</strong> developers hold reader App tokens (metadata read on GitHub; the developer’s
+		own access on the registry, for up to 8 hours); CI holds one-hour registry tokens with no GitHub access at all.
 	</li>
 	<li>
 		<strong>Secrets:</strong> both Apps’ private keys and the key that signs registry tokens are held as

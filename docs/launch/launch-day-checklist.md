@@ -160,9 +160,9 @@ last an hour. Every write to the index is a commit by the storage App, which Git
 Details: https://privatecrates.dev/docs/security
 
 **What if a developer's laptop is stolen?**
-On GitHub the token lets the thief list repository metadata, nothing else. Through us it reads the crates that
-developer could read and yanks where they have push, until they sign out everywhere, which takes effect within seconds.
-It can't publish: publishing is from Actions only unless an admin allows laptops.
+On GitHub the token lets the thief list repository metadata, nothing else. Through us, for up to 8 hours, it reads
+the crates that developer could read, and yanks or publishes where they're allowed, until they sign out everywhere,
+which takes effect within seconds.
 
 **Do you have SOC 2 or ISO 27001?**
 Not yet, and no independent penetration test yet. They are on the roadmap on the trust page. We'd rather say so.
@@ -228,7 +228,7 @@ trust page.
 | Data stays in your repo if you leave or the service ends | website/src/routes/legal/terms/+page.svelte l.147; website/src/routes/+page.svelte l.260 |
 | App permissions; no administration | website/src/routes/docs/security/+page.svelte l.158, l.167 |
 | No registry data or code stored, caches keyed by token hashes | website/src/routes/docs/security/+page.svelte l.41–42 |
-| Developer token lists metadata only; stolen-laptop answer | website/src/routes/docs/security/+page.svelte l.8 |
+| Developer token: metadata only on GitHub, the developer's own access on the registry for up to 8 hours; stolen-laptop answer | website/src/routes/docs/security/+page.svelte l.14–15 |
 | CI tokens read-only, one hour | website/src/routes/docs/ci/+page.svelte |
 | Commits by the storage App, marked verified (SPEC.md l.732–733); verifier on publish and daily | crates/cargo-privatecrates/src/main.rs (`verify` help: "on each publish and daily"); SPEC.md §10.3 |
 | Laptops can't publish by default | website/src/lib/snippets.ts (`ownersToml`, `publishRefused`) |
