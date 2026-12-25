@@ -65,10 +65,7 @@
 		Any version whose provenance is missing, has an invalid GitHub signature, names a different crate, version
 		or checksum, or names a repository, workflow or environment the owners file did not allow at the time.
 	</li>
-	<li>
-		Any version whose provenance or <code>.crate</code> release asset is larger than the verifier reads. That
-		version is not checked, and the run goes on to the others.
-	</li>
+	<li>A release asset larger than the verifier reads; that version is not checked, the others are.</li>
 	<li>Every manual publish, for review, on crates that allow them.</li>
 	<li>Crate names that clash with crates.io.</li>
 	<li>
