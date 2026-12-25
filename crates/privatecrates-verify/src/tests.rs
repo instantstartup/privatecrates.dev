@@ -778,12 +778,10 @@ fn an_oversized_asset_is_a_finding_and_the_run_goes_on() {
     ];
     for (index, name, limit) in rows {
         let (repo, mut mem) = published();
-        let id = {
-            // Without a digest, the `.crate` is read to check it.
-            let asset = &mut mem.releases.get_mut("story_engine-0.1.0").unwrap().assets[index];
-            asset.digest = None;
-            asset.id
-        };
+        let assets = &mut mem.releases.get_mut("story_engine-0.1.0").unwrap().assets;
+        // The `.crate` (asset 0) is read only when the release gives no digest for it.
+        assets[0].digest = None;
+        let id = assets[index].id;
         mem.assets.insert(id, vec![0; limit as usize + 1]);
         let report = verify(&repo.git(), &mem, &options(), &State::default())
             .expect("an oversized asset does not end the run");
