@@ -873,8 +873,9 @@ The pitch this supports: "don't trust us, verify us."
   - `routes`
 - **Separate crates, open source:** `cargo-credential-privatecrates` and `privatecrates-verify`, each released with prebuilt,
   attested binaries.
-- **Configuration**, from the environment only; `docs/deploy.md` lists every variable per environment. Until
-  milestone 4 moves them into a KMS, the App private keys and signing secrets are environment variables.
+- **Configuration**, from the environment only; `docs/deploy.md` lists every variable per environment. The App
+  private keys are Cloud KMS key versions in deployments (`READER_APP_KMS_KEY`, `STORAGE_APP_KMS_KEY`), with the PEM
+  variables for local development; the signing secrets are environment variables until they move into KMS too.
 - **Deployment:** one container on Railway, with health check `GET /healthz` (no GitHub calls: it reports
   whether the first tenant discovery has succeeded, 503 with the reason until then). Logs are structured,
   without tokens.

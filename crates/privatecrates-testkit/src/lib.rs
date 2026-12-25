@@ -30,6 +30,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+pub mod kms;
 mod messages;
 pub mod ratelimit;
 pub mod stripe;
@@ -44,6 +45,8 @@ use ratelimit::{Admit, RateLimits};
 struct TestKey {
     /// PKCS #8, PEM-encoded.
     pem: String,
+    /// PKCS #8, DER-encoded.
+    der: Vec<u8>,
     /// The public modulus, base64url without padding, as a JWK's `n`.
     modulus: String,
 }
@@ -69,9 +72,16 @@ impl TestKey {
                 "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
                 lines.join("\n")
             ),
+            der: der.as_ref().to_vec(),
             modulus: base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .encode(modulus.big_endian_without_leading_zero()),
         }
+    }
+
+    /// The public half, which checks what the key signed.
+    fn public(&self) -> jsonwebtoken::DecodingKey {
+        jsonwebtoken::DecodingKey::from_rsa_components(&self.modulus, "AQAB")
+            .expect("a test key's public half")
     }
 }
 
@@ -1557,14 +1567,15 @@ fn caller<'w>(w: &'w World, headers: &HeaderMap) -> Result<Caller<'w>, Refused> 
         };
     }
     if token.starts_with("eyJ") {
-        // An App JWT. The fake trusts the `iss` claim without checking the signature.
-        let payload = token.split('.').nth(1).unwrap_or_default();
-        let claims: Value = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(payload)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        if let Some(app) = claims["iss"].as_str().and_then(|s| s.parse::<u64>().ok()) {
+        // An App JWT, taken as GitHub takes one: signed with the App's key and not expired.
+        #[derive(Deserialize)]
+        struct AppClaims {
+            iss: String,
+        }
+        let mut validation = jsonwebtoken::Validation::new(Algorithm::RS256);
+        validation.validate_aud = false;
+        let claims = jsonwebtoken::decode::<AppClaims>(token, &APP_KEY.public(), &validation);
+        if let Some(app) = claims.ok().and_then(|c| c.claims.iss.parse::<u64>().ok()) {
             if w.refused_apps.contains(&app) {
                 return Err(Refused::BadJwt);
             }

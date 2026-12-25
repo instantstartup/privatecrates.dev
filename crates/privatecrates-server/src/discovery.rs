@@ -128,7 +128,7 @@ pub fn log_failure(gh: &GitHub, error: &DiscoveryError, retry_in: Duration) {
             log::error!(
                 app:% = app,
                 app_id = gh.app_id(*app),
-                check:% = format!("{prefix}_ID and {prefix}_PRIVATE_KEY"),
+                check:% = format!("{prefix}_ID and {prefix}_KMS_KEY or {prefix}_PRIVATE_KEY"),
                 retry_in_secs;
                 "GitHub refused the {app} App's credentials: check its id and its private key in this environment"
             );

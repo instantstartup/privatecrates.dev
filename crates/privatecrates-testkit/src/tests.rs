@@ -2,16 +2,19 @@
 
 use std::{collections::BTreeMap, io::Read, time::Duration};
 
-use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::{FakeGitHub, Org, STORAGE_APP_ID, StorageSelection, ratelimit::Principal};
 
-/// An App JWT for `app`: the fake reads its `iss` claim without checking the signature.
+/// An App JWT for `app`, signed with the fake Apps' key.
 fn app_jwt(app: u64) -> String {
-    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(json!({ "iss": app.to_string() }).to_string());
-    format!("eyJhbGciOiJSUzI1NiJ9.{claims}.unsigned")
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256),
+        &json!({ "iss": app.to_string(), "exp": crate::now() + 600 }),
+        &jsonwebtoken::EncodingKey::from_rsa_pem(crate::app_private_key().as_bytes())
+            .expect("the test key"),
+    )
+    .expect("sign an App JWT")
 }
 
 async fn installation_token(fake: &FakeGitHub, app: u64, installation: u64) -> String {
