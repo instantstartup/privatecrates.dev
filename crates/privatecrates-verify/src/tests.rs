@@ -397,6 +397,29 @@ fn a_head_settings_file_that_is_not_utf8_is_named_as_such_not_as_missing() {
 }
 
 #[test]
+fn an_index_line_that_is_not_utf8_is_reported_and_not_checked() {
+    let (repo, mut mem) = published();
+    let full = repo.dir.path().join(INDEX);
+    let mut content = std::fs::read(&full).unwrap();
+    let appended = line("story_engine", "0.3.0", b"three", false);
+    let (before, after) = appended.split_once("0.3.0").unwrap();
+    content.extend_from_slice(before.as_bytes());
+    content.extend_from_slice(b"0.3.0-\xff");
+    content.extend_from_slice(after.as_bytes());
+    content.push(b'\n');
+    std::fs::write(&full, content).unwrap();
+    repo.app_commit(&mut mem, &[]);
+    let report = run(&repo, &mem, &State::default());
+    assert_eq!(
+        errors(&report),
+        [format!(
+            "{INDEX}: the file is not UTF-8 at line 3: Cargo and the registry can't read it"
+        )]
+    );
+    assert_eq!(report.state.versions.len(), 2);
+}
+
+#[test]
 fn a_person_may_change_owners() {
     let (repo, mem) = published();
     repo.commit(&[(

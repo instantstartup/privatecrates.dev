@@ -146,9 +146,12 @@ pub fn verify(
     let mut appended: BTreeMap<String, Appended> = BTreeMap::new();
     // privatecrates.toml's bytes as the history is replayed, judged as the server reads them.
     let mut settings: Option<Vec<u8>> = None;
+    // Index and owners files that are not UTF-8, with the line of the first bad byte. Cargo and the service can't
+    // read them, so `files` keeps their last readable content and the head's are reported.
+    let mut not_utf8: BTreeMap<String, usize> = BTreeMap::new();
 
     for commit in &commits {
-        let mut changes: Vec<(String, Option<String>)> = Vec::new();
+        let mut changes: Vec<(String, Option<Vec<u8>>)> = Vec::new();
         for changed in git.changed_paths(commit)? {
             let path = changed.path;
             if !(path.starts_with(INDEX_DIR)
@@ -162,12 +165,7 @@ pub fn verify(
             } else {
                 Some(git.file(commit, &path)?)
             };
-            if path == SETTINGS_PATH {
-                settings.clone_from(&bytes);
-            }
-            // A file that is not UTF-8 stays present, and the checks that parse its text report it.
-            let content = bytes.map(|b| String::from_utf8_lossy(&b).into_owned());
-            changes.push((path, content));
+            changes.push((path, bytes));
         }
         // Owners files first, so an index line is attributed to the owners in force after its commit.
         changes.sort_by_key(|(p, _)| !p.starts_with(OWNERS_DIR));
@@ -178,7 +176,30 @@ pub fn verify(
             false
         };
         let short = &commit[..commit.len().min(12)];
-        for (path, new) in changes {
+        for (path, bytes) in changes {
+            if !path.starts_with(INDEX_DIR) && checking {
+                let old_present = if path == SETTINGS_PATH {
+                    settings.is_some()
+                } else {
+                    files.contains_key(&path) || not_utf8.contains_key(&path)
+                };
+                v.config_change(by_app, short, &path, old_present, bytes.is_some());
+            }
+            if path == SETTINGS_PATH {
+                settings.clone_from(&bytes);
+            }
+            let new = match bytes.map(String::from_utf8).transpose() {
+                Ok(new) => new,
+                // check_settings reports privatecrates.toml.
+                Err(_) if path == SETTINGS_PATH => continue,
+                Err(e) => {
+                    let valid = &e.as_bytes()[..e.utf8_error().valid_up_to()];
+                    let line = valid.iter().filter(|b| **b == b'\n').count() + 1;
+                    not_utf8.insert(path, line);
+                    continue;
+                }
+            };
+            not_utf8.remove(&path);
             let old = files.get(&path).cloned();
             if path.starts_with(INDEX_DIR) {
                 let change = Change {
@@ -190,8 +211,6 @@ pub fn verify(
                     new: new.as_deref(),
                 };
                 v.index_change(&change, &files, &mut appended);
-            } else if checking {
-                v.config_change(by_app, short, &path, old.is_some(), new.is_some());
             }
             match new {
                 Some(content) => files.insert(path, content),
@@ -204,6 +223,13 @@ pub fn verify(
     }
     v.findings
         .extend(settings::check_settings(settings.as_deref()));
+    for (path, line) in not_utf8 {
+        v.report(
+            Severity::Error,
+            path,
+            format!("the file is not UTF-8 at line {line}: Cargo and the registry can't read it"),
+        );
+    }
 
     let mut versions = state.versions.clone();
     let mut names = BTreeSet::new();
