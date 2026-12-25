@@ -37,6 +37,7 @@ use tokio::{sync::Semaphore, task::JoinSet};
 use crate::{
     AppState,
     account::member,
+    crates_io::CratesIoError,
     error::ApiError,
     github::{self, Commit, GitHubError},
     session::Session,
@@ -45,6 +46,25 @@ use crate::{
 
 /// A report is rebuilt at most this often; a push to the storage repository discards it at once.
 pub const REPORT_TTL: Duration = Duration::from_secs(5 * 60);
+/// A report with a name crates.io could not be asked about is rebuilt sooner, so the check runs again.
+const UNCHECKED_REPORT_TTL: Duration = Duration::from_secs(60);
+
+struct ReportExpiry;
+
+impl moka::Expiry<u64, Arc<Report>> for ReportExpiry {
+    fn expire_after_create(
+        &self,
+        _storage_repo_id: &u64,
+        report: &Arc<Report>,
+        _at: std::time::Instant,
+    ) -> Option<Duration> {
+        Some(if report.names_unchecked {
+            UNCHECKED_REPORT_TTL
+        } else {
+            REPORT_TTL
+        })
+    }
+}
 /// Audit entries per page of `GET /api/orgs/{org}/compliance`.
 pub const AUDIT_PAGE: usize = 50;
 /// Versions checked at once when a report is built.
@@ -73,7 +93,7 @@ impl Default for Compliance {
         Self {
             reports: moka::future::Cache::builder()
                 .max_capacity(10_000)
-                .time_to_live(REPORT_TTL)
+                .expire_after(ReportExpiry)
                 .build(),
             commits: moka::future::Cache::builder()
                 .max_capacity(10_000)
@@ -100,6 +120,9 @@ struct Report {
     /// Newest first; served a page at a time.
     #[serde(skip)]
     audit: Vec<AuditEntry>,
+    /// A name could not be checked against crates.io: the report is kept for [`UNCHECKED_REPORT_TTL`] alone.
+    #[serde(skip)]
+    names_unchecked: bool,
 }
 
 #[derive(Serialize)]
@@ -492,27 +515,16 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
                     .into(),
             }),
     );
+    let mut names_unchecked = false;
     let mut sorted: Vec<&String> = names.values().collect();
     sorted.sort();
     for name in sorted {
-        match state
+        let lookup = state
             .crates_io
             .exists(name, crate::crates_io::Priority::Other)
-            .await
-        {
-            Ok(true) => risks.push(Risk {
-                code: "name_clash",
-                krate: Some(name.clone()),
-                version: None,
-                repository: None,
-                detail: "a crate with this name exists on crates.io; a dependency that omits `registry` would get \
-                         that one"
-                    .into(),
-            }),
-            Ok(false) => {}
-            // The dashboard still answers, without this name's clash; the next report asks again.
-            Err(e) => log::warn!(error:% = crate::log_chain::LogChain(&e); "checking a name on crates.io failed"),
-        }
+            .await;
+        names_unchecked |= lookup.is_err();
+        risks.extend(name_risk(name, lookup));
     }
     if !has_verify_workflow(state, tenant).await? {
         risks.push(Risk {
@@ -554,6 +566,37 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
         publishers,
         risks,
         audit,
+        names_unchecked,
+    })
+}
+
+/// The risk code of a name crates.io could not be asked about.
+const NAME_UNCHECKED: &str = "name_clash_unchecked";
+
+/// The risk crates.io's answer about `name` shows, if any. A name that could not be checked is a risk of its own, so
+/// the report never reads as finding no clash where it checked none.
+fn name_risk(name: &str, lookup: Result<bool, CratesIoError>) -> Option<Risk> {
+    let (code, detail) = match lookup {
+        Ok(false) => return None,
+        Ok(true) => (
+            "name_clash",
+            "a crate with this name exists on crates.io; a dependency that omits `registry` would get that one",
+        ),
+        Err(e) => {
+            log::warn!(error:% = crate::log_chain::LogChain(&e); "checking a name on crates.io failed");
+            (
+                NAME_UNCHECKED,
+                "crates.io could not be asked whether a crate with this name exists there; the report asks again \
+                 within a minute",
+            )
+        }
+    };
+    Some(Risk {
+        code,
+        krate: Some(name.to_owned()),
+        version: None,
+        repository: None,
+        detail: detail.into(),
     })
 }
 
@@ -1028,6 +1071,44 @@ fn entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_crates_io_could_not_be_asked_about_is_a_risk() {
+        let risk = name_risk("a", Err(CratesIoError::Busy)).unwrap();
+        assert_eq!(
+            (risk.code, risk.krate.as_deref()),
+            (NAME_UNCHECKED, Some("a"))
+        );
+        assert!(name_risk("a", Ok(false)).is_none());
+    }
+
+    #[test]
+    fn a_report_with_an_unchecked_name_expires_sooner() {
+        let report = |names_unchecked| {
+            Arc::new(Report {
+                org: OrgRef {
+                    id: 1,
+                    login: "o".into(),
+                },
+                generated_at: String::new(),
+                integrity: Integrity::default(),
+                publishers: Vec::new(),
+                risks: Vec::new(),
+                audit: Vec::new(),
+                names_unchecked,
+            })
+        };
+        let ttl = |names_unchecked| {
+            moka::Expiry::expire_after_create(
+                &ReportExpiry,
+                &1,
+                &report(names_unchecked),
+                std::time::Instant::now(),
+            )
+            .unwrap()
+        };
+        assert!(ttl(true) < ttl(false));
+    }
 
     fn commit(message: &str, login: Option<&str>, verified: bool) -> Commit {
         serde_json::from_value(serde_json::json!({

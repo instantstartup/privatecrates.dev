@@ -171,7 +171,12 @@ export interface Publisher {
 	manual_publish: boolean;
 }
 
-export type RiskCode = 'name_clash' | 'manual_publish_allowed' | 'missing_provenance' | 'no_verify_workflow';
+export type RiskCode =
+	| 'name_clash'
+	| 'name_clash_unchecked'
+	| 'manual_publish_allowed'
+	| 'missing_provenance'
+	| 'no_verify_workflow';
 
 export interface Risk {
 	code: RiskCode | string;
