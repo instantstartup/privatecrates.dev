@@ -13,7 +13,7 @@ use privatecrates_testkit::{forge_oidc, oidc_jwks, sign_oidc};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::remote::{Asset, CommitInfo, Release, RemoteError};
+use crate::remote::{Asset, CommitInfo, MAX_PROVENANCE_BYTES, Release, RemoteError, over_bound};
 
 const APP: &str = "privatecrates-storage[bot]";
 const BASE: &str = "https://acme.privatecrates.dev";
@@ -49,8 +49,15 @@ impl Remote for Mem {
     fn release(&self, tag: &str) -> Result<Option<Release>, RemoteError> {
         Ok(self.releases.get(tag).cloned())
     }
-    fn asset(&self, id: u64) -> Result<Vec<u8>, RemoteError> {
-        Ok(self.assets[&id].clone())
+    fn asset(&self, asset: &Asset, limit: u64) -> Result<Vec<u8>, RemoteError> {
+        let bytes = &self.assets[&asset.id];
+        if over_bound(bytes.len() as u64, limit) {
+            return Err(RemoteError::TooLarge {
+                asset: asset.name.clone(),
+                limit,
+            });
+        }
+        Ok(bytes.clone())
     }
     fn jwks(&self) -> Result<JwkSet, RemoteError> {
         *self.jwks_lookups.borrow_mut() += 1;
@@ -758,6 +765,33 @@ fn without_a_digest_the_crate_is_checked_from_its_bytes() {
         e,
         ["story_engine 0.1.0: the .crate file does not match the index checksum"]
     );
+}
+
+#[test]
+fn an_oversized_provenance_is_a_finding_and_the_run_goes_on() {
+    let (repo, mut mem) = published();
+    let provenance_id = mem.releases["story_engine-0.1.0"].assets[1].id;
+    mem.assets
+        .insert(provenance_id, vec![b'x'; MAX_PROVENANCE_BYTES as usize + 1]);
+    let report = run(&repo, &mem, &State::default());
+    let e = errors(&report);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(
+        e[0].starts_with("story_engine 0.1.0: release asset story_engine-0.1.0.provenance.jwt")
+            && e[0].contains(&MAX_PROVENANCE_BYTES.to_string()),
+        "{e:?}"
+    );
+    assert_eq!(
+        report.state.versions.iter().collect::<Vec<_>>(),
+        ["story_engine@0.2.0"]
+    );
+}
+
+#[test]
+fn an_asset_is_read_up_to_its_limit() {
+    for (received, limit, over) in [(0, 10, false), (10, 10, false), (11, 10, true)] {
+        assert_eq!(over_bound(received, limit), over, "{received} of {limit}");
+    }
 }
 
 #[test]

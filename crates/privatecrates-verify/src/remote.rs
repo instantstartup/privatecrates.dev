@@ -1,6 +1,6 @@
 //! What the verifier asks GitHub (and crates.io), behind a trait so the checks can be tested without a network.
 
-use std::time::Duration;
+use std::{io::Read, time::Duration};
 
 use jsonwebtoken::jwk::JwkSet;
 use privatecrates_common::storage::{crate_asset_name, provenance_asset_name};
@@ -10,6 +10,20 @@ use serde::Deserialize;
 pub enum RemoteError {
     #[error("{0}: {1}")]
     Http(String, reqwest::Error),
+    #[error("{0}: {1}")]
+    Read(String, std::io::Error),
+    #[error("release asset {asset} is more than the {limit} bytes the verifier reads")]
+    TooLarge { asset: String, limit: u64 },
+}
+
+/// The most the verifier reads of a provenance asset: an Actions OIDC token is a few KiB.
+pub const MAX_PROVENANCE_BYTES: u64 = 64 * 1024;
+/// The most the verifier reads of a `.crate` asset, above the largest crate the service accepts.
+pub const MAX_CRATE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Whether an asset of which `received` bytes were read is past the `limit` the verifier reads.
+pub fn over_bound(received: u64, limit: u64) -> bool {
+    received > limit
 }
 
 pub struct CommitInfo {
@@ -54,7 +68,8 @@ impl Release {
 pub trait Remote {
     fn commit(&self, sha: &str) -> Result<CommitInfo, RemoteError>;
     fn release(&self, tag: &str) -> Result<Option<Release>, RemoteError>;
-    fn asset(&self, id: u64) -> Result<Vec<u8>, RemoteError>;
+    /// The asset's bytes; `TooLarge` when it holds more than `limit`.
+    fn asset(&self, asset: &Asset, limit: u64) -> Result<Vec<u8>, RemoteError>;
     fn jwks(&self) -> Result<JwkSet, RemoteError>;
     fn crates_io_exists(&self, name: &str) -> Result<bool, RemoteError>;
 }
@@ -139,16 +154,27 @@ impl Remote for GitHub {
             .map_err(http(&context))
     }
 
-    fn asset(&self, id: u64) -> Result<Vec<u8>, RemoteError> {
-        let context = format!("asset {id}");
+    fn asset(&self, asset: &Asset, limit: u64) -> Result<Vec<u8>, RemoteError> {
+        let context = format!("asset {}", asset.id);
         // The redirect goes to a signed URL on another host; reqwest drops the token when following it.
-        self.get(&format!("/releases/assets/{id}"))
+        let response = self
+            .get(&format!("/releases/assets/{}", asset.id))
             .header("Accept", "application/octet-stream")
             .send()
             .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes())
-            .map(|b| b.to_vec())
-            .map_err(http(&context))
+            .map_err(http(&context))?;
+        let mut bytes = Vec::new();
+        response
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|e| RemoteError::Read(context, e))?;
+        if over_bound(bytes.len() as u64, limit) {
+            return Err(RemoteError::TooLarge {
+                asset: asset.name.clone(),
+                limit,
+            });
+        }
+        Ok(bytes)
     }
 
     fn jwks(&self) -> Result<JwkSet, RemoteError> {

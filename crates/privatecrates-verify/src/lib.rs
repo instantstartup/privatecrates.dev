@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     check::{Evidence, Published, check_version},
     git::Git,
-    remote::Remote,
+    remote::{Asset, MAX_CRATE_BYTES, MAX_PROVENANCE_BYTES, Remote, RemoteError},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -511,7 +511,10 @@ impl Verifier<'_> {
             if published.is_some()
                 && let Some(asset) = release.provenance_asset(name, version)
             {
-                jwt = Some(self.remote.asset(asset.id)?);
+                let Some(bytes) = self.asset(name, version, asset, MAX_PROVENANCE_BYTES)? else {
+                    return Ok(());
+                };
+                jwt = Some(bytes);
                 if self.keys.is_none() {
                     let mut keys = self.remote.jwks()?;
                     let retired: Vec<Jwk> = self
@@ -528,7 +531,10 @@ impl Verifier<'_> {
                 .crate_asset(name, version)
                 .filter(|a| a.digest.is_none())
             {
-                crate_bytes = Some(self.remote.asset(asset.id)?);
+                let Some(bytes) = self.asset(name, version, asset, MAX_CRATE_BYTES)? else {
+                    return Ok(());
+                };
+                crate_bytes = Some(bytes);
             }
         }
         let evidence = Evidence {
@@ -539,6 +545,29 @@ impl Verifier<'_> {
         let check = check_version(name, version, cksum, published, &evidence, self.options);
         self.findings.extend(check.findings(name, version));
         Ok(())
+    }
+
+    /// A release asset's bytes, or `None` once one larger than `limit` is reported against the version, which is
+    /// then left unchecked and checked again next run.
+    fn asset(
+        &mut self,
+        name: &str,
+        version: &str,
+        asset: &Asset,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, VerifyError> {
+        match self.remote.asset(asset, limit) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e @ RemoteError::TooLarge { .. }) => {
+                self.report(
+                    Severity::Error,
+                    format!("{name} {version}"),
+                    format!("{e}; this version could not be checked"),
+                );
+                Ok(None)
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 }
 
