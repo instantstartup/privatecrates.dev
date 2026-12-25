@@ -27,6 +27,7 @@ struct Mem {
     assets: HashMap<u64, Vec<u8>>,
     crates_io: HashSet<String>,
     commit_lookups: RefCell<usize>,
+    jwks_lookups: RefCell<usize>,
     next_id: RefCell<u64>,
     /// GitHub's OIDC key set; the testkit's when `None`.
     jwks: Option<Value>,
@@ -52,6 +53,7 @@ impl Remote for Mem {
         Ok(self.assets[&id].clone())
     }
     fn jwks(&self) -> Result<JwkSet, RemoteError> {
+        *self.jwks_lookups.borrow_mut() += 1;
         Ok(serde_json::from_value(self.jwks.clone().unwrap_or_else(oidc_jwks)).unwrap())
     }
     fn crates_io_exists(&self, name: &str) -> Result<bool, RemoteError> {
@@ -684,6 +686,42 @@ fn a_version_signed_by_a_key_github_no_longer_publishes_is_reported_apart_from_a
 }
 
 #[test]
+fn github_s_keys_are_fetched_once_a_run_and_remembered() {
+    let (repo, mem) = published();
+    // A state file written before keys were remembered.
+    let old: State = serde_json::from_value(json!({ "commit": null, "versions": [] })).unwrap();
+    let first = run(&repo, &mem, &old);
+    assert_eq!(first.state.versions.len(), 2);
+    assert_eq!(*mem.jwks_lookups.borrow(), 1);
+    assert_eq!(
+        first.state.keys.keys().collect::<Vec<_>>(),
+        ["fake-oidc-key"]
+    );
+    *mem.jwks_lookups.borrow_mut() = 0;
+    let second = run(&repo, &mem, &first.state);
+    assert_eq!(*mem.jwks_lookups.borrow(), 0);
+    assert_eq!(second.state, first.state);
+}
+
+#[test]
+fn a_remembered_key_still_checks_a_version_after_github_retires_it() {
+    let (repo, mut mem) = published();
+    let first = run(&repo, &mem, &State::default());
+    let v3 = b"three".as_slice();
+    append_v3(
+        &repo,
+        &mut mem,
+        Some(provenance("story_engine", "0.3.0", v3, "release.yml")),
+        None,
+    );
+    mem.jwks = Some(json!({ "keys": [] }));
+    let report = run(&repo, &mem, &first.state);
+    assert!(errors(&report).is_empty(), "{:?}", errors(&report));
+    assert!(report.state.versions.contains("story_engine@0.3.0"));
+    assert_eq!(report.state.keys, first.state.keys);
+}
+
+#[test]
 fn release_problems_are_reported() {
     let (repo, mut mem) = published();
     mem.releases
@@ -727,7 +765,7 @@ fn rewritten_history_is_reported() {
     let (repo, mem) = published();
     let state = State {
         commit: Some("0".repeat(40)),
-        versions: Default::default(),
+        ..State::default()
     };
     let e = errors(&run(&repo, &mem, &state));
     assert!(e.iter().any(|e| e.contains("rewritten")), "{e:?}");

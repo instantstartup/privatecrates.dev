@@ -15,6 +15,7 @@ pub mod state_path;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use jsonwebtoken::jwk::{Jwk, JwkSet};
 use privatecrates_common::{
     index::IndexFile,
     storage::{
@@ -53,6 +54,10 @@ pub struct State {
     pub commit: Option<String>,
     /// `name@version` for every version whose release and provenance were verified.
     pub versions: BTreeSet<String>,
+    /// Every OIDC signing key fetched from GitHub, by key ID, so a version is still checked after GitHub retires
+    /// its key. Never pruned: GitHub's set is a handful of keys, rotated a few times a year.
+    #[serde(default)]
+    pub keys: BTreeMap<String, Jwk>,
 }
 
 pub struct Options {
@@ -125,6 +130,10 @@ struct Verifier<'a> {
     remote: &'a dyn Remote,
     options: &'a Options,
     findings: Vec<Finding>,
+    /// The keys a previous run fetched.
+    remembered: &'a BTreeMap<String, Jwk>,
+    /// GitHub's keys and the remembered ones, fetched when the first version with provenance needs them.
+    keys: Option<JwkSet>,
 }
 
 impl Verifier<'_> {
@@ -152,6 +161,8 @@ pub fn verify(
         remote,
         options,
         findings: Vec::new(),
+        remembered: &state.keys,
+        keys: None,
     };
     let commits = git.first_parent_commits()?;
     if let Some(previous) = &state.commit
@@ -310,11 +321,19 @@ pub fn verify(
     }
     let mut findings = v.findings;
     findings.sort_by(|a, b| a.severity.cmp(&b.severity).then(a.subject.cmp(&b.subject)));
+    // The fetched set already holds each remembered key GitHub dropped, and GitHub's own wins for a shared ID.
+    let mut keys = state.keys.clone();
+    for key in v.keys.into_iter().flat_map(|set| set.keys) {
+        if let Some(kid) = key.common.key_id.clone() {
+            keys.insert(kid, key);
+        }
+    }
     Ok(Report {
         findings,
         state: State {
             commit: commits.last().cloned(),
             versions,
+            keys,
         },
     })
 }
@@ -486,13 +505,24 @@ impl Verifier<'_> {
             first: a.first,
             manual_allowed: a.manual_allowed,
         });
-        let mut provenance = None;
+        let mut jwt = None;
         let mut crate_bytes = None;
         if let Some(release) = &release {
             if published.is_some()
                 && let Some(asset) = release.provenance_asset(name, version)
             {
-                provenance = Some((self.remote.asset(asset.id)?, self.remote.jwks()?));
+                jwt = Some(self.remote.asset(asset.id)?);
+                if self.keys.is_none() {
+                    let mut keys = self.remote.jwks()?;
+                    let retired: Vec<Jwk> = self
+                        .remembered
+                        .iter()
+                        .filter(|(kid, _)| keys.find(kid).is_none())
+                        .map(|(_, key)| key.clone())
+                        .collect();
+                    keys.keys.extend(retired);
+                    self.keys = Some(keys);
+                }
             }
             if let Some(asset) = release
                 .crate_asset(name, version)
@@ -503,9 +533,7 @@ impl Verifier<'_> {
         }
         let evidence = Evidence {
             release: release.as_ref(),
-            provenance: provenance
-                .as_ref()
-                .map(|(jwt, jwks)| (jwt.as_slice(), jwks)),
+            provenance: jwt.as_deref().zip(self.keys.as_ref()),
             crate_bytes: crate_bytes.as_deref(),
         };
         let check = check_version(name, version, cksum, published, &evidence, self.options);
