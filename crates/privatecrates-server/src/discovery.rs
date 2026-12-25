@@ -27,9 +27,6 @@ use crate::{
     tenant::{DiscoveryError, NotDiscovered, Scope},
 };
 
-/// How long a request that asked for a discovery waits for its run before it goes on with the tenants known.
-pub const DEMAND_WAIT: Duration = Duration::from_secs(15);
-
 /// How a request's wait for the discovery it asked for ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waited {

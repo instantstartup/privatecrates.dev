@@ -41,6 +41,11 @@ pub const FIRST_DISCOVERY_WAIT: Duration = Duration::from_secs(3);
 /// once per interval.
 pub const DISCOVERY_INTERVAL: Duration = Duration::from_secs(10);
 
+/// [`Config::demand_wait`] outside tests: a request that asked for a discovery waits for it at most this long, then
+/// goes on with the tenants known. Longer than [`DISCOVERY_INTERVAL`], so that a run held back by the interval is
+/// still waited for.
+pub const DEMAND_WAIT: Duration = Duration::from_secs(15);
+
 #[derive(Clone)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -102,6 +107,9 @@ pub struct Config {
     /// The least time between the starts of two discoveries: [`DISCOVERY_INTERVAL`], a field only so that tests can
     /// shorten it.
     pub discovery_interval: Duration,
+    /// How long a request waits for the discovery it asked for: [`DEMAND_WAIT`], a field only so that tests can
+    /// shorten it.
+    pub demand_wait: Duration,
 }
 
 #[derive(Clone)]
@@ -305,6 +313,7 @@ impl Config {
             storage_refresh: Duration::from_secs(parse_or("STORAGE_REFRESH_SECS", 60)?),
             first_discovery_wait: FIRST_DISCOVERY_WAIT,
             discovery_interval: DISCOVERY_INTERVAL,
+            demand_wait: DEMAND_WAIT,
         })
     }
 
@@ -604,6 +613,7 @@ pub(crate) mod tests {
             storage_refresh: Duration::from_secs(60),
             first_discovery_wait: FIRST_DISCOVERY_WAIT,
             discovery_interval: DISCOVERY_INTERVAL,
+            demand_wait: DEMAND_WAIT,
         }
     }
 

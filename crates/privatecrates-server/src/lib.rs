@@ -64,7 +64,7 @@ use crate::{
     billing::{Billing, BillingError, OrgPlan, Standing},
     config::{Config, HostKind, SessionKey},
     crates_io::CratesIo,
-    discovery::{DEMAND_WAIT, Demand, Waited},
+    discovery::{Demand, Waited},
     error::ApiError,
     github::{GitHub, GitHubError},
     kms::{Kms, KmsError},
@@ -209,12 +209,13 @@ impl AppState {
         })
     }
 
-    /// Asks for a discovery that loads `scope`'s organisations, and waits for it at most [`DEMAND_WAIT`]: a run
+    /// Asks for a discovery that loads `scope`'s organisations, and waits for it at most `Config::demand_wait`: a run
     /// starts at most once per `Config::discovery_interval`, whoever asks. [`Waited::Pending`] when it has not ended
     /// by then; the caller goes on with the tenants known, and the run still loads them.
     pub async fn discover_for(&self, scope: Scope) -> Result<Waited, DiscoveryError> {
         let run = self.discovery.request(scope);
-        match tokio::time::timeout(DEMAND_WAIT, self.discovery.ended(run)).await {
+        let wait = self.config.demand_wait;
+        match tokio::time::timeout(wait, self.discovery.ended(run)).await {
             Ok(outcome) => outcome.map(|()| Waited::Ended),
             Err(_elapsed) => Ok(Waited::Pending),
         }

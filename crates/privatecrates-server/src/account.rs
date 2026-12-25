@@ -34,7 +34,7 @@ use crate::{
     },
     records::{self, Acceptance, Via},
     session::{self, Session, clear_session_cookie},
-    tenant::{SETTINGS_PATH, Tenant, slug_is_valid},
+    tenant::{SETTINGS_PATH, Scope, Tenant, slug_is_valid},
 };
 use privatecrates_common::settings::{is_reserved, parse_settings};
 
@@ -644,7 +644,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     };
     // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook).
     if tenant.is_none() && reader && existing_settings.is_some() {
-        state.discover_for(crate::tenant::Scope::All).await?;
+        state.discover_for(Scope::org(org.id)).await?;
         tenant = state.tenants.by_org(org.id)?;
     }
     // An index file is written only once its version's release was confirmed immutable (SPEC §6), so it proves the
@@ -1070,7 +1070,7 @@ async fn settings(
         Err(e) => return Err(e.into()),
     }
     log::info!(org_id = org.id, user_id = membership.user.id; "registry set up");
-    state.discover_for(crate::tenant::Scope::All).await?;
+    state.discover_for(Scope::org(org.id)).await?;
     if let Some(email) = &email {
         start_trial_with_terms(&state, &membership, email).await;
         // The refresh may have started it without the email in between.

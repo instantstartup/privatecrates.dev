@@ -843,6 +843,36 @@ async fn settings_are_never_overwritten() {
 }
 
 #[tokio::test]
+async fn onboarding_reads_rediscover_at_most_once_per_interval() {
+    // The harness's own discovery is the interval's one run; no read waits for the next.
+    let (h, discovered) = Harness::start_prepared(|_, config| {
+        config.discovery_interval = std::time::Duration::from_secs(600);
+        config.demand_wait = std::time::Duration::ZERO;
+    })
+    .await;
+    discovered.unwrap();
+    // Both Apps and its settings, but not served yet, as after a missed webhook: each read asks for a discovery.
+    let initech = h.fake.add_org("initech", "initech");
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &initech, "admin");
+    let session = h.sign_in(&token).await;
+    h.fake.clear_calls();
+
+    let reads = (0..20).map(|_| h.api_get("/api/orgs/initech/onboarding", &session));
+    for response in futures_util::future::join_all(reads).await {
+        assert_eq!(response.status(), 200);
+    }
+    let listings = h
+        .fake
+        .calls()
+        .iter()
+        .filter(|call| call.split('?').next() == Some("GET /app/installations"))
+        .count();
+    assert_eq!(listings, 0);
+    assert!(h.state.tenants.by_org(initech.id).unwrap().is_none());
+}
+
+#[tokio::test]
 async fn onboarding_says_why_existing_settings_make_no_registry() {
     for (content, warning) in [
         (
