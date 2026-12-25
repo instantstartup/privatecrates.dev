@@ -25,16 +25,43 @@ struct Claims {
     event_name: Option<String>,
 }
 
-pub fn check(jwt: &[u8], jwks: &JwkSet, expected: &Expected<'_>) -> Result<(), String> {
-    let jwt = std::str::from_utf8(jwt)
-        .map_err(|_| "not text".to_owned())?
-        .trim();
+/// Why a provenance does not show what [`Expected`] asks.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProvenanceError {
+    #[error(transparent)]
+    KeyNotPublished(#[from] KeyNotPublished),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// A provenance whose key ID is in no key set the caller gave: it can be neither shown valid nor shown forged.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "it was signed by key {kid}, which GitHub no longer publishes, so it can't be checked any more"
+)]
+pub struct KeyNotPublished {
+    pub kid: String,
+}
+
+impl From<String> for ProvenanceError {
+    fn from(reason: String) -> Self {
+        Self::Invalid(reason)
+    }
+}
+
+impl From<&str> for ProvenanceError {
+    fn from(reason: &str) -> Self {
+        Self::Invalid(reason.to_owned())
+    }
+}
+
+pub fn check(jwt: &[u8], jwks: &JwkSet, expected: &Expected<'_>) -> Result<(), ProvenanceError> {
+    let jwt = std::str::from_utf8(jwt).map_err(|_| "not text")?.trim();
     let header = jsonwebtoken::decode_header(jwt).map_err(|e| e.to_string())?;
     let kid = header.kid.ok_or("no key ID")?;
-    let jwk = jwks.find(&kid).ok_or(
-        "it was signed by a key GitHub no longer publishes, so it can no longer be checked; run the verifier more \
-         often",
-    )?;
+    let Some(jwk) = jwks.find(&kid) else {
+        return Err(KeyNotPublished { kid }.into());
+    };
     let key = DecodingKey::from_jwk(jwk).map_err(|e| e.to_string())?;
     let audience = audience::publish(
         expected.base_url,
@@ -58,7 +85,8 @@ pub fn check(jwt: &[u8], jwks: &JwkSet, expected: &Expected<'_>) -> Result<(), S
         return Err(format!(
             "it was published from {} (ID {}), not the owning repository {}",
             claims.repository, claims.repository_id, owner.repository
-        ));
+        )
+        .into());
     }
     let workflow = claims
         .job_workflow_ref
@@ -72,14 +100,12 @@ pub fn check(jwt: &[u8], jwks: &JwkSet, expected: &Expected<'_>) -> Result<(), S
             )
         })?;
     if !owner.allows_workflow(workflow) {
-        return Err(format!(
-            "its workflow {workflow} was not allowed to publish"
-        ));
+        return Err(format!("its workflow {workflow} was not allowed to publish").into());
     }
     if let Some(env) = &owner.publish_environment
         && claims.environment.as_ref() != Some(env)
     {
-        return Err(format!("it was not published from the `{env}` environment"));
+        return Err(format!("it was not published from the `{env}` environment").into());
     }
     // The service also required the run's actor to have Write access to the owning repository, but that cannot be
     // checked here: GitHub's permissions answer for now, not for when the version was published. The event that
@@ -91,7 +117,8 @@ pub fn check(jwt: &[u8], jwks: &JwkSet, expected: &Expected<'_>) -> Result<(), S
                 "its workflow was triggered by `{event}`, which can run for people without Write access; only {} \
                  may publish",
                 trigger::PUBLISH_EVENTS.join(", ")
-            ));
+            )
+            .into());
         }
         None => return Err("it does not say what triggered its workflow".into()),
     }

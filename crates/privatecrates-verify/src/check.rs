@@ -50,6 +50,7 @@ pub enum Provenance {
     /// Signed by GitHub for the owning repository, an allowed workflow and trigger, and the required environment.
     Valid,
     Invalid(String),
+    KeyNotPublished(provenance::KeyNotPublished),
     /// None, and the crate allowed manual publishing.
     Manual,
     /// None, although it was required: the crate's first version always needs it.
@@ -75,7 +76,10 @@ pub struct VersionCheck {
 impl VersionCheck {
     /// Whether the release carries a provenance asset, valid or not.
     pub fn has_provenance(&self) -> bool {
-        matches!(self.provenance, Provenance::Valid | Provenance::Invalid(_))
+        matches!(
+            self.provenance,
+            Provenance::Valid | Provenance::Invalid(_) | Provenance::KeyNotPublished(_)
+        )
     }
 
     /// What is wrong with the version, or worth a person's attention, in the order the checks run.
@@ -98,6 +102,9 @@ impl VersionCheck {
         match &self.provenance {
             Provenance::Valid | Provenance::Unchecked => {}
             Provenance::Invalid(reason) => issues.push(Issue::ProvenanceInvalid(reason.clone())),
+            Provenance::KeyNotPublished(err) => {
+                issues.push(Issue::ProvenanceKeyNotPublished(err.clone()))
+            }
             Provenance::Manual => issues.push(Issue::ManualPublish),
             Provenance::Missing { first } => {
                 issues.push(Issue::ProvenanceMissing { first: *first })
@@ -137,6 +144,7 @@ pub enum Issue {
     /// The verifier's replay of the history did not reach the version.
     NotInHistory,
     ProvenanceInvalid(String),
+    ProvenanceKeyNotPublished(provenance::KeyNotPublished),
     /// No provenance, although it was required; the crate's first version always needs it.
     ProvenanceMissing {
         first: bool,
@@ -163,6 +171,10 @@ impl Issue {
             Self::CrateMissing => "the .crate file or its digest is missing".into(),
             Self::NotInHistory => "the version is not in the replayed history".into(),
             Self::ProvenanceInvalid(reason) => format!("its provenance is invalid: {reason}"),
+            Self::ProvenanceKeyNotPublished(err) => format!(
+                "its provenance can't be checked: {err}; a version is checked while its key is published, so run \
+                 the verifier on every publish"
+            ),
             Self::ProvenanceMissing { first: true } => {
                 "the first version of a crate must have provenance, and this one has none".into()
             }
@@ -218,7 +230,10 @@ pub fn check_version(
             };
             match provenance::check(jwt, jwks, &expected) {
                 Ok(()) => Provenance::Valid,
-                Err(reason) => Provenance::Invalid(reason),
+                Err(provenance::ProvenanceError::KeyNotPublished(err)) => {
+                    Provenance::KeyNotPublished(err)
+                }
+                Err(provenance::ProvenanceError::Invalid(reason)) => Provenance::Invalid(reason),
             }
         }
         (Some(published), None) if published.manual_allowed => Provenance::Manual,

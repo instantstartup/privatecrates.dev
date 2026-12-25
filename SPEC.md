@@ -889,7 +889,10 @@ Threats this design has to survive, and how:
   GitHub rotates its OIDC signing keys, and old keys eventually disappear from its key set, so provenance must be
   verified while the key is still published. The verifier records the versions it has verified in a small state file
   in the customer's CI cache, outside the checkout it verifies (it refuses a state file inside it, where a commit
-  could change it), and reports a version it could not verify in time.
+  could change it). It keeps there too every signing key it has fetched from GitHub's key set, so a version stays
+  checkable while GitHub publishes its key or the verifier has seen it. A version signed by a key it never saw and
+  GitHub no longer publishes is reported as that, an error kept apart from a forgery: it can be shown neither valid
+  nor forged.
 
 The pitch this supports: "don't trust us, verify us."
 
