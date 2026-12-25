@@ -393,19 +393,23 @@ impl Records for Postgres {
         sha: &str,
         source: IndexBlobSource,
     ) -> Result<(), RecordsError> {
-        let on_conflict = match source {
+        // A blob the registry wrote itself outranks any earlier verdict on the same bytes; a
+        // verdict from history never overwrites one already made.
+        let sql = match source {
             IndexBlobSource::Written => {
-                "do update set source = excluded.source, recorded_at = now()"
+                "insert into index_blobs (fingerprint, source) values ($1, $2) \
+                 on conflict (fingerprint) do update set source = excluded.source, recorded_at = now()"
             }
-            IndexBlobSource::History | IndexBlobSource::Refused => "do nothing",
+            IndexBlobSource::History | IndexBlobSource::Refused => {
+                "insert into index_blobs (fingerprint, source) values ($1, $2) \
+                 on conflict (fingerprint) do nothing"
+            }
         };
-        sqlx::query(&format!(
-            "insert into index_blobs (fingerprint, source) values ($1, $2) on conflict (fingerprint) {on_conflict}"
-        ))
-        .bind(index_blob_fingerprint(repo_id, path, sha).as_slice())
-        .bind(source.as_str())
-        .execute(&self.pool)
-        .await?;
+        sqlx::query(sql)
+            .bind(index_blob_fingerprint(repo_id, path, sha).as_slice())
+            .bind(source.as_str())
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 }
