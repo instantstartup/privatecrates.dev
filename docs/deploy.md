@@ -298,7 +298,9 @@ Each push to `dev`, once every other job of `ci.yml` has passed, builds the serv
 `ghcr.io/instantstartup/privatecrates.dev` tagged with the commit's sha, and attests its build provenance in the
 registry. Verify one with
 `gh attestation verify oci://ghcr.io/instantstartup/privatecrates.dev@<digest> --repo instantstartup/privatecrates.dev`;
-the job's summary names the digest. Railway still builds the service from the branch, not from this image.
+the job's summary names the digest. Railway still builds the service from the branch, not from this image. The job is
+part of the commit's check suite, so Wait for CI holds the `dev` deploy until it finishes and skips the commit if it
+fails.
 
 The build and deploy settings come from [`railway.json`](../railway.json) in the repository and override the
 dashboard [R2]: Dockerfile builder, health check `GET /healthz` (up to 120 s; it answers 200 `ok` once the first tenant
