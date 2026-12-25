@@ -99,6 +99,28 @@ pub struct HolderChange {
     pub org_id: u64,
 }
 
+/// The organisation holding a registry name, and when it stopped using PrivateCrates, if it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Holder {
+    pub org_id: u64,
+    pub left_at: Option<OffsetDateTime>,
+}
+
+/// Holders, by organisation ID, whose use of PrivateCrates changed: those that `left` now, those that came `back`, and
+/// those whose rows are `freed`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lapse {
+    pub left: Vec<u64>,
+    pub back: Vec<u64>,
+    pub freed: Vec<u64>,
+}
+
+impl Lapse {
+    pub fn is_empty(&self) -> bool {
+        self.left.is_empty() && self.back.is_empty() && self.freed.is_empty()
+    }
+}
+
 /// The words an admin accepts, recorded with the acceptance.
 pub fn statement(version: &str, org_login: &str) -> String {
     format!("I have read and accept the PrivateCrates terms ({version}) on behalf of {org_login}")
@@ -128,12 +150,18 @@ pub trait Records: Send + Sync {
     /// Notes that the provenance this fingerprint stands for verified.
     async fn record_provenance_verified(&self, fingerprint: &[u8; 32]) -> Result<(), RecordsError>;
 
-    /// Which organisation holds each registry name: slug → GitHub organisation ID.
-    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError>;
+    /// Which organisation holds each registry name: slug → its holder.
+    async fn slug_holders(&self) -> Result<HashMap<String, Holder>, RecordsError>;
 
-    /// Applies `changes` in order, all or none: each organisation's earlier row goes and its new one is added. A slug
-    /// another organisation holds is refused with [`RecordsError::SlugHeld`], and nothing is changed.
+    /// Applies `changes` in order, all or none: each organisation's earlier row goes and its new one is added, as
+    /// using PrivateCrates. A slug another organisation holds is refused with [`RecordsError::SlugHeld`], and nothing
+    /// is changed.
     async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError>;
+
+    /// Applies `lapse`, all or none: each holder that left is recorded as leaving at `now` unless it had left
+    /// already, each that came back as using PrivateCrates, and each freed holder's row is deleted. Applying it again
+    /// changes nothing.
+    async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError>;
 }
 
 /// Postgres (`DATABASE_URL`).
@@ -227,15 +255,18 @@ impl Records for Postgres {
         Ok(())
     }
 
-    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError> {
-        let rows = sqlx::query("select slug, org_id from slug_holders")
+    async fn slug_holders(&self) -> Result<HashMap<String, Holder>, RecordsError> {
+        let rows = sqlx::query("select slug, org_id, left_at from slug_holders")
             .fetch_all(&self.pool)
             .await?;
         rows.iter()
             .map(|row| {
                 Ok((
                     row.try_get("slug")?,
-                    row.try_get::<i64, _>("org_id")?.cast_unsigned(),
+                    Holder {
+                        org_id: row.try_get::<i64, _>("org_id")?.cast_unsigned(),
+                        left_at: row.try_get("left_at")?,
+                    },
                 ))
             })
             .collect()
@@ -262,6 +293,28 @@ impl Records for Postgres {
         transaction.commit().await?;
         Ok(())
     }
+
+    async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError> {
+        let ids = |orgs: &[u64]| -> Vec<i64> { orgs.iter().map(|o| o.cast_signed()).collect() };
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query(
+            "update slug_holders set left_at = $1 where org_id = any($2) and left_at is null",
+        )
+        .bind(now)
+        .bind(ids(&lapse.left))
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query("update slug_holders set left_at = null where org_id = any($1)")
+            .bind(ids(&lapse.back))
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query("delete from slug_holders where org_id = any($1)")
+            .bind(ids(&lapse.freed))
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
 }
 
 /// In memory, for tests and local development without `DATABASE_URL`. Lost at every restart.
@@ -269,7 +322,7 @@ impl Records for Postgres {
 pub struct Memory {
     rows: Mutex<Vec<Accepted>>,
     verified: Mutex<std::collections::HashSet<[u8; 32]>>,
-    holders: Mutex<HashMap<String, u64>>,
+    holders: Mutex<HashMap<String, Holder>>,
 }
 
 #[async_trait]
@@ -322,7 +375,7 @@ impl Records for Memory {
         Ok(())
     }
 
-    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError> {
+    async fn slug_holders(&self) -> Result<HashMap<String, Holder>, RecordsError> {
         Ok(self.holders.lock().await.clone())
     }
 
@@ -331,13 +384,33 @@ impl Records for Memory {
         // Changed on a copy, kept only when every change applies, as the database's transaction does.
         let mut changed = holders.clone();
         for change in changes {
-            changed.retain(|_, org_id| *org_id != change.org_id);
+            changed.retain(|_, holder| holder.org_id != change.org_id);
             if changed.contains_key(&change.slug) {
                 return Err(RecordsError::SlugHeld);
             }
-            changed.insert(change.slug.clone(), change.org_id);
+            changed.insert(
+                change.slug.clone(),
+                Holder {
+                    org_id: change.org_id,
+                    left_at: None,
+                },
+            );
         }
         *holders = changed;
+        Ok(())
+    }
+
+    async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError> {
+        let mut holders = self.holders.lock().await;
+        holders.retain(|_, holder| !lapse.freed.contains(&holder.org_id));
+        for holder in holders.values_mut() {
+            if lapse.left.contains(&holder.org_id) {
+                holder.left_at.get_or_insert(now);
+            }
+            if lapse.back.contains(&holder.org_id) {
+                holder.left_at = None;
+            }
+        }
         Ok(())
     }
 }
@@ -415,19 +488,71 @@ mod tests {
         pairs.iter().map(|&(s, o)| (s.to_owned(), o)).collect()
     }
 
+    /// Which organisation holds each registry name in `records`.
+    async fn held(records: &Memory) -> HashMap<String, u64> {
+        records
+            .slug_holders()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(slug, holder)| (slug, holder.org_id))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn lapse_marks_clears_and_frees() {
+        let records = Memory::default();
+        records
+            .set_slug_holders(&[hold("acme", 1), hold("globex", 2)])
+            .await
+            .unwrap();
+        let left = OffsetDateTime::UNIX_EPOCH;
+        let later = left + time::Duration::days(1);
+        let leaving = |orgs: &[u64]| Lapse {
+            left: orgs.to_vec(),
+            ..Lapse::default()
+        };
+
+        // Leaving again keeps the time it first left.
+        records.record_lapse(&leaving(&[1, 2]), left).await.unwrap();
+        records.record_lapse(&leaving(&[1]), later).await.unwrap();
+        let found = records.slug_holders().await.unwrap();
+        assert_eq!(found["acme"].left_at, Some(left));
+        assert_eq!(found["globex"].left_at, Some(left));
+
+        let lapse = Lapse {
+            left: Vec::new(),
+            back: vec![2],
+            freed: vec![1],
+        };
+        records.record_lapse(&lapse, later).await.unwrap();
+        records.record_lapse(&lapse, later).await.unwrap();
+        assert_eq!(
+            records.slug_holders().await.unwrap(),
+            HashMap::from([(
+                "globex".to_owned(),
+                Holder {
+                    org_id: 2,
+                    left_at: None
+                }
+            )])
+        );
+
+        // A freed name is another organisation's to take.
+        records.set_slug_holders(&[hold("acme", 3)]).await.unwrap();
+        assert_eq!(held(&records).await, holders(&[("acme", 3), ("globex", 2)]));
+    }
+
     #[tokio::test]
     async fn slug_holders_are_set_moved_and_never_shared() {
         let records = Memory::default();
-        assert_eq!(records.slug_holders().await.unwrap(), holders(&[]));
+        assert_eq!(held(&records).await, holders(&[]));
 
         records
             .set_slug_holders(&[hold("acme", 1), hold("globex", 2)])
             .await
             .unwrap();
-        assert_eq!(
-            records.slug_holders().await.unwrap(),
-            holders(&[("acme", 1), ("globex", 2)])
-        );
+        assert_eq!(held(&records).await, holders(&[("acme", 1), ("globex", 2)]));
 
         // An organisation's row moves: its old slug is free for another in the same change.
         records
@@ -435,7 +560,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            records.slug_holders().await.unwrap(),
+            held(&records).await,
             holders(&[("acme-2", 1), ("globex", 2), ("acme", 3)])
         );
 
@@ -448,7 +573,7 @@ mod tests {
             "{refused:?}"
         );
         assert_eq!(
-            records.slug_holders().await.unwrap(),
+            held(&records).await,
             holders(&[("acme-2", 1), ("globex", 2), ("acme", 3)])
         );
     }

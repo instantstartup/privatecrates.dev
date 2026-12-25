@@ -625,7 +625,12 @@ impl Tenants {
         blobs: &BlobCache,
         records: &dyn Records,
     ) -> Result<Assigned, DiscoveryError> {
-        let holders = records.slug_holders().await?;
+        let holders = records
+            .slug_holders()
+            .await?
+            .into_iter()
+            .map(|(slug, holder)| (slug, holder.org_id))
+            .collect();
         let claimants = self.find(gh, blobs).await?;
         let assigned = slugs::assign_slugs(&holders, claimants);
         if !assigned.changes.is_empty() {
