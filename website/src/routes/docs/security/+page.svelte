@@ -176,8 +176,9 @@
 </TableScroll>
 <p>
 	Neither App has repository administration, so neither can turn immutable releases off. Removing someone from
-	your organisation or a team reaches us by webhook and cuts off their access within seconds. A crate someone
-	cannot read is a 404, never a 403, so its existence is not revealed.
+	your organisation or a team reaches us by webhook and cuts off their access, usually within seconds; a
+	developer’s access ends within 5 minutes at most, and a CI token already issued ends within the hour. A
+	crate someone cannot read is a 404, never a 403, so its existence is not revealed.
 </p>
 
 <h2 id="controls">Controls</h2>
