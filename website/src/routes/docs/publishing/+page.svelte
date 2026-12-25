@@ -207,3 +207,10 @@ cargo yank --registry acme --version 0.2.0 --undo story_engine`;
 	tab, and the verifier reports clashes each time it runs. For names that matter, reserve them on crates.io
 	with a placeholder crate.
 </p>
+<p>
+	To check, the registry asks crates.io about the crate’s name when it is first published. A search sends
+	crates.io the search text and the name of each private crate on the page of results, and opening the
+	compliance report looks up each private crate’s name the same way. A name’s answer is kept for an hour, so
+	it is usually not asked again within that hour. These requests carry no organisation, user, token or
+	version. When crates.io can’t be reached, search results say the name could not be checked.
+</p>

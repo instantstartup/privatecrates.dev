@@ -784,10 +784,14 @@ the set is cached.
   descriptions. A developer should not add a crates.io crate with `registry = "acme"`.
 - crates.io responses are cached briefly per query, and requests follow crates.io's crawler policy (identifying
   `User-Agent`, rate limit). Check the current policy when implementing.
+- What crates.io receives from a search is the search text, and the name of each private crate on the page of
+  results: one lookup per name, whose answer is cached for an hour; a failed lookup is not cached. The requests
+  carry the service's identifying `User-Agent` and no organisation, user, token or version.
 - The lookups a publish depends on (§9.3) take the rate limit's turns ahead of search and the compliance report's
   checks. Search and those checks wait for a turn only up to a bound; past it search answers as when crates.io is
   slow, and the compliance report lists each name it could not check as such, never as free of clashes.
-- If crates.io is slow or down, private results are returned alone.
+- If crates.io is slow or down, private results are returned alone, and each one whose name has no cached answer
+  says crates.io could not be checked for it.
 
 ### 9.3 Name clashes
 
@@ -795,8 +799,9 @@ A private crate whose name also exists on crates.io is a dependency-confusion ri
 `registry = "acme"` gets the public crate. Publishing a clashing name is refused by default (§4.4).
 
 Someone can also register a private crate's name on crates.io *after* it was published privately. So:
-- the service checks a name at its first publish, flags clashes in search results, and lists them in the compliance
-  report when it is opened;
+- the service checks a name at its first publish, sending crates.io the crate's name, flags clashes in search
+  results, and lists them in the compliance report when it is opened, which looks up the name of every private
+  crate in the registry the same way;
 - the verifier reports clashes too (§10.3), daily and on every push in the customer's own CI, the one check that
   runs on a schedule;
 - the documentation recommends reserving important names on crates.io with a placeholder crate.

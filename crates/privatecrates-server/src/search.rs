@@ -42,6 +42,15 @@ const CRATES_IO_WAIT: Duration = Duration::from_secs(5);
 /// How many owning repositories a search checks at once: for a workflow, each check can be a call to GitHub.
 const READ_CHECKS_IN_FLIGHT: usize = 8;
 const CLASH_NOTE: &str = " (a crate with this name also exists on crates.io)";
+const UNCHECKED_NOTE: &str = " (crates.io could not be checked for this name)";
+
+/// What a search knows of a private crate's name on crates.io.
+enum Clash {
+    Free,
+    Taken,
+    /// The lookup failed, found too many requests waiting, or ran past [`CRATES_IO_WAIT`].
+    Unchecked,
+}
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new().route("/api/v1/crates", get(search))
@@ -233,8 +242,8 @@ fn rank(name: &str, metadata: Option<&Metadata>, query: &str) -> Option<u8> {
 }
 
 /// A private crate's description, labelled with the registry because `cargo search` shows only names and
-/// descriptions (SPEC §9.2), and flagged if its name is also on crates.io (SPEC §9.3).
-fn describe(slug: &str, description: Option<&str>, clash: bool) -> String {
+/// descriptions (SPEC §9.2), and flagged if its name is also on crates.io or could not be checked (SPEC §9.3).
+fn describe(slug: &str, description: Option<&str>, clash: Clash) -> String {
     let mut out = format!("[{slug}]");
     let description = description
         .unwrap_or_default()
@@ -245,8 +254,10 @@ fn describe(slug: &str, description: Option<&str>, clash: bool) -> String {
         out.push(' ');
         out.push_str(&description);
     }
-    if clash {
-        out.push_str(CLASH_NOTE);
+    match clash {
+        Clash::Free => {}
+        Clash::Taken => out.push_str(CLASH_NOTE),
+        Clash::Unchecked => out.push_str(UNCHECKED_NOTE),
     }
     out
 }
@@ -335,7 +346,7 @@ async fn search(
     let deadline = Instant::now() + CRATES_IO_WAIT;
     let mut crates = Vec::new();
     for (_, entry) in matches.iter().take(per_page) {
-        let clash = crates_io(
+        let clash = match crates_io(
             deadline,
             "lookup",
             state
@@ -343,7 +354,11 @@ async fn search(
                 .exists(&entry.name, crate::crates_io::Priority::Other),
         )
         .await
-        .unwrap_or(false);
+        {
+            Some(true) => Clash::Taken,
+            Some(false) => Clash::Free,
+            None => Clash::Unchecked,
+        };
         let description = entry
             .metadata
             .as_ref()
@@ -426,13 +441,17 @@ mod tests {
     #[test]
     fn descriptions_are_labelled_and_flagged() {
         assert_eq!(
-            describe("acme", Some("Tell\n  tales"), false),
+            describe("acme", Some("Tell\n  tales"), Clash::Free),
             "[acme] Tell tales"
         );
-        assert_eq!(describe("acme", None, false), "[acme]");
+        assert_eq!(describe("acme", None, Clash::Free), "[acme]");
         assert_eq!(
-            describe("acme", Some("Tales"), true),
+            describe("acme", Some("Tales"), Clash::Taken),
             "[acme] Tales (a crate with this name also exists on crates.io)"
+        );
+        assert_eq!(
+            describe("acme", Some("Tales"), Clash::Unchecked),
+            "[acme] Tales (crates.io could not be checked for this name)"
         );
     }
 }
