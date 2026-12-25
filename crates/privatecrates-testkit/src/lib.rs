@@ -1132,7 +1132,7 @@ impl FakeGitHub {
         org
     }
 
-    /// The personal account of the user holding `token`, with a `crates-store` repository they own and push to.
+    /// The personal account of the user holding `token`, with a `crates-store` repository they own, as its admin.
     /// Neither App is installed yet (see [`Self::install_app`]).
     pub fn add_personal_account(&self, token: &str) -> Org {
         let mut w = self.world();
@@ -1156,11 +1156,10 @@ impl FakeGitHub {
             immutable_releases: true,
             ..Repo::default()
         });
-        w.users
-            .get_mut(token)
-            .expect("the user exists")
-            .repos
-            .insert(org.storage_repo, true);
+        // As on GitHub, the account that owns a personal repository is its admin.
+        let user = w.users.get_mut(token).expect("the user exists");
+        user.repos.insert(org.storage_repo, true);
+        user.roles.insert(org.storage_repo, "admin".into());
         w.web.uninstalled.insert(org.reader_installation);
         w.web.uninstalled.insert(org.storage_installation);
         w.insert_org(org.clone());
