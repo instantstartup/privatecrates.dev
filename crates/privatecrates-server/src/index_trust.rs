@@ -4,7 +4,10 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use privatecrates_common::{index::IndexFile, name::CrateName};
+use privatecrates_common::{
+    index::{IndexFile, version_key},
+    name::CrateName,
+};
 
 use crate::{
     AppState,
@@ -188,18 +191,6 @@ pub(crate) async fn lists_version(
     Ok(versions.contains(&version_key(version)))
 }
 
-/// A version as a set of versions holds it: build metadata left out, as [`IndexFile::contains_version`] leaves it out
-/// when it compares.
-fn version_key(version: &str) -> String {
-    match semver::Version::parse(version) {
-        Ok(mut parsed) => {
-            parsed.build = semver::BuildMetadata::EMPTY;
-            parsed.to_string()
-        }
-        Err(_) => version.to_owned(),
-    }
-}
-
 /// The index file whose blob is `sha`.
 async fn read_index(state: &AppState, tenant: &Tenant, sha: &str) -> Result<IndexFile, ApiError> {
     let content = tenant.blob(&state.gh, &state.blobs, sha).await?;
@@ -241,22 +232,4 @@ async fn judge_by_history(
         "an index file was changed outside the registry, so it is not served"
     );
     Ok(IndexBlobSource::Refused)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_version_key_leaves_out_build_metadata_alone() {
-        let cases = [
-            ("1.0.0", "1.0.0"),
-            ("1.0.0+build.5", "1.0.0"),
-            ("1.0.0-rc.1+build", "1.0.0-rc.1"),
-            ("not a version", "not a version"),
-        ];
-        for (version, key) in cases {
-            assert_eq!(version_key(version), key, "{version}");
-        }
-    }
 }
