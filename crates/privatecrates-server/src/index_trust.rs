@@ -84,7 +84,7 @@ pub(crate) async fn trusted(
             }
             let source = judge_by_history(state, tenant, path, sha).await?;
             records
-                .record_index_blob(repo_id, path, sha, source)
+                .record_index_blob(tenant.org_id, repo_id, path, sha, source)
                 .await?;
             Ok::<_, ApiError>(source.into())
         })
@@ -153,7 +153,7 @@ pub(crate) async fn record_written(
     state
         .terms
         .records()
-        .record_index_blob(repo_id, path, &sha, IndexBlobSource::Written)
+        .record_index_blob(tenant.org_id, repo_id, path, &sha, IndexBlobSource::Written)
         .await?;
     state
         .index_trust

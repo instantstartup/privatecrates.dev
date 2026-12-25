@@ -159,6 +159,7 @@ pub async fn seed(h: &Harness, org: &Org, size: &Size) -> Vec<u64> {
             .terms
             .records()
             .record_index_blob(
+                org.id,
                 org.storage_repo,
                 &index_path(&name),
                 &blob,

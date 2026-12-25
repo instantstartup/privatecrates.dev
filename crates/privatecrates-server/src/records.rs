@@ -192,8 +192,8 @@ pub trait Records: Send + Sync {
     async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError>;
 
     /// Applies `lapse`, all or none: each holder that left is recorded as leaving at `now` unless it had left
-    /// already, each that came back as using PrivateCrates, and each freed holder's row is deleted. Applying it again
-    /// changes nothing.
+    /// already, each that came back as using PrivateCrates, and each freed holder's row is deleted, with its index
+    /// blobs' rows. Applying it again changes nothing.
     async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError>;
 
     /// How the blob `sha` at the index path `path` of storage repository `repo_id` was judged, if it was.
@@ -204,10 +204,12 @@ pub trait Records: Send + Sync {
         sha: &str,
     ) -> Result<Option<IndexBlobSource>, RecordsError>;
 
-    /// Records how an index blob was judged. [`IndexBlobSource::Written`] replaces any earlier verdict, since the
-    /// server wrote those exact bytes; the others never replace one.
+    /// Records how an index blob of organisation `org_id`'s storage repository was judged. [`IndexBlobSource::Written`]
+    /// replaces any earlier verdict, since the server wrote those exact bytes; the others never replace one. The row
+    /// goes when [`Records::record_lapse`] frees the organisation.
     async fn record_index_blob(
         &self,
+        org_id: u64,
         repo_id: u64,
         path: &str,
         sha: &str,
@@ -363,6 +365,10 @@ impl Records for Postgres {
             .bind(ids(&lapse.freed))
             .execute(&mut *transaction)
             .await?;
+        sqlx::query("delete from index_blobs where org_id = any($1)")
+            .bind(ids(&lapse.freed))
+            .execute(&mut *transaction)
+            .await?;
         transaction.commit().await?;
         Ok(())
     }
@@ -388,6 +394,7 @@ impl Records for Postgres {
 
     async fn record_index_blob(
         &self,
+        org_id: u64,
         repo_id: u64,
         path: &str,
         sha: &str,
@@ -397,16 +404,18 @@ impl Records for Postgres {
         // verdict from history never overwrites one already made.
         let sql = match source {
             IndexBlobSource::Written => {
-                "insert into index_blobs (fingerprint, source) values ($1, $2) \
-                 on conflict (fingerprint) do update set source = excluded.source, recorded_at = now()"
+                "insert into index_blobs (fingerprint, org_id, source) values ($1, $2, $3) \
+                 on conflict (fingerprint) do update \
+                 set org_id = excluded.org_id, source = excluded.source, recorded_at = now()"
             }
             IndexBlobSource::History | IndexBlobSource::Refused => {
-                "insert into index_blobs (fingerprint, source) values ($1, $2) \
+                "insert into index_blobs (fingerprint, org_id, source) values ($1, $2, $3) \
                  on conflict (fingerprint) do nothing"
             }
         };
         sqlx::query(sql)
             .bind(index_blob_fingerprint(repo_id, path, sha).as_slice())
+            .bind(org_id.cast_signed())
             .bind(source.as_str())
             .execute(&self.pool)
             .await?;
@@ -420,7 +429,8 @@ pub struct Memory {
     rows: Mutex<Vec<Accepted>>,
     verified: Mutex<std::collections::HashSet<[u8; 32]>>,
     holders: Mutex<HashMap<String, Holder>>,
-    index_blobs: Mutex<HashMap<[u8; 32], IndexBlobSource>>,
+    /// Fingerprint → the organisation owning the storage repository, and the verdict.
+    index_blobs: Mutex<HashMap<[u8; 32], (u64, IndexBlobSource)>>,
 }
 
 #[async_trait]
@@ -501,6 +511,10 @@ impl Records for Memory {
     async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError> {
         let mut holders = self.holders.lock().await;
         holders.retain(|_, holder| !lapse.freed.contains(&holder.org_id));
+        self.index_blobs
+            .lock()
+            .await
+            .retain(|_, (org_id, _)| !lapse.freed.contains(org_id));
         for holder in holders.values_mut() {
             if lapse.left.contains(&holder.org_id) {
                 holder.left_at.get_or_insert(now);
@@ -519,11 +533,17 @@ impl Records for Memory {
         sha: &str,
     ) -> Result<Option<IndexBlobSource>, RecordsError> {
         let key = index_blob_fingerprint(repo_id, path, sha);
-        Ok(self.index_blobs.lock().await.get(&key).copied())
+        Ok(self
+            .index_blobs
+            .lock()
+            .await
+            .get(&key)
+            .map(|&(_, source)| source))
     }
 
     async fn record_index_blob(
         &self,
+        org_id: u64,
         repo_id: u64,
         path: &str,
         sha: &str,
@@ -533,10 +553,10 @@ impl Records for Memory {
         let mut blobs = self.index_blobs.lock().await;
         match source {
             IndexBlobSource::Written => {
-                blobs.insert(key, source);
+                blobs.insert(key, (org_id, source));
             }
             IndexBlobSource::History | IndexBlobSource::Refused => {
-                blobs.entry(key).or_insert(source);
+                blobs.entry(key).or_insert((org_id, source));
             }
         }
         Ok(())
@@ -645,12 +665,12 @@ mod tests {
             let records = Memory::default();
             if let Some(earlier) = earlier {
                 records
-                    .record_index_blob(1, "index/a", "s1", earlier)
+                    .record_index_blob(7, 1, "index/a", "s1", earlier)
                     .await
                     .unwrap();
             }
             records
-                .record_index_blob(1, "index/a", "s1", new)
+                .record_index_blob(7, 1, "index/a", "s1", new)
                 .await
                 .unwrap();
             assert_eq!(
@@ -665,7 +685,7 @@ mod tests {
     async fn an_index_blobs_verdict_is_keyed_by_repository_path_and_blob() {
         let records = Memory::default();
         records
-            .record_index_blob(1, "index/a", "s1", IndexBlobSource::Written)
+            .record_index_blob(7, 1, "index/a", "s1", IndexBlobSource::Written)
             .await
             .unwrap();
         for (repo, path, sha, found) in [
@@ -680,6 +700,31 @@ mod tests {
                 "{repo} {path} {sha}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_freed_organisations_index_blobs_go_with_it() {
+        let records = Memory::default();
+        // (organisation, storage repository)
+        for (org_id, repo_id) in [(1, 10), (2, 20)] {
+            records
+                .record_index_blob(org_id, repo_id, "index/a", "s1", IndexBlobSource::Written)
+                .await
+                .unwrap();
+        }
+        let lapse = Lapse {
+            freed: vec![1],
+            ..Lapse::default()
+        };
+        records
+            .record_lapse(&lapse, OffsetDateTime::UNIX_EPOCH)
+            .await
+            .unwrap();
+        assert_eq!(records.index_blob(10, "index/a", "s1").await.unwrap(), None);
+        assert_eq!(
+            records.index_blob(20, "index/a", "s1").await.unwrap(),
+            Some(IndexBlobSource::Written)
+        );
     }
 
     #[test]

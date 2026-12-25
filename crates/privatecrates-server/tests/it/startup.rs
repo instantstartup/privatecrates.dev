@@ -371,6 +371,7 @@ impl Records for Watched<'_> {
     async fn record_index_blob(
         &self,
         _: u64,
+        _: u64,
         _: &str,
         _: &str,
         _: IndexBlobSource,
@@ -431,6 +432,7 @@ impl Records for Unreachable {
 
     async fn record_index_blob(
         &self,
+        _: u64,
         _: u64,
         _: &str,
         _: &str,
