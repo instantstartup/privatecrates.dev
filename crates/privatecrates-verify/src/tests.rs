@@ -294,10 +294,15 @@ fn a_build_s_lockfile_is_checked_against_the_storage_checkout() {
     );
 
     let absent = builds.path().join("absent.lock");
-    assert!(matches!(
-        check(&[absent]),
-        Err(lockfile::LockfileError::Read { .. })
-    ));
+    let err = check(std::slice::from_ref(&absent)).unwrap_err();
+    assert!(matches!(err, lockfile::LockfileError::Read { .. }));
+    let message = err.to_string();
+    let prefix = format!("could not read {}: ", absent.display());
+    assert!(
+        message.starts_with(&prefix) && message.len() > prefix.len(),
+        "{message}"
+    );
+    assert!(std::error::Error::source(&err).is_none());
 }
 
 #[test]

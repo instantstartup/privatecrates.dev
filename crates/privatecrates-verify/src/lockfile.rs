@@ -17,12 +17,9 @@ pub enum LockfileError {
     /// The file's text is left out: a Cargo.lock names private crates.
     #[error("{path} is not a valid Cargo.lock; give --lockfile the Cargo.lock your build used")]
     Invalid { path: String },
-    #[error("could not read {path}")]
-    Read {
-        path: String,
-        #[source]
-        source: std::io::Error,
-    },
+    /// Holds the cause's text rather than a `source()`, so `{e}` prints the whole error, as the CLI's other errors do.
+    #[error("could not read {path}: {reason}")]
+    Read { path: String, reason: String },
 }
 
 /// Checks each Cargo.lock in `lockfiles` against the index in `clone`, a checkout of the storage repository, read at
@@ -40,9 +37,9 @@ pub fn verify_lockfiles(
     let mut findings = Vec::new();
     for lockfile in lockfiles {
         let path = lockfile.display().to_string();
-        let text = std::fs::read_to_string(lockfile).map_err(|source| LockfileError::Read {
+        let text = std::fs::read_to_string(lockfile).map_err(|e| LockfileError::Read {
             path: path.clone(),
-            source,
+            reason: e.to_string(),
         })?;
         findings.extend(check_lockfile(&path, &text, registry, read_index)?);
     }

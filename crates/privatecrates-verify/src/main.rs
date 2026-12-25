@@ -103,7 +103,7 @@ fn main() -> ExitCode {
         match verify_lockfiles(&args.clone, &args.lockfile, registry) {
             Ok(findings) => findings,
             Err(e) => {
-                eprintln!("error: {}", chain(&e));
+                eprintln!("error: {e}");
                 return ExitCode::from(2);
             }
         }
@@ -176,17 +176,6 @@ fn verify_history(
         eprintln!("warning: could not save {}: {e}", args.state.display());
     }
     Ok(report.findings)
-}
-
-/// An error and each of its causes, each once.
-fn chain(e: &dyn std::error::Error) -> String {
-    let mut text = e.to_string();
-    let mut source = e.source();
-    while let Some(cause) = source {
-        text += &format!(": {cause}");
-        source = cause.source();
-    }
-    text
 }
 
 fn print(findings: &[Finding], json: bool) {
