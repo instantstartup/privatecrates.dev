@@ -891,10 +891,8 @@ fn entry(
     app: &str,
     provenance: &HashMap<(String, String), bool>,
 ) -> AuditEntry {
+    let by_app = commit.by_storage_app(app);
     let detail = &commit.commit;
-    // Signed by GitHub for our App: an author email alone could be anyone's.
-    let by_app = commit.author.as_ref().is_some_and(|a| a.login == app)
-        && detail.verification.as_ref().is_some_and(|v| v.verified);
     let (subject, body) = detail
         .message
         .split_once('\n')

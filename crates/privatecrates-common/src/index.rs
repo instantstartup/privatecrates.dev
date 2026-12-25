@@ -237,15 +237,21 @@ impl IndexFile {
     }
 }
 
-/// Versions compare as semver where possible, so that `1.0.0+build` and `1.0.0` count as the same version, as they
-/// do on crates.io.
-fn same_version(a: &str, b: &str) -> bool {
-    match (semver::Version::parse(a), semver::Version::parse(b)) {
-        (Ok(a), Ok(b)) => {
-            a.major == b.major && a.minor == b.minor && a.patch == b.patch && a.pre == b.pre
+/// A version as the index tells versions apart: semver with its build metadata left out where it parses, so that
+/// `1.0.0+build` and `1.0.0` are the same version, as they are on crates.io; the text itself where it does not. Two
+/// versions are the same exactly when their keys are equal, so a set of keys answers whether a file lists a version.
+pub fn version_key(version: &str) -> String {
+    match semver::Version::parse(version) {
+        Ok(mut parsed) => {
+            parsed.build = semver::BuildMetadata::EMPTY;
+            parsed.to_string()
         }
-        _ => a == b,
+        Err(_) => version.to_owned(),
     }
+}
+
+fn same_version(a: &str, b: &str) -> bool {
+    version_key(a) == version_key(b)
 }
 
 #[cfg(test)]
@@ -364,6 +370,35 @@ mod tests {
         assert!(file.contains_version("1.0.0"));
         assert!(file.contains_version("1.0.0+two"));
         assert!(!file.contains_version("1.0.1"));
+    }
+
+    #[test]
+    fn a_version_key_leaves_out_build_metadata_alone() {
+        let cases = [
+            ("1.0.0", "1.0.0"),
+            ("1.0.0+build.5", "1.0.0"),
+            ("1.0.0-rc.1+build", "1.0.0-rc.1"),
+            ("not a version", "not a version"),
+        ];
+        for (version, key) in cases {
+            assert_eq!(version_key(version), key, "{version}");
+        }
+    }
+
+    #[test]
+    fn versions_are_the_same_exactly_when_their_keys_are() {
+        // (a, b, the same version)
+        let cases = [
+            ("1.0.0", "1.0.0+build", true),
+            ("1.0.0-rc.1+a", "1.0.0-rc.1+b", true),
+            ("1.0.0", "1.0.0-rc.1", false),
+            ("1.0.0", "1.0.1", false),
+            ("not a version", "not a version", true),
+            ("1.0", "1.0.0", false),
+        ];
+        for (a, b, same) in cases {
+            assert_eq!(same_version(a, b), same, "{a} {b}");
+        }
     }
 
     #[test]

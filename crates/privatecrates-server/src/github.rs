@@ -527,6 +527,19 @@ pub struct Commit {
     pub author: Option<CommitAccount>,
 }
 
+impl Commit {
+    /// Whether our storage App made this commit: attributed to its bot account (`app_login`, `{slug}[bot]`) and
+    /// signed by GitHub, since an author email alone could be anyone's.
+    pub(crate) fn by_storage_app(&self, app_login: &str) -> bool {
+        self.author.as_ref().is_some_and(|a| a.login == app_login)
+            && self
+                .commit
+                .verification
+                .as_ref()
+                .is_some_and(|v| v.verified)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct CommitDetail {
     pub message: String,
@@ -1288,6 +1301,54 @@ impl GitHub {
         Ok(self.commits_since(token, repo, branch, path, None).await?.0)
     }
 
+    /// The newest commit on `branch` that changed `path`, in one request; `None` when none did.
+    pub async fn last_commit(
+        &self,
+        token: &str,
+        repo: &str,
+        branch: &str,
+        path: &str,
+    ) -> Result<Option<Commit>, GitHubError> {
+        let request = self
+            .request(Method::GET, &format!("/repos/{repo}/commits"), token)
+            .query(&[("sha", branch), ("path", path), ("per_page", "1")]);
+        match json::<Vec<Commit>>(request.send_via(self).await?).await {
+            Ok(commits) => Ok(commits.into_iter().next()),
+            // An empty repository has no commits: GitHub answers 409 "Git Repository is empty".
+            Err(GitHubError::Status {
+                status: StatusCode::CONFLICT,
+                ..
+            }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The blob sha of the file at `path` as commit `commit` left it; `None` when it held no file there.
+    pub async fn file_sha_at(
+        &self,
+        token: &str,
+        repo: &str,
+        path: &str,
+        commit: &str,
+    ) -> Result<Option<String>, GitHubError> {
+        #[derive(Deserialize)]
+        struct File {
+            sha: String,
+        }
+        let request = self
+            .request(
+                Method::GET,
+                &format!("/repos/{repo}/contents/{path}"),
+                token,
+            )
+            .query(&[("ref", commit)]);
+        match json::<File>(request.send_via(self).await?).await {
+            Ok(file) => Ok(Some(file.sha)),
+            Err(GitHubError::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Like [`Self::commits`], but stops at `known`, a commit already seen: returns the newer commits, newest first,
     /// and whether `known` was reached. Not reached (history rewritten, or `known` is `None`) means the list is the
     /// whole history.
@@ -1790,6 +1851,35 @@ mod tests {
         config.reader_app.key = AppKey::Pem(key.clone());
         config.storage_app.key = AppKey::Pem(key);
         GitHub::new(&config).unwrap()
+    }
+
+    #[test]
+    fn a_commit_is_the_storage_apps_only_when_its_bot_authored_it_and_github_verified_it() {
+        let app = "privatecrates-storage[bot]";
+        let commit = |login: Option<&str>, verified: bool| Commit {
+            sha: "c1".into(),
+            commit: CommitDetail {
+                message: "Publish a 1.0.0".into(),
+                author: None,
+                committer: None,
+                verification: Some(Verification { verified }),
+            },
+            author: login.map(|login| CommitAccount {
+                login: login.into(),
+            }),
+        };
+        for (login, verified, by_app) in [
+            (Some(app), true, true),
+            (Some(app), false, false),
+            (Some("mallory"), true, false),
+            (None, true, false),
+        ] {
+            assert_eq!(
+                commit(login, verified).by_storage_app(app),
+                by_app,
+                "{login:?} {verified}"
+            );
+        }
     }
 
     #[test]

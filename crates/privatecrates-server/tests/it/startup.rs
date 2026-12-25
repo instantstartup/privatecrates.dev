@@ -6,7 +6,10 @@ use crate::common::Harness;
 use async_trait::async_trait;
 use privatecrates_server::{
     github::APP_CALL_CONCURRENCY,
-    records::{Acceptance, Accepted, Holder, HolderChange, Lapse, Memory, Records, RecordsError},
+    records::{
+        Acceptance, Accepted, Holder, HolderChange, IndexBlobSource, Lapse, Memory, Records,
+        RecordsError,
+    },
     tenant::{DiscoveryError, NotDiscovered, Tenants},
 };
 use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID};
@@ -355,6 +358,26 @@ impl Records for Watched<'_> {
     async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError> {
         self.records.record_lapse(lapse, now).await
     }
+
+    async fn index_blob(
+        &self,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<IndexBlobSource>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_index_blob(
+        &self,
+        _: u64,
+        _: u64,
+        _: &str,
+        _: &str,
+        _: IndexBlobSource,
+    ) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
 }
 
 /// Records whose database can't be reached: every call fails.
@@ -395,6 +418,26 @@ impl Records for Unreachable {
     }
 
     async fn record_lapse(&self, _: &Lapse, _: OffsetDateTime) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn index_blob(
+        &self,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<IndexBlobSource>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_index_blob(
+        &self,
+        _: u64,
+        _: u64,
+        _: &str,
+        _: &str,
+        _: IndexBlobSource,
+    ) -> Result<(), RecordsError> {
         Err(unreachable())
     }
 }

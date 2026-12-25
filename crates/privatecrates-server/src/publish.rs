@@ -21,6 +21,7 @@ use crate::{
     crate_file,
     error::ApiError,
     github::{AppKind, FileWrite, GitHubError, Release},
+    index_trust,
     oidc::{ActionsClaims, OidcError},
     publish_gate::Identified,
     tenant::{Owner, Tenant, index_path, owner_path},
@@ -177,7 +178,7 @@ pub async fn publish(
     if new_owner.is_some() {
         check_name_clash(state, tenant, &name, &mut warnings).await?;
     }
-    check_dependencies(tenant, &resolver, &publisher, meta).await?;
+    check_dependencies(state, tenant, &resolver, &publisher, meta).await?;
 
     // This crate's versions one at a time; other crates go ahead in parallel. Only the commits below wait for the
     // whole registry: GitHub refuses two at once on the same branch.
@@ -188,7 +189,7 @@ pub async fn publish(
         })
         .await;
     let _crate = crate_lock.lock().await;
-    let index = current_index(state, tenant, &name).await?;
+    let index = index_trust::trusted_index(state, tenant, &name).await?;
     if index
         .as_ref()
         .is_some_and(|(_, file)| file.contains_version(&meta.vers))
@@ -620,6 +621,7 @@ async fn check_name_clash(
 }
 
 async fn check_dependencies(
+    state: &AppState,
     tenant: &Tenant,
     resolver: &Resolver<'_>,
     publisher: &Publisher,
@@ -660,34 +662,25 @@ async fn check_dependencies(
                     }
                 };
                 let owner = tenant.owner(&dep.name).ok_or_else(missing)?;
-                if tenant.file_sha(&index_path(&dep.name)).is_none() {
+                let path = index_path(&dep.name);
+                if tenant.file_sha(&path).is_none() {
                     return Err(missing());
                 }
                 if !resolver.can_read(caller, owner.repository_id).await? {
                     return Err(missing());
                 }
+                // Told only to a caller who can read it, as the index file itself would be.
+                if let Some((_, index_trust::Trust::Refused)) =
+                    index_trust::current_trust(state, tenant, &path).await?
+                {
+                    return Err(ApiError::IndexNotTrusted {
+                        name: dep.name.clone(),
+                    });
+                }
             }
         }
     }
     Ok(())
-}
-
-async fn current_index(
-    state: &AppState,
-    tenant: &Tenant,
-    name: &CrateName,
-) -> Result<Option<(String, IndexFile)>, ApiError> {
-    let Some((sha, content)) = tenant
-        .file(&state.gh, &state.blobs, &index_path(name.as_str()))
-        .await?
-    else {
-        return Ok(None);
-    };
-    let text = std::str::from_utf8(&content)
-        .map_err(|_| ApiError::internal("an index file is not UTF-8"))?;
-    let file =
-        IndexFile::parse(text).map_err(|_| ApiError::internal("an index file is corrupt"))?;
-    Ok(Some((sha, file)))
 }
 
 async fn create_owner(
@@ -816,7 +809,7 @@ async fn append_index(
     let path = index_path(name.as_str());
     let token = tenant.storage_token(&state.gh).await?;
     for _ in 0..INDEX_RETRIES {
-        let current = current_index(state, tenant, name).await?;
+        let current = index_trust::trusted_index(state, tenant, name).await?;
         let (sha, mut file) = match current {
             Some((sha, file)) => (Some(sha), file),
             None => (None, IndexFile::default()),
@@ -829,6 +822,7 @@ async fn append_index(
         }
         file.append(line);
         let content = Bytes::from(file.render());
+        index_trust::record_written(state, tenant, &path, &content).await?;
         match state
             .gh
             .put_file(
@@ -875,7 +869,7 @@ pub async fn set_yanked(
     let message = format!("{verb} {name} {version}\n\nBy: {login}\n");
     let _write = tenant.write_lock.lock().await;
     for _ in 0..INDEX_RETRIES {
-        let (sha, mut file) = current_index(state, tenant, &name)
+        let (sha, mut file) = index_trust::trusted_index(state, tenant, &name)
             .await?
             .ok_or(ApiError::NotFound)?;
         let before = file.render();
@@ -886,6 +880,7 @@ pub async fn set_yanked(
         if content == before.as_bytes() {
             return Ok(());
         }
+        index_trust::record_written(state, tenant, &path, &content).await?;
         match state
             .gh
             .put_file(

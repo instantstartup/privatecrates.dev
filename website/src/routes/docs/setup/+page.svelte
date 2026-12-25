@@ -57,7 +57,9 @@
 		creates it and turns on immutable releases (the last step) with your own login: it shows the
 		<code>gh</code> commands, asks, then runs them. Only its admins should be able to read it: it holds every crate’s
 		files, so per-crate read limits hold only while nobody else can. Give nobody else access to it, and set the
-		organisation’s base permission to No permission; the account page checks who can read it.
+		organisation’s base permission to No permission; the account page checks who can read it. Only admins should
+		be able to write to it as well: an index file changed by anything but the registry is not served, and its crate
+		can’t be published or yanked until an admin restores the file.
 	</li>
 	<li>
 		<strong>Install the storage App</strong> on that one repository only. It has contents write there, which it

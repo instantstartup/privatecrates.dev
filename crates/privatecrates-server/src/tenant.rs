@@ -293,6 +293,16 @@ impl Tenant {
         Ok(Some((sha, content)))
     }
 
+    /// A blob's content by its sha.
+    pub async fn blob(
+        &self,
+        gh: &GitHub,
+        blobs: &BlobCache,
+        sha: &str,
+    ) -> Result<Bytes, GitHubError> {
+        blob(self, gh, blobs, sha).await
+    }
+
     fn blob_key(&self, sha: &str) -> BlobKey {
         (self.storage_repo_id, sha.to_owned())
     }

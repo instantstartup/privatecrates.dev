@@ -2,6 +2,7 @@
 
 use crate::common::{COMMIT, Crate, Harness, REGISTRY_TOKEN_SECRET, error_code, error_detail};
 use privatecrates_common::audience;
+use privatecrates_server::records::IndexBlobSource;
 use privatecrates_testkit::FakeGitHub;
 use serde_json::{Value, json};
 
@@ -1427,7 +1428,29 @@ async fn concurrent_publishes_of_different_crates() {
 }
 
 #[tokio::test]
-async fn an_index_edited_elsewhere_is_picked_up_on_conflict() {
+async fn a_publish_records_the_index_blob_it_commits() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    h.publish_from_ci(
+        "acme/story-engine",
+        repo,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
+    let commit = h.fake.commits(h.org.storage_repo).pop().unwrap();
+    assert_eq!(commit.path, "index/st/or/story_engine");
+    let recorded = h
+        .state
+        .terms
+        .records()
+        .index_blob(h.org.storage_repo, &commit.path, &commit.blob)
+        .await
+        .unwrap();
+    assert_eq!(recorded, Some(IndexBlobSource::Written));
+}
+
+#[tokio::test]
+async fn an_index_edited_outside_the_registry_is_neither_published_to_nor_yanked() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");
     h.publish_from_ci(
@@ -1446,18 +1469,25 @@ async fn an_index_edited_elsewhere_is_picked_up_on_conflict() {
         "index/st/or/story_engine",
         &current.replace("\"yanked\":false", "\"yanked\":true"),
     );
-    h.publish_from_ci(
-        "acme/story-engine",
-        repo,
-        &Crate::new("story_engine", "0.2.0", "acme/story-engine"),
-    )
-    .await;
-    let index = h
-        .fake
-        .file(h.org.storage_repo, "index/st/or/story_engine")
+    let commits = h.fake.commits(h.org.storage_repo).len();
+
+    // The publish finds the change when its commit conflicts.
+    let krate = Crate::new("story_engine", "0.2.0", "acme/story-engine");
+    let token = h.publish_token("acme/story-engine", repo, "release.yml", &krate);
+    let refused = h.publish(&krate, &token).await;
+    assert_eq!(refused.status(), 409);
+    assert_eq!(error_code(refused).await, "registry::index_not_trusted");
+    let pusher = h.fake.add_user("alice", "ghu_", &[(repo, true)]);
+    let yank = h
+        .client
+        .delete(h.url("/api/v1/crates/story_engine/0.1.0/yank"))
+        .header("Authorization", &pusher)
+        .send()
+        .await
         .unwrap();
-    assert_eq!(index.lines().count(), 2);
-    assert!(index.lines().next().unwrap().contains("\"yanked\":true"));
+    assert_eq!(yank.status(), 409);
+    assert_eq!(error_code(yank).await, "registry::index_not_trusted");
+    assert_eq!(h.fake.commits(h.org.storage_repo).len(), commits);
 }
 
 #[tokio::test]

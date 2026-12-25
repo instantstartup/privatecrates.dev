@@ -11,6 +11,7 @@ mod common;
 mod compliance;
 mod concurrency;
 mod credential_e2e;
+mod index_trust;
 mod kms;
 mod limits;
 mod load;

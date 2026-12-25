@@ -322,7 +322,7 @@ the unauthenticated `config.json` probe, `/login` and `/healthz` requires a toke
 | Method and path | Purpose | Permission |
 |---|---|---|
 | `GET /index/config.json` | Registry configuration | Unauthenticated: 401. Authenticated: caller can read at least one repository in the tenant other than the storage repository (below). |
-| `GET /index/{prefix}/{name}` | Sparse index file for one crate | read on the crate's owning repository |
+| `GET /index/{prefix}/{name}` | Sparse index file for one crate, served only when the registry wrote it (§10.3) | read on the crate's owning repository |
 | `GET /api/v1/crates/{name}/{version}/download` | Download a `.crate` | read on the owning repository |
 | `PUT /api/v1/crates/new` | Publish | a bound OIDC token from the owning repository's allowed workflow; or, if the crate allows manual publishing, push on the owning repository |
 | `DELETE /api/v1/crates/{name}/{version}/yank` | Yank | push on the owning repository |
@@ -463,6 +463,9 @@ set-up checklist checks it: on each view by an admin, its `storage_access` step 
 (`GET /repos/{owner}/{repo}/collaborators?affiliation=all`, with the storage App's token, which reads metadata) and
 warns while any account that is not an admin can read it, naming the fix (no access there, and a base permission of
 No permission). The warning holds nothing back: the registry keeps serving.
+
+Only its admins should be able to write to it as well: an index file changed by anything but the registry is not
+served, and its crate can't be published or yanked until an admin restores the file (§10.3).
 
 ```
 crates-store/
@@ -789,6 +792,7 @@ write to each tenant's storage repository, through the storage App.
 |---|---|---|---|---|
 | `terms_acceptances` | who accepted which version of the terms for which GitHub organisation, and when | yes: the GitHub IDs and logins of the admin who accepted the terms and of the account they accepted for | for as long as the organisation uses PrivateCrates, then for 6 years, as evidence of the agreement | it is our evidence of the acceptance, and the customer can delete their repository |
 | `provenance_verdicts` | a SHA-256 fingerprint of each version whose provenance was verified, so it is checked once per version | no: the fingerprint names no crate | for as long as the service runs; a fingerprint names no crate and no person | a verdict found in a repository we write to would vouch for nothing |
+| `index_blobs` | a SHA-256 fingerprint of each index file version the registry judged (storage repository ID, path and git blob sha), and whether the registry wrote it, its App's history vouched for it, or it was refused, with the GitHub ID of the organisation owning the repository | yes: the GitHub ID of the account owning the storage repository (a person's own ID for a personal account); the fingerprint names no crate | until 6 years after the organisation stops using PrivateCrates, or on its deletion request; names no crate | a record of what the registry wrote, kept where anyone who writes to the repository can change it, would vouch for nothing |
 | `slug_holders` | which GitHub organisation holds each registry name, since when, and when it stopped using PrivateCrates | yes: the GitHub ID of the account holding a registry name (a person's own ID for a personal account) | for as long as the organisation holds the name, then for 6 years after it stops using PrivateCrates, when the record is deleted and the name is free; when it moves to another name, the record moves with it and the old name is free | the settings in a repository are what its organisation asks for; which organisation has a name can't depend on what another organisation's repository says |
 
 This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`
@@ -841,6 +845,14 @@ Threats this design has to survive, and how:
   reused for other bytes or another version.
 - **Append-only index:** the service only ever appends lines or flips `yanked`. It refuses to rewrite a line any
   other way, even when asked by an administrator's edit arriving via `push`: such an edit is reported, not trusted.
+  Before each index commit the service records the new file's git blob sha (`index_blobs`, §10.1), and it serves an
+  index file, answers a download from it, lists it in search, takes it as a dependency, and publishes or yanks on
+  top of it only when its current blob is one it recorded. A blob from before that record is judged once, the first
+  time it is read: it is vouched for when the newest commit that touched the file is the storage App's, verified by
+  GitHub, and holds that very blob; otherwise it is refused. A refused index file answers
+  `registry::index_not_trusted` (409) until an admin restores the file to the registry's last commit of it; there
+  is no fallback to an older version. A GitHub error while judging is the answer, and nothing is recorded, so the
+  next read judges again.
 - **Every write is a commit** in the customer's storage repository, made through the API by the storage App (so
   GitHub marks it verified), with the publisher's GitHub login in the commit message and the release notes.
 - **Open-source verifier** (`privatecrates-verify`), which customers run in their own CI on every push to the storage

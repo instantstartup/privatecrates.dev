@@ -388,10 +388,14 @@ async fn a_push_to_the_storage_repository_reloads_it() {
     let index = h.get(path, Some(&alice)).await.text().await.unwrap();
     assert!(index.contains("\"yanked\":false"));
 
-    // An administrator yanks the version with a commit of their own.
+    // Another instance of the server yanks the version, with the storage App's commit.
     let edited = index.replace("\"yanked\":false", "\"yanked\":true");
-    h.fake
-        .write_file(h.org.storage_repo, "index/st/or/story_engine", &edited);
+    h.fake.commit_as_storage_app(
+        h.org.storage_repo,
+        "index/st/or/story_engine",
+        &edited,
+        "Yank story_engine 0.1.0",
+    );
     assert_eq!(h.get(path, Some(&alice)).await.text().await.unwrap(), index);
     // Other branches do not matter.
     assert_eq!(push(&h, "d-1", "draft").await, 204);

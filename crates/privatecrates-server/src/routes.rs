@@ -21,6 +21,7 @@ use crate::{
     auth::{Caller, Credential, Resolver},
     billing::Standing,
     error::ApiError,
+    index_trust::{self, Trust},
     publish, publish_gate,
     tenant::{Tenant, index_path},
 };
@@ -63,11 +64,10 @@ impl FromRequestParts<Arc<AppState>> for TenantHost {
 
 /// A crate name and version from a URL, before either goes near a GitHub API path: anything else is not found, as an
 /// unknown crate is.
-fn well_formed(name: &str, version: &str) -> Result<(), ApiError> {
-    if CrateName::parse(name).is_err() || semver::Version::parse(version).is_err() {
-        return Err(ApiError::NotFound);
-    }
-    Ok(())
+fn well_formed(name: &str, version: &str) -> Result<CrateName, ApiError> {
+    let name = CrateName::parse(name).map_err(|_| ApiError::NotFound)?;
+    semver::Version::parse(version).map_err(|_| ApiError::NotFound)?;
+    Ok(name)
 }
 
 pub(crate) fn subscription_inactive(state: &AppState, tenant: &Tenant) -> ApiError {
@@ -216,10 +216,16 @@ pub async fn index_file(
     {
         return Err(ApiError::NotFound);
     }
+    let path = index_path(name);
     let (sha, content) = tenant
-        .file(&state.gh, &state.blobs, &index_path(name))
+        .file(&state.gh, &state.blobs, &path)
         .await?
         .ok_or(ApiError::NotFound)?;
+    if index_trust::trusted(&state, &tenant, &path, &sha).await? == Trust::Refused {
+        return Err(ApiError::IndexNotTrusted {
+            name: name.to_owned(),
+        });
+    }
     let etag = format!("\"{sha}\"");
     let cache_control = (header::CACHE_CONTROL, "private, no-cache");
     if headers
@@ -312,12 +318,16 @@ pub async fn download(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let caller = caller(&state, &tenant, &headers).await?;
-    well_formed(&name, &version)?;
+    let crate_name = well_formed(&name, &version)?;
     let owner = tenant.owner(&name).ok_or(ApiError::NotFound)?;
     if !resolver(&state, &tenant)
         .can_read(&caller, owner.repository_id)
         .await?
     {
+        return Err(ApiError::NotFound);
+    }
+    // Only a version the registry wrote into the index is handed out, whatever releases the repository holds.
+    if !index_trust::lists_version(&state, &tenant, &crate_name, &version).await? {
         return Err(ApiError::NotFound);
     }
     let key = (tenant.storage_repo_id, release_tag(&name, &version));

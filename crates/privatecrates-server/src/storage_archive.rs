@@ -8,9 +8,11 @@
 use std::{collections::HashMap, io::Read};
 
 use bytes::Bytes;
-use sha1::{Digest, Sha1};
 
-use crate::tenant::{SETTINGS_PATH, owner_name};
+use crate::{
+    git_blob::git_blob_sha,
+    tenant::{SETTINGS_PATH, owner_name},
+};
 
 /// The largest file kept. Owners and settings files are a few hundred bytes; a larger one is left to a per-blob read,
 /// so what an archive leaves in memory is bounded by the number of files wanted.
@@ -51,14 +53,6 @@ pub(crate) fn verified_files(
     Ok(found)
 }
 
-/// Git's name for a blob: the SHA-1 of `blob {length}\0` and the content, in hex.
-fn git_blob_sha(content: &[u8]) -> String {
-    let mut hasher = Sha1::new();
-    hasher.update(format!("blob {}\0", content.len()));
-    hasher.update(content);
-    hex::encode(hasher.finalize())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,14 +81,6 @@ mod tests {
             .unwrap();
         }
         tar.into_inner().unwrap().finish().unwrap()
-    }
-
-    #[test]
-    fn git_blob_shas_are_gits() {
-        assert_eq!(
-            git_blob_sha(b"hello\n"),
-            "ce013625030ba8dba906f756967f9e9ca394464a"
-        );
     }
 
     #[test]
