@@ -181,7 +181,8 @@ other way is the same check as a plain-shell step (`privatecrates_common::instal
 
 Other GitHub tokens (`gh auth token`, classic and fine-grained personal access tokens) are still accepted through
 `cargo:token-from-stdout` for compatibility, but documentation steers towards the credential provider, because those
-tokens are usually far broader than we need.
+tokens are usually far broader than we need. Such a token can use the registry once a crate owned by one of its
+repositories exists (§4.1); a repository's first publish goes through the credential provider.
 
 ### 3.2 CI on GitHub Actions
 
@@ -316,7 +317,7 @@ the unauthenticated `config.json` probe, `/login` and `/healthz` requires a toke
 
 | Method and path | Purpose | Permission |
 |---|---|---|
-| `GET /index/config.json` | Registry configuration | Unauthenticated: 401. Authenticated: caller can read at least one repository in the tenant. |
+| `GET /index/config.json` | Registry configuration | Unauthenticated: 401. Authenticated: caller can read at least one repository in the tenant other than the storage repository (below). |
 | `GET /index/{prefix}/{name}` | Sparse index file for one crate | read on the crate's owning repository |
 | `GET /api/v1/crates/{name}/{version}/download` | Download a `.crate` | read on the owning repository |
 | `PUT /api/v1/crates/new` | Publish | a bound OIDC token from the owning repository's allowed workflow; or, if the crate allows manual publishing, push on the owning repository |
@@ -346,7 +347,11 @@ WWW-Authenticate: Cargo login_url="https://acme.privatecrates.dev/login"
 `/login` is a static page explaining the credential provider, the `.cargo/config.toml` block and the CI action.
 
 Because the check is "can read at least one repository in the tenant", outside collaborators with access to a single
-repository can use that repository's crates and nothing else.
+repository can use that repository's crates and nothing else. Reading the storage repository never counts: only its
+admins should be able to (§6.3). Through the credential provider, any other repository the reader App sees counts.
+Other GitHub tokens (§3.1) cannot list those repositories, so for them only a repository that owns a crate counts: such
+a token works once a crate owned by one of its repositories exists, and the first publish from a repository that owns
+no crate yet goes through the credential provider.
 
 ### 4.2 Sparse index files
 
