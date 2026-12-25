@@ -30,6 +30,7 @@ use crate::{
     auth::{Caller, Resolver},
     crate_file::{self, Metadata},
     error::ApiError,
+    index_trust,
     routes::{self, TenantHost},
     tenant::{Tenant, index_path},
 };
@@ -113,23 +114,17 @@ impl Search {
         entries
     }
 
-    /// Reads a crate's index file and its latest version's metadata. `None` if every version is yanked.
+    /// Reads a crate's index file and its latest version's metadata. `None` if every version is yanked, or the file may
+    /// not be served (SPEC §10.3).
     async fn load(
         &self,
         state: &AppState,
         tenant: &Tenant,
         name: &str,
     ) -> Result<Option<Entry>, ApiError> {
-        let Some((index_sha, content)) = tenant
-            .file(&state.gh, &state.blobs, &index_path(name))
-            .await?
-        else {
+        let Some((index_sha, file)) = index_trust::served_index(state, tenant, name).await? else {
             return Ok(None);
         };
-        let text = std::str::from_utf8(&content)
-            .map_err(|_| ApiError::internal("an index file is not UTF-8"))?;
-        let file =
-            IndexFile::parse(text).map_err(|_| ApiError::internal("an index file is corrupt"))?;
         let Some((name, max_version)) = latest(&file) else {
             return Ok(None);
         };

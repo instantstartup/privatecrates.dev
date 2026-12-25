@@ -178,7 +178,7 @@ pub async fn publish(
     if new_owner.is_some() {
         check_name_clash(state, tenant, &name, &mut warnings).await?;
     }
-    check_dependencies(tenant, &resolver, &publisher, meta).await?;
+    check_dependencies(state, tenant, &resolver, &publisher, meta).await?;
 
     // This crate's versions one at a time; other crates go ahead in parallel. Only the commits below wait for the
     // whole registry: GitHub refuses two at once on the same branch.
@@ -621,6 +621,7 @@ async fn check_name_clash(
 }
 
 async fn check_dependencies(
+    state: &AppState,
     tenant: &Tenant,
     resolver: &Resolver<'_>,
     publisher: &Publisher,
@@ -661,11 +662,20 @@ async fn check_dependencies(
                     }
                 };
                 let owner = tenant.owner(&dep.name).ok_or_else(missing)?;
-                if tenant.file_sha(&index_path(&dep.name)).is_none() {
+                let path = index_path(&dep.name);
+                if tenant.file_sha(&path).is_none() {
                     return Err(missing());
                 }
                 if !resolver.can_read(caller, owner.repository_id).await? {
                     return Err(missing());
+                }
+                // Told only to a caller who can read it, as the index file itself would be.
+                if let Some((_, index_trust::Trust::Refused)) =
+                    index_trust::current_trust(state, tenant, &path).await?
+                {
+                    return Err(ApiError::IndexNotTrusted {
+                        name: dep.name.clone(),
+                    });
                 }
             }
         }

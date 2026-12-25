@@ -76,6 +76,7 @@ async fn an_index_file_edited_outside_the_registry_is_not_served() {
     let written = h.get(&path, Some(&reader)).await;
     assert_eq!(written.status(), 200);
     let written = written.text().await.unwrap();
+    assert_eq!(searched(&h, &reader).await, vec![name.to_owned()]);
 
     // Someone with push on the storage repository alone adds a version, its release and its line.
     let added = written.replace("0.1.0", "0.2.0");
@@ -104,6 +105,13 @@ async fn an_index_file_edited_outside_the_registry_is_not_served() {
             "{version}"
         );
     }
+    // Nor does it feed search, or stand as a dependency.
+    assert_eq!(searched(&h, &reader).await, Vec::<String>::new());
+    let dependent = Crate::new("story_tools", "0.1.0", "acme/story-engine").dep(name, "^0.1", None);
+    let token = h.publish_token("acme/story-engine", repo, "release.yml", &dependent);
+    let refused = h.publish(&dependent, &token).await;
+    assert_eq!(refused.status(), 409);
+    assert_eq!(error_code(refused).await, "registry::index_not_trusted");
 
     // Restoring what the registry wrote serves it again.
     h.fake.commit_file(
@@ -119,6 +127,32 @@ async fn an_index_file_edited_outside_the_registry_is_not_served() {
     assert_eq!(restored.text().await.unwrap(), written);
     let download = format!("/api/v1/crates/{name}/0.1.0/download");
     assert_eq!(h.get(&download, Some(&reader)).await.status(), 302);
+    // A download of a version already asked about reads nothing of the storage repository again.
+    h.fake.clear_calls();
+    assert_eq!(h.get(&download, Some(&reader)).await.status(), 302);
+    let reads = h.fake.calls();
+    assert!(
+        !reads
+            .iter()
+            .any(|c| c.contains("/git/") || c.contains("/releases")),
+        "{reads:?}"
+    );
+}
+
+/// The names `cargo search story_engine` finds among the registry's crates.
+async fn searched(h: &Harness, reader: &str) -> Vec<String> {
+    let found: serde_json::Value = h
+        .get("/api/v1/crates?q=story_engine&per_page=10", Some(reader))
+        .await
+        .json()
+        .await
+        .unwrap();
+    found["crates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str().map(str::to_owned))
+        .collect()
 }
 
 #[tokio::test]

@@ -64,11 +64,10 @@ impl FromRequestParts<Arc<AppState>> for TenantHost {
 
 /// A crate name and version from a URL, before either goes near a GitHub API path: anything else is not found, as an
 /// unknown crate is.
-fn well_formed(name: &str, version: &str) -> Result<(), ApiError> {
-    if CrateName::parse(name).is_err() || semver::Version::parse(version).is_err() {
-        return Err(ApiError::NotFound);
-    }
-    Ok(())
+fn well_formed(name: &str, version: &str) -> Result<CrateName, ApiError> {
+    let name = CrateName::parse(name).map_err(|_| ApiError::NotFound)?;
+    semver::Version::parse(version).map_err(|_| ApiError::NotFound)?;
+    Ok(name)
 }
 
 pub(crate) fn subscription_inactive(state: &AppState, tenant: &Tenant) -> ApiError {
@@ -319,7 +318,7 @@ pub async fn download(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let caller = caller(&state, &tenant, &headers).await?;
-    well_formed(&name, &version)?;
+    let crate_name = well_formed(&name, &version)?;
     let owner = tenant.owner(&name).ok_or(ApiError::NotFound)?;
     if !resolver(&state, &tenant)
         .can_read(&caller, owner.repository_id)
@@ -328,7 +327,6 @@ pub async fn download(
         return Err(ApiError::NotFound);
     }
     // Only a version the registry wrote into the index is handed out, whatever releases the repository holds.
-    let crate_name = CrateName::parse(&name).map_err(|_| ApiError::NotFound)?;
     if !index_trust::lists_version(&state, &tenant, &crate_name, &version).await? {
         return Err(ApiError::NotFound);
     }

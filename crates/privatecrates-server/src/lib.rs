@@ -126,7 +126,7 @@ pub struct AppState {
     /// Signed download URLs, with when each stops working (Unix seconds), by storage repository and release tag.
     pub download_urls: moka::future::Cache<(u64, String), (String, u64)>,
     /// Which index blobs may be served (SPEC §10.3).
-    pub(crate) index_trust: index_trust::TrustCache,
+    pub(crate) index_trust: index_trust::IndexTrust,
     pub publish_limiter: PublishLimiter,
     /// One lock per crate, by storage repository and crate name: a crate's versions publish one at a time, while
     /// different crates publish in parallel.
@@ -183,7 +183,7 @@ impl AppState {
                 .time_to_live(routes::DOWNLOAD_URL_TTL)
                 .expire_after(routes::DownloadUrlExpiry)
                 .build(),
-            index_trust: index_trust::trust_cache(),
+            index_trust: index_trust::IndexTrust::default(),
             publish_limiter: PublishLimiter::new(config.publish_rate_per_minute),
             crate_locks: moka::future::Cache::builder()
                 .max_capacity(100_000)

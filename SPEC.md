@@ -846,12 +846,13 @@ Threats this design has to survive, and how:
 - **Append-only index:** the service only ever appends lines or flips `yanked`. It refuses to rewrite a line any
   other way, even when asked by an administrator's edit arriving via `push`: such an edit is reported, not trusted.
   Before each index commit the service records the new file's git blob sha (`index_blobs`, §10.1), and it serves an
-  index file, answers a download from it, and publishes or yanks on top of it only when its current blob is one it
-  recorded. A blob from before that record is judged once, the first time it is read: it is vouched for when the
-  newest commit that touched the file is the storage App's, verified by GitHub, and holds that very blob; otherwise
-  it is refused. A refused index file answers `registry::index_not_trusted` (409) until an admin restores the file
-  to the registry's last commit of it; there is no fallback to an older version. A GitHub error while judging is
-  the answer, and nothing is recorded, so the next read judges again.
+  index file, answers a download from it, lists it in search, takes it as a dependency, and publishes or yanks on
+  top of it only when its current blob is one it recorded. A blob from before that record is judged once, the first
+  time it is read: it is vouched for when the newest commit that touched the file is the storage App's, verified by
+  GitHub, and holds that very blob; otherwise it is refused. A refused index file answers
+  `registry::index_not_trusted` (409) until an admin restores the file to the registry's last commit of it; there
+  is no fallback to an older version. A GitHub error while judging is the answer, and nothing is recorded, so the
+  next read judges again.
 - **Every write is a commit** in the customer's storage repository, made through the API by the storage App (so
   GitHub marks it verified), with the publisher's GitHub login in the commit message and the release notes.
 - **Open-source verifier** (`privatecrates-verify`), which customers run in their own CI on every push to the storage
