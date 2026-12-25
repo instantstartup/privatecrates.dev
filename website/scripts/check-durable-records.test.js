@@ -50,9 +50,10 @@ for (const [name, files, tables] of cases)
 		assert.deepEqual([...standingTables(files.map(([n, text]) => ({ name: n, text })))].sort(), tables);
 	});
 
-test('the server migrations leave the two durable tables standing', () => {
+test('the server migrations leave the three durable tables standing', () => {
 	assert.deepEqual([...standingTables(readMigrations(MIGRATIONS))].sort(), [
 		'provenance_verdicts',
+		'slug_holders',
 		'terms_acceptances'
 	]);
 });
@@ -102,7 +103,11 @@ for (const [name, spec] of withoutTable) {
 	});
 }
 
-test('SPEC.md lists the two durable tables', () => {
+test('SPEC.md lists the three durable tables', () => {
 	const spec = readFileSync(new URL('../../SPEC.md', import.meta.url), 'utf8');
-	assert.deepEqual([...specTables(spec)].sort(), ['provenance_verdicts', 'terms_acceptances']);
+	assert.deepEqual([...specTables(spec)].sort(), [
+		'provenance_verdicts',
+		'slug_holders',
+		'terms_acceptances'
+	]);
 });

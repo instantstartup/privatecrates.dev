@@ -1,14 +1,15 @@
 //! Our own records (docs/preview.md §2): which organisation admin accepted which version of the terms, and when;
-//! and fingerprints of provenance the compliance dashboard has verified.
+//! fingerprints of provenance the compliance dashboard has verified; and which organisation holds each registry name.
 //!
 //! Everything else PrivateCrates knows comes from GitHub or Stripe. Acceptances are the exception: they are our
 //! evidence, so they are kept in our own Postgres rather than in the customer's storage repository, which the
-//! customer can delete or stop us reading.
+//! customer can delete or stop us reading. So are the slug holders: a storage repository's settings say which registry
+//! name its organisation wants, and only this record says which organisation has it.
 //!
 //! The acceptances are append-only: nothing here updates or deletes one. The first acceptance of a version by an
 //! organisation is kept, and a later one is a no-op.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use apollo_errors::Error;
 use async_trait::async_trait;
@@ -31,6 +32,10 @@ pub enum RecordsError {
     #[error("migrating the database failed: {error}")]
     #[diagnostic(code(records::migrate))]
     Migrate { error: sqlx::migrate::MigrateError },
+    /// Names neither the slug nor the organisation: the log must carry neither.
+    #[error("a registry name is already held by another organisation")]
+    #[diagnostic(code(records::slug_held))]
+    SlugHeld,
 }
 
 impl From<sqlx::Error> for RecordsError {
@@ -87,6 +92,13 @@ pub struct Accepted {
     pub statement: String,
 }
 
+/// An organisation now holds `slug`, in place of any registry name it held before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HolderChange {
+    pub slug: String,
+    pub org_id: u64,
+}
+
 /// The words an admin accepts, recorded with the acceptance.
 pub fn statement(version: &str, org_login: &str) -> String {
     format!("I have read and accept the PrivateCrates terms ({version}) on behalf of {org_login}")
@@ -115,6 +127,13 @@ pub trait Records: Send + Sync {
 
     /// Notes that the provenance this fingerprint stands for verified.
     async fn record_provenance_verified(&self, fingerprint: &[u8; 32]) -> Result<(), RecordsError>;
+
+    /// Which organisation holds each registry name: slug → GitHub organisation ID.
+    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError>;
+
+    /// Applies `changes` in order, all or none: each organisation's earlier row goes and its new one is added. A slug
+    /// another organisation holds is refused with [`RecordsError::SlugHeld`], and nothing is changed.
+    async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError>;
 }
 
 /// Postgres (`DATABASE_URL`).
@@ -207,6 +226,42 @@ impl Records for Postgres {
         .await?;
         Ok(())
     }
+
+    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError> {
+        let rows = sqlx::query("select slug, org_id from slug_holders")
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("slug")?,
+                    row.try_get::<i64, _>("org_id")?.cast_unsigned(),
+                ))
+            })
+            .collect()
+    }
+
+    async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError> {
+        let mut transaction = self.pool.begin().await?;
+        for change in changes {
+            sqlx::query("delete from slug_holders where org_id = $1")
+                .bind(change.org_id.cast_signed())
+                .execute(&mut *transaction)
+                .await?;
+            sqlx::query("insert into slug_holders (slug, org_id) values ($1, $2)")
+                .bind(&change.slug)
+                .bind(change.org_id.cast_signed())
+                .execute(&mut *transaction)
+                .await
+                .map_err(|error| match error.as_database_error() {
+                    Some(e) if e.is_unique_violation() => RecordsError::SlugHeld,
+                    _ => error.into(),
+                })?;
+        }
+        // Dropped uncommitted on any error above, which rolls every change back.
+        transaction.commit().await?;
+        Ok(())
+    }
 }
 
 /// In memory, for tests and local development without `DATABASE_URL`. Lost at every restart.
@@ -214,6 +269,7 @@ impl Records for Postgres {
 pub struct Memory {
     rows: Mutex<Vec<Accepted>>,
     verified: Mutex<std::collections::HashSet<[u8; 32]>>,
+    holders: Mutex<HashMap<String, u64>>,
 }
 
 #[async_trait]
@@ -263,6 +319,25 @@ impl Records for Memory {
 
     async fn record_provenance_verified(&self, fingerprint: &[u8; 32]) -> Result<(), RecordsError> {
         self.verified.lock().await.insert(*fingerprint);
+        Ok(())
+    }
+
+    async fn slug_holders(&self) -> Result<HashMap<String, u64>, RecordsError> {
+        Ok(self.holders.lock().await.clone())
+    }
+
+    async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError> {
+        let mut holders = self.holders.lock().await;
+        // Changed on a copy, kept only when every change applies, as the database's transaction does.
+        let mut changed = holders.clone();
+        for change in changes {
+            changed.retain(|_, org_id| *org_id != change.org_id);
+            if changed.contains_key(&change.slug) {
+                return Err(RecordsError::SlugHeld);
+            }
+            changed.insert(change.slug.clone(), change.org_id);
+        }
+        *holders = changed;
         Ok(())
     }
 }
@@ -327,5 +402,54 @@ mod tests {
         assert!(logged.starts_with("the database failed: "), "{logged}");
         assert_eq!(logged.matches("cause-text").count(), 1, "{logged}");
         assert!(std::error::Error::source(&e).is_none());
+    }
+
+    fn hold(slug: &str, org_id: u64) -> HolderChange {
+        HolderChange {
+            slug: slug.into(),
+            org_id,
+        }
+    }
+
+    fn holders(pairs: &[(&str, u64)]) -> HashMap<String, u64> {
+        pairs.iter().map(|&(s, o)| (s.to_owned(), o)).collect()
+    }
+
+    #[tokio::test]
+    async fn slug_holders_are_set_moved_and_never_shared() {
+        let records = Memory::default();
+        assert_eq!(records.slug_holders().await.unwrap(), holders(&[]));
+
+        records
+            .set_slug_holders(&[hold("acme", 1), hold("globex", 2)])
+            .await
+            .unwrap();
+        assert_eq!(
+            records.slug_holders().await.unwrap(),
+            holders(&[("acme", 1), ("globex", 2)])
+        );
+
+        // An organisation's row moves: its old slug is free for another in the same change.
+        records
+            .set_slug_holders(&[hold("acme-2", 1), hold("acme", 3)])
+            .await
+            .unwrap();
+        assert_eq!(
+            records.slug_holders().await.unwrap(),
+            holders(&[("acme-2", 1), ("globex", 2), ("acme", 3)])
+        );
+
+        // A slug another organisation holds is refused, and the changes before it in the batch are not kept.
+        let refused = records
+            .set_slug_holders(&[hold("initech", 4), hold("globex", 1)])
+            .await;
+        assert!(
+            matches!(refused, Err(RecordsError::SlugHeld)),
+            "{refused:?}"
+        );
+        assert_eq!(
+            records.slug_holders().await.unwrap(),
+            holders(&[("acme-2", 1), ("globex", 2), ("acme", 3)])
+        );
     }
 }

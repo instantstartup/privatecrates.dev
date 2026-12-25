@@ -840,7 +840,7 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
 #[tokio::test]
 async fn onboarding_names_settings_that_made_no_registry() {
     let h = Harness::start().await;
-    // Two organisations claim one free name at once, so neither is served.
+    // Two organisations claim one free name at once: the first installation, globex's, is served it.
     let globex = h.fake.add_org_without_apps("globex");
     let initech = h.fake.add_org_without_apps("initech");
     for org in [&globex, &initech] {
@@ -853,25 +853,34 @@ async fn onboarding_names_settings_that_made_no_registry() {
         h.fake.install_app(org, STORAGE_APP_ID);
     }
     let token = h.fake.add_user("alice", "ghu_", &[]);
-    h.fake.add_member(&token, &globex, "admin");
+    h.fake.add_member(&token, &initech, "admin");
     let session = h.sign_in(&token).await;
-    let warning = "The registry shared named in privatecrates.toml couldn't be set up. Choose another registry \
-                   name with a pull request to globex/crates-store, or write to support@privatecrates.dev to keep \
-                   this one.";
-    // Reloading changes nothing: each load says what to do.
-    for _ in 0..2 {
-        let doc: Value = h
-            .api_get("/api/orgs/globex/onboarding", &session)
-            .await
-            .json()
-            .await
-            .unwrap();
-        let step = &doc["steps"][3];
-        assert_eq!(step["id"], "settings");
-        assert_eq!(step["status"], "todo");
-        assert_eq!(step["warning"], warning);
+    let taken = "The registry name shared in privatecrates.toml is already taken. Choose another with a pull \
+                 request to initech/crates-store.";
+    // Once globex is gone the name stays recorded as its, so it is served to nobody.
+    let unset = "The registry shared named in privatecrates.toml couldn't be set up. Choose another registry \
+                 name with a pull request to initech/crates-store, or write to support@privatecrates.dev to keep \
+                 this one.";
+    for (warning, served) in [(taken, Some(globex.id)), (unset, None)] {
+        if served.is_none() {
+            h.fake.uninstall_app(&globex, STORAGE_APP_ID);
+        }
+        // Reloading changes nothing: each load says what to do.
+        for _ in 0..2 {
+            let doc: Value = h
+                .api_get("/api/orgs/initech/onboarding", &session)
+                .await
+                .json()
+                .await
+                .unwrap();
+            let step = &doc["steps"][3];
+            assert_eq!(step["id"], "settings");
+            assert_eq!(step["status"], "todo");
+            assert_eq!(step["warning"], warning);
+        }
+        let tenant = h.state.tenants.get("shared").unwrap();
+        assert_eq!(tenant.map(|t| t.org_id), served);
     }
-    assert!(h.state.tenants.get("shared").unwrap().is_none());
 }
 
 #[tokio::test]

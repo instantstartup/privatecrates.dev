@@ -1,8 +1,9 @@
 //! Tenants and their storage repositories (SPEC §2.1, §5).
 //!
-//! There is no database. Tenants come from our Apps' installations; each tenant's settings, owners and index come
-//! from its storage repository. The repository's tree is refreshed with conditional requests, and blobs are cached
-//! by repository and sha forever, because a git blob sha names its content.
+//! Tenants come from our Apps' installations; each tenant's settings, owners and index come from its storage
+//! repository, and which organisation has each registry name from our records (see `slugs`). The repository's tree is
+//! refreshed with conditional requests, and blobs are cached by repository and sha forever, because a git blob sha
+//! names its content.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -18,10 +19,14 @@ use serde::Deserialize;
 use tokio::sync::{Mutex, watch};
 
 use crate::github::{AppKind, Conditional, GitHub, GitHubError, Repo};
+use crate::records::{Records, RecordsError};
+
+mod slugs;
 pub use privatecrates_common::storage::{
     OWNERS_DIR, Owner, RepositorySettings, SETTINGS_PATH, index_path, manual_publish_allowed,
     owner_name, owner_path,
 };
+use slugs::{Assigned, Claimant};
 
 /// Subdomains of the base domain that are never tenants (docs/website-api.md).
 pub const RESERVED_SLUGS: &[&str] = &[
@@ -169,6 +174,21 @@ pub enum TenantError {
     },
 }
 
+impl TenantError {
+    /// Whether GitHub could not be read, which passes, rather than the organisation's own configuration being wrong,
+    /// which stays until the organisation changes it.
+    fn is_passing(&self) -> bool {
+        match self {
+            Self::GitHub { .. } | Self::Refresh { .. } => true,
+            Self::StorageRepositories { .. }
+            | Self::NoSettings
+            | Self::Invalid { .. }
+            | Self::NotUtf8 { .. }
+            | Self::InvalidSettings { .. } => false,
+        }
+    }
+}
+
 /// Why a storage repository's tree could not be read again. A file that doesn't parse is never one: a bad owners
 /// file is skipped, and settings are read only when a tenant is loaded.
 #[derive(Debug, Error, Diagnostic)]
@@ -290,6 +310,19 @@ impl Tenant {
             .expect("snapshot lock")
             .owners
             .get(&name.to_ascii_lowercase())
+            .cloned()
+    }
+
+    /// The published crate whose name Cargo takes for `name`'s: the same once ASCII case is ignored and `-` and `_`
+    /// are taken for one another. Answers its name as its owners file has it.
+    pub fn owner_of_same_crate(&self, name: &str) -> Option<String> {
+        let folded = fold_crate_name(name);
+        self.snapshot
+            .read()
+            .expect("snapshot lock")
+            .owners
+            .keys()
+            .find(|existing| fold_crate_name(existing) == folded)
             .cloned()
     }
 
@@ -464,6 +497,11 @@ impl Tenant {
     }
 }
 
+/// A crate name as Cargo compares names: ASCII lowercase, with `-` and `_` alike.
+fn fold_crate_name(name: &str) -> String {
+    name.to_ascii_lowercase().replace('-', "_")
+}
+
 async fn blob(
     tenant: &Tenant,
     gh: &GitHub,
@@ -496,13 +534,33 @@ pub enum NotDiscovered {
     Failed,
 }
 
-impl From<&GitHubError> for NotDiscovered {
-    fn from(error: &GitHubError) -> Self {
+impl From<&DiscoveryError> for NotDiscovered {
+    fn from(error: &DiscoveryError) -> Self {
         match error {
-            GitHubError::AppRefused { app } => NotDiscovered::Refused(*app),
+            DiscoveryError::GitHub {
+                source: GitHubError::AppRefused { app },
+            } => NotDiscovered::Refused(*app),
             _ => NotDiscovered::Failed,
         }
     }
+}
+
+/// Why a discovery failed as a whole. An organisation whose own load fails is no failure of discovery.
+#[derive(Debug, Error, Diagnostic)]
+pub enum DiscoveryError {
+    #[error("a call to GitHub failed")]
+    #[diagnostic(code(tenant::github))]
+    GitHub {
+        #[from]
+        source: GitHubError,
+    },
+    /// Without the recorded holders no slug can be given to anyone, so nothing is decided.
+    #[error("reading or recording which organisation holds each registry name failed")]
+    #[diagnostic(code(tenant::slug_holders))]
+    Records {
+        #[from]
+        source: RecordsError,
+    },
 }
 
 /// What a successful [`Tenants::discover`] found.
@@ -510,6 +568,8 @@ impl From<&GitHubError> for NotDiscovered {
 pub struct Discovered {
     /// How many tenants it found.
     pub tenants: usize,
+    /// How many registry names are recorded as held once it ended.
+    pub slug_holders: usize,
     /// Whether tenants became known with it: no discovery had succeeded before.
     pub first: bool,
 }
@@ -521,6 +581,9 @@ pub struct Tenants {
     by_slug: watch::Sender<Result<HashMap<String, Arc<Tenant>>, NotDiscovered>>,
     /// How many [`Tenants::first_discovery`] calls are waiting now.
     waiting: watch::Sender<usize>,
+    /// Held by a discovery from its start to its recorded outcome: each one starts from the outcome of the one
+    /// before, and none records over a later one.
+    discovering: Mutex<()>,
 }
 
 impl Default for Tenants {
@@ -528,6 +591,7 @@ impl Default for Tenants {
         Self {
             by_slug: watch::Sender::new(Err(NotDiscovered::Discovering)),
             waiting: watch::Sender::new(0),
+            discovering: Mutex::new(()),
         }
     }
 }
@@ -597,18 +661,27 @@ impl Tenants {
         self.waiting.subscribe()
     }
 
-    /// Rebuilds the tenant list from our Apps' installations and records the outcome: a failure keeps the last
-    /// known tenants, or before any success records why they are unknown.
+    /// Rebuilds the tenant list from our Apps' installations and the slug holders in `records`, and records the
+    /// outcome: a failure keeps the last known tenants, or before any success records why they are unknown. Waits
+    /// for a discovery already running to end first.
     pub async fn discover(
         &self,
         gh: &GitHub,
         blobs: &BlobCache,
-    ) -> Result<Discovered, GitHubError> {
-        match self.find(gh, blobs).await {
-            Ok(found) => {
-                let tenants = found.len();
-                let first = self.record(Ok(found));
-                Ok(Discovered { tenants, first })
+        records: &dyn Records,
+    ) -> Result<Discovered, DiscoveryError> {
+        let _one_at_a_time = self.discovering.lock().await;
+        match self.assign(gh, blobs, records).await {
+            Ok(Assigned {
+                served, holders, ..
+            }) => {
+                let tenants = served.len();
+                let first = self.record(Ok(served));
+                Ok(Discovered {
+                    tenants,
+                    slug_holders: holders,
+                    first,
+                })
             }
             Err(error) => {
                 self.record(Err(&error));
@@ -617,9 +690,25 @@ impl Tenants {
         }
     }
 
+    /// Finds the tenants and which one serves each slug, recording the holders that change before any is served.
+    async fn assign(
+        &self,
+        gh: &GitHub,
+        blobs: &BlobCache,
+        records: &dyn Records,
+    ) -> Result<Assigned, DiscoveryError> {
+        let holders = records.slug_holders().await?;
+        let claimants = self.find(gh, blobs).await?;
+        let assigned = slugs::assign_slugs(&holders, claimants);
+        if !assigned.changes.is_empty() {
+            records.set_slug_holders(&assigned.changes).await?;
+        }
+        Ok(assigned)
+    }
+
     /// Records a discovery's outcome, and answers whether tenants became known with it. A failure after a success
     /// leaves the last known tenants serving.
-    fn record(&self, outcome: Result<HashMap<String, Arc<Tenant>>, &GitHubError>) -> bool {
+    fn record(&self, outcome: Result<HashMap<String, Arc<Tenant>>, &DiscoveryError>) -> bool {
         let mut first = false;
         // Only a change wakes a waiter, so a failure after a success wakes none.
         self.by_slug.send_if_modified(|slot| {
@@ -641,23 +730,22 @@ impl Tenants {
         first
     }
 
-    /// The tenants our Apps' installations make. An organisation is a tenant when it has installed both Apps, the
-    /// storage App on exactly one repository with a valid settings file.
-    async fn find(
-        &self,
-        gh: &GitHub,
-        blobs: &BlobCache,
-    ) -> Result<HashMap<String, Arc<Tenant>>, GitHubError> {
+    /// The tenants our Apps' installations make, each claiming the slug its settings name. An organisation is a tenant
+    /// when it has installed both Apps, the storage App on exactly one repository with a valid settings file; one
+    /// whose load fails stays the tenant it was at the last discovery, if it was one.
+    async fn find(&self, gh: &GitHub, blobs: &BlobCache) -> Result<Vec<Claimant>, GitHubError> {
         let readers: HashMap<u64, u64> = gh
             .installations(AppKind::Reader)
             .await?
             .into_iter()
+            .filter(|i| i.suspended_at.is_none())
             .map(|i| (i.account.id, i.id))
             .collect();
         let candidates: Vec<_> = gh
             .installations(AppKind::Storage)
             .await?
             .into_iter()
+            .filter(|i| i.suspended_at.is_none())
             .filter_map(|storage| Some((*readers.get(&storage.account.id)?, storage)))
             .collect();
         // Before the first discovery there is no earlier tenant to reuse.
@@ -672,9 +760,16 @@ impl Tenants {
                     .find(|t| t.org_id == storage.account.id)
                     .cloned();
                 async move {
-                    let result =
-                        load(gh, blobs, reader, storage.id, &storage.account, existing).await;
-                    (storage, result)
+                    let result = load(
+                        gh,
+                        blobs,
+                        reader,
+                        storage.id,
+                        &storage.account,
+                        existing.clone(),
+                    )
+                    .await;
+                    (storage, existing, result)
                 }
             })
             .collect();
@@ -682,16 +777,35 @@ impl Tenants {
             .buffer_unordered(TENANT_CONCURRENCY)
             .collect()
             .await;
-        let mut tenants = Vec::new();
-        for (storage, result) in loaded {
-            match result {
-                Ok(tenant) => tenants.push(tenant),
-                Err(e) => {
-                    log::warn!(org_id = storage.account.id, error:% = crate::log_chain::LogChain(&e); "organisation is not a working tenant");
+        let mut claimants = Vec::new();
+        for (storage, existing, result) in loaded {
+            let error = match result {
+                Ok(tenant) => {
+                    claimants.push(Claimant {
+                        tenant,
+                        installed_at: storage.created_at,
+                    });
+                    continue;
+                }
+                Err(e) => e,
+            };
+            // When GitHub can't be read for a moment, the organisation keeps serving what it served, as long as GitHub
+            // still lists the same installation. A configuration error (its settings, or its storage App on other than
+            // one repository) stops it being served until it is fixed: its last settings no longer decide anything.
+            match existing.filter(|t| t.storage_installation == storage.id && error.is_passing()) {
+                Some(tenant) => {
+                    log::warn!(org_id = storage.account.id, error:% = crate::log_chain::LogChain(&error); "organisation's load failed; it keeps serving its last known state");
+                    claimants.push(Claimant {
+                        tenant,
+                        installed_at: storage.created_at,
+                    });
+                }
+                None => {
+                    log::warn!(org_id = storage.account.id, error:% = crate::log_chain::LogChain(&error); "organisation is not a working tenant");
                 }
             }
         }
-        Ok(assign_slugs(&earlier, tenants))
+        Ok(claimants)
     }
 
     /// Adds a tenant, making tenants known if they were not.
@@ -706,36 +820,6 @@ impl Tenants {
             }
         });
     }
-}
-
-/// Which tenant serves each slug when several organisations' settings name it: the organisation already serving it
-/// keeps it, and when none was, none of them is served.
-fn assign_slugs(
-    earlier: &[Arc<Tenant>],
-    tenants: Vec<Arc<Tenant>>,
-) -> HashMap<String, Arc<Tenant>> {
-    let mut claims: HashMap<String, Vec<Arc<Tenant>>> = HashMap::new();
-    for tenant in tenants {
-        claims.entry(tenant.slug.clone()).or_default().push(tenant);
-    }
-    let mut found = HashMap::new();
-    for (slug, mut claimants) in claims {
-        let serving = if claimants.len() == 1 {
-            claimants.pop()
-        } else {
-            let holder = earlier.iter().find(|t| t.slug == slug).map(|t| t.org_id);
-            holder
-                .and_then(|org_id| claimants.iter().position(|t| t.org_id == org_id))
-                .map(|i| claimants.swap_remove(i))
-        };
-        for refused in &claimants {
-            log::error!(org_id = refused.org_id, serving_org_id:? = serving.as_ref().map(|t| t.org_id); "organisation's slug is claimed by another; not serving it");
-        }
-        if let Some(tenant) = serving {
-            found.insert(slug, tenant);
-        }
-    }
-    found
 }
 
 async fn load(
@@ -944,31 +1028,42 @@ pub(crate) mod tests {
         }
     }
 
-    /// The four outcomes that matter: a success finding one tenant, a refusal of either App, and any other failure.
-    fn outcome(i: usize) -> Option<GitHubError> {
+    /// How many outcomes [`outcome`] tells apart.
+    const OUTCOMES: usize = 5;
+
+    /// The outcomes that matter: a success finding one tenant, a refusal of either App, any other GitHub failure,
+    /// and a failure of the records.
+    fn outcome(i: usize) -> Option<DiscoveryError> {
         match i {
             0 => None,
-            1 => Some(GitHubError::AppRefused {
-                app: AppKind::Reader,
-            }),
-            2 => Some(GitHubError::AppRefused {
-                app: AppKind::Storage,
-            }),
-            _ => Some(GitHubError::NotFound),
+            1 => Some(
+                GitHubError::AppRefused {
+                    app: AppKind::Reader,
+                }
+                .into(),
+            ),
+            2 => Some(
+                GitHubError::AppRefused {
+                    app: AppKind::Storage,
+                }
+                .into(),
+            ),
+            3 => Some(GitHubError::NotFound.into()),
+            _ => Some(RecordsError::SlugHeld.into()),
         }
     }
 
-    /// Every sequence of up to four discoveries, each of the four outcomes.
+    /// Every sequence of up to four discoveries, each of the outcomes.
     #[test]
     fn discovery_state_after_every_sequence_of_outcomes() {
         for len in 0..=4u32 {
-            for sequence in 0..4usize.pow(len) {
+            for sequence in 0..OUTCOMES.pow(len) {
                 let tenants = Tenants::default();
                 let mut succeeded = false;
                 let mut rest = sequence;
                 for _ in 0..len {
-                    let error = outcome(rest % 4);
-                    rest /= 4;
+                    let error = outcome(rest % OUTCOMES);
+                    rest /= OUTCOMES;
                     let first = tenants.record(match &error {
                         None => Ok(HashMap::from([(
                             "acme".to_owned(),
@@ -981,9 +1076,12 @@ pub(crate) mod tests {
                     succeeded |= error.is_none();
                     let expected = match (succeeded, &error) {
                         (true, _) => Ok(()),
-                        (false, Some(GitHubError::AppRefused { app })) => {
-                            Err(NotDiscovered::Refused(*app))
-                        }
+                        (
+                            false,
+                            Some(DiscoveryError::GitHub {
+                                source: GitHubError::AppRefused { app },
+                            }),
+                        ) => Err(NotDiscovered::Refused(*app)),
                         (false, _) => Err(NotDiscovered::Failed),
                     };
                     assert_eq!(tenants.status(), expected, "{context}");
@@ -1039,7 +1137,8 @@ pub(crate) mod tests {
         tokio::time::advance(Duration::from_secs(1)).await;
         tenants.record(Err(&GitHubError::AppRefused {
             app: AppKind::Reader,
-        }));
+        }
+        .into()));
         assert_eq!(waiter.await.unwrap(), Duration::from_secs(1));
         assert_eq!(
             tenants.status(),
@@ -1074,68 +1173,12 @@ pub(crate) mod tests {
     #[tokio::test(start_paused = true)]
     async fn first_discovery_does_not_wait_once_known() {
         let tenants = Tenants::default();
-        for outcome in [Ok(found_acme()), Err(&GitHubError::NotFound)] {
+        let failed = DiscoveryError::from(GitHubError::NotFound);
+        for outcome in [Ok(found_acme()), Err(&failed)] {
             tenants.record(outcome);
             let began = tokio::time::Instant::now();
             tenants.first_discovery(WAIT).await;
             assert_eq!(began.elapsed(), Duration::ZERO);
-        }
-    }
-
-    #[test]
-    fn a_slug_stays_with_the_organisation_already_serving_it() {
-        let org = |org_id: u64, slug: &str| {
-            Arc::new(Tenant {
-                org_id,
-                ..tenant(slug)
-            })
-        };
-        for (case, earlier, loaded, served) in [
-            ("one claim", vec![], vec![org(1, "a")], vec![("a", 1)]),
-            (
-                "the holder keeps its slug",
-                vec![org(1, "a")],
-                vec![org(1, "a"), org(2, "a")],
-                vec![("a", 1)],
-            ),
-            (
-                "the holder keeps its slug, listed second",
-                vec![org(1, "a")],
-                vec![org(2, "a"), org(1, "a")],
-                vec![("a", 1)],
-            ),
-            (
-                "the holder keeps its slug against two",
-                vec![org(1, "a")],
-                vec![org(2, "a"), org(1, "a"), org(3, "a")],
-                vec![("a", 1)],
-            ),
-            (
-                "newcomers on one free slug",
-                vec![],
-                vec![org(2, "a"), org(3, "a")],
-                vec![],
-            ),
-            (
-                "three newcomers on one free slug",
-                vec![org(1, "b")],
-                vec![org(1, "b"), org(2, "a"), org(3, "a"), org(4, "a")],
-                vec![("b", 1)],
-            ),
-            (
-                "a slug its holder gave up",
-                vec![org(1, "a")],
-                vec![org(1, "b"), org(2, "a")],
-                vec![("a", 2), ("b", 1)],
-            ),
-        ] {
-            let found: BTreeMap<String, u64> = assign_slugs(&earlier, loaded)
-                .into_iter()
-                .map(|(slug, t)| (slug, t.org_id))
-                .collect();
-            let served: BTreeMap<String, u64> =
-                served.into_iter().map(|(s, o)| (s.to_owned(), o)).collect();
-            assert_eq!(found, served, "{case}");
         }
     }
 
@@ -1163,6 +1206,25 @@ pub(crate) mod tests {
         .await;
         assert_eq!(t.owner("A").unwrap().repository_id, 5);
         assert_eq!(t.file_sha("owners/a.toml").as_deref(), Some("s1"));
+    }
+
+    #[tokio::test]
+    async fn the_same_crate_is_found_whatever_its_dashes_and_case() {
+        let t = tenant("acme");
+        let blobs = blob_cache();
+        let owner = Bytes::from_static(b"repository_id = 5\nrepository = \"acme/a\"\n");
+        t.record_write(&blobs, "owners/foo-bar_baz.toml", "s1".into(), owner)
+            .await;
+        for (name, same) in [
+            ("foo_bar-baz", Some("foo-bar_baz")),
+            ("foo_bar_baz", Some("foo-bar_baz")),
+            ("Foo-Bar-Baz", Some("foo-bar_baz")),
+            ("foo-bar_baz", Some("foo-bar_baz")),
+            ("foo-barbaz", None),
+            ("foo-bar_baz2", None),
+        ] {
+            assert_eq!(t.owner_of_same_crate(name).as_deref(), same, "{name}");
+        }
     }
 
     #[tokio::test]

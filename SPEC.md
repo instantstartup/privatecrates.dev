@@ -60,11 +60,20 @@ A tenant is one GitHub organisation that has installed both of our GitHub Apps (
 own hostname, `{slug}.privatecrates.dev`. The slug is chosen at sign-up and recorded in the
 tenant's storage repository (§5), not keyed to the organisation login, so an organisation rename breaks nothing.
 
-The set of tenants is derived at start-up and kept current by webhooks (§7). There is no tenant database:
-- `GET /app/installations` for each App gives the organisations that have installed it; a tenant needs both;
+The set of tenants is derived at start-up and kept current by webhooks (§7). There is no tenant database beyond
+which organisation holds each slug (§10.1):
+- `GET /app/installations` for each App gives the organisations that have installed it; a tenant needs both, neither
+  suspended;
 - the storage App is installed on exactly one repository in the organisation, which is therefore the storage
   repository (an installation on more than one repository is a configuration error, reported and not served);
 - `privatecrates.toml` in that repository gives the slug.
+
+A name, once served, stays with its organisation: no other organisation whose settings name it is served under it,
+across restarts and while the holder's repository can't be read. A name nobody holds goes to the organisation that
+installed the storage App first, and an organisation gives up its name only by naming another that it then gets.
+An organisation whose storage repository GitHub can't read for a moment keeps serving what it last served; one whose
+`privatecrates.toml` is missing or invalid, or whose storage App covers other than one repository, is not served until
+it fixes that, and its name stays held for it meanwhile.
 
 ### 2.2 Pricing and billing
 
@@ -499,6 +508,8 @@ Each crate has one, recorded in `owners/{name}.toml` at its first publish. It is
 and transfers inside the organisation do not break it.
 
 **First publish.** There is no owners file yet, so:
+- the name may not equal an existing crate's once `-` and `_` are taken alike, as Cargo takes them
+  (`publish::name_taken`, naming the existing crate);
 - `package.repository` in the crate's metadata must point at a repository in the tenant's organisation;
 - the bound OIDC token's `repository_id` must be that repository;
 - the service creates `owners/{name}.toml` with that repository and the token's workflow file as the only entry in
@@ -738,6 +749,7 @@ write to each tenant's storage repository, through the storage App.
 |---|---|---|---|
 | `terms_acceptances` | who accepted which version of the terms for which GitHub organisation, and when | yes: GitHub logins and IDs | it is our evidence of the acceptance, and the customer can delete their repository |
 | `provenance_verdicts` | a SHA-256 fingerprint of each version whose provenance was verified, so it is checked once per version | no: the fingerprint names no crate | a verdict found in a repository we write to would vouch for nothing |
+| `slug_holders` | which GitHub organisation holds each registry name, and since when | yes: a GitHub account ID, a person's own for a personal account | the settings in a repository are what its organisation asks for; which organisation has a name can't depend on what another organisation's repository says |
 
 This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`
 mirrors it for the website, and `website/scripts/check-durable-records.js` (run by `pnpm lint`) fails unless this

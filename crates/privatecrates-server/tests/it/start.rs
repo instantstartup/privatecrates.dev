@@ -15,7 +15,7 @@ use privatecrates_common::{
 use privatecrates_server::{
     config::Config,
     github::{AppKind, GitHubError},
-    tenant::NotDiscovered,
+    tenant::{DiscoveryError, NotDiscovered},
 };
 use privatecrates_testkit::{FakeGitHub, READER_APP_ID, STORAGE_APP_ID};
 use serde_json::json;
@@ -213,7 +213,7 @@ fn website() -> tempfile::TempDir {
 async fn start(
     site: &tempfile::TempDir,
     prepare: impl FnOnce(&FakeGitHub, &mut Config),
-) -> (Harness, Result<(), GitHubError>) {
+) -> (Harness, Result<(), DiscoveryError>) {
     let dir = site.path().to_owned();
     Harness::start_prepared(|fake, config| {
         config.website_dir = Some(dir);
@@ -260,7 +260,7 @@ async fn refused_at_start(app_id: u64, app: AppKind) {
     let site = website();
     let (h, discovered) = start(&site, |fake, _| fake.set_app_refused(app_id, true)).await;
     assert!(
-        matches!(discovered, Err(GitHubError::AppRefused { app: refused }) if refused == app),
+        matches!(discovered, Err(DiscoveryError::GitHub { source: GitHubError::AppRefused { app: refused } }) if refused == app),
         "{discovered:?}"
     );
     assert_not_ready(
@@ -291,7 +291,12 @@ async fn github_unreachable_at_start() {
     let site = website();
     let (h, discovered) = start(&site, |_, config| config.github_api = api.parse().unwrap()).await;
     assert!(
-        matches!(discovered, Err(GitHubError::Http { .. })),
+        matches!(
+            discovered,
+            Err(DiscoveryError::GitHub {
+                source: GitHubError::Http { .. }
+            })
+        ),
         "{discovered:?}"
     );
     assert_not_ready(

@@ -8,5 +8,10 @@
 		"table": "provenance_verdicts",
 		"what": "a SHA-256 fingerprint, naming no crate, of each version whose provenance we verified, so it is checked once",
 		"personal": false
+	},
+	{
+		"table": "slug_holders",
+		"what": "which organisation holds each registry name, and since when",
+		"personal": true
 	}
 ]

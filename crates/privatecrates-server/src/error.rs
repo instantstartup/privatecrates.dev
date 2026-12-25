@@ -18,7 +18,7 @@ use crate::{
     github::GitHubError,
     oidc::OidcError,
     records::RecordsError,
-    tenant::{NotDiscovered, RefreshError},
+    tenant::{DiscoveryError, NotDiscovered, RefreshError},
 };
 
 /// Clone, so that every request waiting on one cache fill gets its error: the sources that are not Clone are shared.
@@ -332,6 +332,14 @@ pub enum ApiError {
     #[diagnostic(code(publish::name_on_crates_io))]
     #[http_status(403)]
     NameOnCratesIo { name: String, slug: String },
+
+    #[error(
+        "`{name}` is the same crate name as `{existing}` in this registry: Cargo treats - and _ alike. Publish \
+         `{existing}` from its owning repository, or choose another name"
+    )]
+    #[diagnostic(code(publish::name_taken))]
+    #[http_status(403)]
+    NameTaken { name: String, existing: String },
 
     #[error("could not check whether this name exists on crates.io; please try again")]
     #[diagnostic(code(publish::crates_io_unavailable))]
@@ -864,6 +872,15 @@ impl From<NotDiscovered> for ApiError {
                 retry_after: HeaderValue::from(1u64),
             },
             NotDiscovered::Refused(_) | NotDiscovered::Failed => Self::GitHubAppUnavailable,
+        }
+    }
+}
+
+impl From<DiscoveryError> for ApiError {
+    fn from(e: DiscoveryError) -> Self {
+        match e {
+            DiscoveryError::GitHub { source } => source.into(),
+            DiscoveryError::Records { source } => source.into(),
         }
     }
 }

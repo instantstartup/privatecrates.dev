@@ -70,7 +70,7 @@ use crate::{
     oidc::{Oidc, RegistryTokens},
     records::{Memory, Postgres, Records, RecordsError, Terms},
     session::Sealer,
-    tenant::{BlobCache, Tenant, Tenants},
+    tenant::{BlobCache, DiscoveryError, Tenant, Tenants},
     website::Website,
 };
 
@@ -180,10 +180,13 @@ impl AppState {
     }
 
     /// Discovers tenants and loads their storage repositories; [`Tenants`] records the outcome.
-    pub async fn discover(&self) -> Result<(), GitHubError> {
-        let discovered = self.tenants.discover(&self.gh, &self.blobs).await?;
+    pub async fn discover(&self) -> Result<(), DiscoveryError> {
+        let discovered = self
+            .tenants
+            .discover(&self.gh, &self.blobs, self.terms.records())
+            .await?;
         if discovered.first {
-            log::info!(tenants = discovered.tenants; "tenants discovered");
+            log::info!(tenants = discovered.tenants, slug_holders = discovered.slug_holders; "tenants discovered");
         }
         Ok(())
     }

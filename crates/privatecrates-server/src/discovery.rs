@@ -18,7 +18,7 @@ use axum::{
 use crate::{
     AppState,
     github::{AppKind, GitHub, GitHubError},
-    tenant::NotDiscovered,
+    tenant::{DiscoveryError, NotDiscovered},
 };
 
 /// `router`, its routes each holding a request until the first discovery ends, at most
@@ -77,10 +77,12 @@ pub fn retry_delay(failures: u32, cap: Duration) -> Duration {
 
 /// How long to wait after a discovery failed with `error`, the `failures`th failure in a row: the [`retry_delay`],
 /// or longer when GitHub asked us to wait longer, since asking again sooner is refused and counts against the limit.
-fn wait_after_failure(error: &GitHubError, failures: u32, every: Duration) -> Duration {
+fn wait_after_failure(error: &DiscoveryError, failures: u32, every: Duration) -> Duration {
     let delay = retry_delay(failures, every);
     match error {
-        GitHubError::RateLimited { retry_after } => delay.max(Duration::from_secs(*retry_after)),
+        DiscoveryError::GitHub {
+            source: GitHubError::RateLimited { retry_after },
+        } => delay.max(Duration::from_secs(*retry_after)),
         _ => delay,
     }
 }
@@ -90,11 +92,11 @@ fn wait_after_failure(error: &GitHubError, failures: u32, every: Duration) -> Du
 /// that follows it, for the log.
 pub async fn keep_discovering<F, Fut>(
     mut attempt: F,
-    mut on_failure: impl FnMut(&GitHubError, Duration),
+    mut on_failure: impl FnMut(&DiscoveryError, Duration),
     every: Duration,
 ) where
     F: FnMut() -> Fut,
-    Fut: Future<Output = Result<(), GitHubError>>,
+    Fut: Future<Output = Result<(), DiscoveryError>>,
 {
     let mut failures: u32 = 0;
     loop {
@@ -116,10 +118,12 @@ pub async fn keep_discovering<F, Fut>(
 
 /// Logs a failed discovery. A refused App is named with its configured ID and the variables to check, never their
 /// values.
-pub fn log_failure(gh: &GitHub, error: &GitHubError, retry_in: Duration) {
+pub fn log_failure(gh: &GitHub, error: &DiscoveryError, retry_in: Duration) {
     let retry_in_secs = retry_in.as_secs();
     match error {
-        GitHubError::AppRefused { app } => {
+        DiscoveryError::GitHub {
+            source: GitHubError::AppRefused { app },
+        } => {
             let prefix = app.env_prefix();
             log::error!(
                 app:% = app,
@@ -201,9 +205,9 @@ mod tests {
     fn a_rate_limit_waits_at_least_as_long_as_github_asked() {
         let secs = Duration::from_secs;
         let every = secs(600);
-        let limited = |retry_after| GitHubError::RateLimited { retry_after };
+        let limited = |retry_after| DiscoveryError::from(GitHubError::RateLimited { retry_after });
         for (error, failures, wait) in [
-            (GitHubError::NotFound, 1, secs(5)),
+            (GitHubError::NotFound.into(), 1, secs(5)),
             (limited(3), 1, secs(5)),
             (limited(60), 1, secs(60)),
             (limited(60), 5, secs(80)),
@@ -221,7 +225,7 @@ mod tests {
 
     /// Runs `keep_discovering` over `outcomes`, one per attempt, and answers when each attempt started and the waits
     /// it reported after each failure.
-    async fn schedule(outcomes: Vec<Option<GitHubError>>) -> (Vec<u64>, Vec<u64>) {
+    async fn schedule(outcomes: Vec<Option<DiscoveryError>>) -> (Vec<u64>, Vec<u64>) {
         let start = Instant::now();
         let every = Duration::from_secs(600);
         let count = outcomes.len();
@@ -254,7 +258,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn keep_discovering_backs_off_then_settles() {
-        let failed = || Some(GitHubError::NotFound);
+        let failed = || Some(GitHubError::NotFound.into());
         let (attempts, waits) = schedule(vec![failed(), failed(), failed(), None, None]).await;
         assert_eq!(attempts, [0, 5, 15, 35, 35 + 600]);
         assert_eq!(waits, [5, 10, 20]);
@@ -262,8 +266,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn keep_discovering_backs_off_again_after_a_success_and_honours_a_rate_limit() {
-        let failed = || Some(GitHubError::NotFound);
-        let limited = || Some(GitHubError::RateLimited { retry_after: 3600 });
+        let failed = || Some(GitHubError::NotFound.into());
+        let limited = || Some(GitHubError::RateLimited { retry_after: 3600 }.into());
         let (attempts, waits) =
             schedule(vec![None, limited(), failed(), None, failed(), None]).await;
         assert_eq!(

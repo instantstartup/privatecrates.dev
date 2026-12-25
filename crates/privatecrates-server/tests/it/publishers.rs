@@ -45,6 +45,31 @@ fn permission_lookups(h: &Harness, login: &str) -> usize {
     h.fake.calls().iter().filter(|c| **c == path).count()
 }
 
+/// Cargo takes `-` and `_` in a crate's name for one another, so a new crate may not differ from an existing one by
+/// those alone; the existing crate still publishes from its owning repository.
+#[tokio::test]
+async fn a_new_crate_named_like_an_existing_one_but_for_dashes_is_refused() {
+    let h = Harness::start().await;
+    let owning = h.repo("foo-bar");
+    let existing = |version| Crate::new("foo-bar", version, "acme/foo-bar");
+    h.publish_from_ci("acme/foo-bar", owning, &existing("0.1.0"))
+        .await;
+
+    let other = h.repo("other");
+    let krate = Crate::new("foo_bar", "0.1.0", "acme/other");
+    let token = h.publish_token("acme/other", other, "release.yml", &krate);
+    let detail = refused(h.publish(&krate, &token).await, "publish::name_taken").await;
+    assert!(detail.contains("`foo-bar`"), "{detail}");
+    assert!(
+        h.fake
+            .file(h.org.storage_repo, "owners/foo_bar.toml")
+            .is_none()
+    );
+
+    h.publish_from_ci("acme/foo-bar", owning, &existing("0.2.0"))
+        .await;
+}
+
 #[tokio::test]
 async fn writers_maintainers_and_admins_publish() {
     let h = Harness::start().await;
