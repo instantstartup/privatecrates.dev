@@ -574,11 +574,22 @@ pub struct Discovered {
     pub first: bool,
 }
 
-/// All tenants, by slug, or why they are not known: unknown until the first discovery succeeds, then the last
-/// successful discovery's, also while later discoveries fail. The one record of whether tenants are known, for
-/// lookups and `/healthz` alike. A watch channel, so that a request can wait for the first discovery's outcome.
+/// What a successful discovery found. Replaced whole, so that the tenants served and the names held always come from
+/// the same discovery.
+#[derive(Default)]
+struct Known {
+    /// The tenant serving each slug.
+    served: HashMap<String, Arc<Tenant>>,
+    /// The organisation holding each slug, served or not: our records as that discovery left them.
+    holders: HashMap<String, u64>,
+}
+
+/// All tenants, by slug, and who holds each slug, or why they are not known: unknown until the first discovery
+/// succeeds, then the last successful discovery's, also while later discoveries fail. The one record of whether
+/// tenants are known, for lookups and `/healthz` alike. A watch channel, so that a request can wait for the first
+/// discovery's outcome.
 pub struct Tenants {
-    by_slug: watch::Sender<Result<HashMap<String, Arc<Tenant>>, NotDiscovered>>,
+    known: watch::Sender<Result<Known, NotDiscovered>>,
     /// How many [`Tenants::first_discovery`] calls are waiting now.
     waiting: watch::Sender<usize>,
     /// Held by a discovery from its start to its recorded outcome: each one starts from the outcome of the one
@@ -589,7 +600,7 @@ pub struct Tenants {
 impl Default for Tenants {
     fn default() -> Self {
         Self {
-            by_slug: watch::Sender::new(Err(NotDiscovered::Discovering)),
+            known: watch::Sender::new(Err(NotDiscovered::Discovering)),
             waiting: watch::Sender::new(0),
             discovering: Mutex::new(()),
         }
@@ -613,12 +624,9 @@ impl Drop for Waiting<'_> {
 }
 
 impl Tenants {
-    fn read<T>(
-        &self,
-        f: impl FnOnce(&HashMap<String, Arc<Tenant>>) -> T,
-    ) -> Result<T, NotDiscovered> {
-        match &*self.by_slug.borrow() {
-            Ok(by_slug) => Ok(f(by_slug)),
+    fn read<T>(&self, f: impl FnOnce(&Known) -> T) -> Result<T, NotDiscovered> {
+        match &*self.known.borrow() {
+            Ok(known) => Ok(f(known)),
             Err(reason) => Err(*reason),
         }
     }
@@ -629,25 +637,30 @@ impl Tenants {
     }
 
     pub fn get(&self, slug: &str) -> Result<Option<Arc<Tenant>>, NotDiscovered> {
-        self.read(|by_slug| by_slug.get(slug).cloned())
+        self.read(|known| known.served.get(slug).cloned())
+    }
+
+    /// The ID of the organisation holding `slug`, whether or not it is served.
+    pub fn holder(&self, slug: &str) -> Result<Option<u64>, NotDiscovered> {
+        self.read(|known| known.holders.get(slug).copied())
     }
 
     pub fn by_org(&self, org_id: u64) -> Result<Option<Arc<Tenant>>, NotDiscovered> {
-        self.read(|by_slug| by_slug.values().find(|t| t.org_id == org_id).cloned())
+        self.read(|known| known.served.values().find(|t| t.org_id == org_id).cloned())
     }
 
     pub fn all(&self) -> Result<Vec<Arc<Tenant>>, NotDiscovered> {
-        self.read(|by_slug| by_slug.values().cloned().collect())
+        self.read(|known| known.served.values().cloned().collect())
     }
 
     /// Waits, at most `within`, for the first discovery to end, either way; returns at once when it has. Lookups after
     /// it still refuse when the wait ran out. Only requests wait: a background task never should.
     pub async fn first_discovery(&self, within: Duration) {
-        let discovering = matches!(*self.by_slug.borrow(), Err(NotDiscovered::Discovering));
+        let discovering = matches!(*self.known.borrow(), Err(NotDiscovered::Discovering));
         if !discovering {
             return;
         }
-        let mut outcome = self.by_slug.subscribe();
+        let mut outcome = self.known.subscribe();
         let _waiting = Waiting::start(&self.waiting);
         let ended = outcome.wait_for(|s| !matches!(s, Err(NotDiscovered::Discovering)));
         // Neither ending is an error: past `within` the lookups refuse with `Discovering`, and the channel can't close
@@ -675,11 +688,11 @@ impl Tenants {
             Ok(Assigned {
                 served, holders, ..
             }) => {
-                let tenants = served.len();
-                let first = self.record(Ok(served));
+                let (tenants, slug_holders) = (served.len(), holders.len());
+                let first = self.record(Ok(Known { served, holders }));
                 Ok(Discovered {
                     tenants,
-                    slug_holders: holders,
+                    slug_holders,
                     first,
                 })
             }
@@ -708,10 +721,10 @@ impl Tenants {
 
     /// Records a discovery's outcome, and answers whether tenants became known with it. A failure after a success
     /// leaves the last known tenants serving.
-    fn record(&self, outcome: Result<HashMap<String, Arc<Tenant>>, &DiscoveryError>) -> bool {
+    fn record(&self, outcome: Result<Known, &DiscoveryError>) -> bool {
         let mut first = false;
         // Only a change wakes a waiter, so a failure after a success wakes none.
-        self.by_slug.send_if_modified(|slot| {
+        self.known.send_if_modified(|slot| {
             let was_known = slot.is_ok();
             let changed = match outcome {
                 Ok(found) => {
@@ -811,12 +824,12 @@ impl Tenants {
     /// Adds a tenant, making tenants known if they were not.
     #[cfg(test)]
     pub fn insert(&self, tenant: Tenant) {
-        self.by_slug.send_modify(|slot| {
+        self.known.send_modify(|slot| {
             if slot.is_err() {
-                *slot = Ok(HashMap::new());
+                *slot = Ok(Known::default());
             }
-            if let Ok(by_slug) = slot {
-                by_slug.insert(tenant.slug.clone(), Arc::new(tenant));
+            if let Ok(known) = slot {
+                known.served.insert(tenant.slug.clone(), Arc::new(tenant));
             }
         });
     }
@@ -1065,10 +1078,7 @@ pub(crate) mod tests {
                     let error = outcome(rest % OUTCOMES);
                     rest /= OUTCOMES;
                     let first = tenants.record(match &error {
-                        None => Ok(HashMap::from([(
-                            "acme".to_owned(),
-                            Arc::new(tenant("acme")),
-                        )])),
+                        None => Ok(found_acme()),
                         Some(error) => Err(error),
                     });
                     let context = format!("sequence {sequence} of length {len}");
@@ -1097,8 +1107,26 @@ pub(crate) mod tests {
         }
     }
 
-    fn found_acme() -> HashMap<String, Arc<Tenant>> {
-        HashMap::from([("acme".to_owned(), Arc::new(tenant("acme")))])
+    fn found_acme() -> Known {
+        Known {
+            served: HashMap::from([("acme".to_owned(), Arc::new(tenant("acme")))]),
+            holders: HashMap::from([("acme".to_owned(), 100)]),
+        }
+    }
+
+    /// An organisation held a slug and served it; its next load failed on its configuration, so it made no claim.
+    #[test]
+    fn a_held_slug_stays_known_once_its_holder_stops_serving_it() {
+        let tenants = Tenants::default();
+        tenants.record(Ok(found_acme()));
+        let held = slugs::assign_slugs(&HashMap::from([("acme".to_owned(), 100)]), Vec::new());
+        tenants.record(Ok(Known {
+            served: held.served,
+            holders: held.holders,
+        }));
+        assert!(tenants.get("acme").unwrap().is_none());
+        assert_eq!(tenants.holder("acme"), Ok(Some(100)));
+        assert_eq!(tenants.holder("globex"), Ok(None));
     }
 
     const WAIT: Duration = Duration::from_secs(3);

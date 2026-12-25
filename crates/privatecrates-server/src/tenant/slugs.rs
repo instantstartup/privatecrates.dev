@@ -36,8 +36,8 @@ pub(super) struct Assigned {
     pub served: HashMap<String, Arc<Tenant>>,
     /// The holders to record before serving, in order.
     pub changes: Vec<HolderChange>,
-    /// How many slugs are held once `changes` are recorded.
-    pub holders: usize,
+    /// The organisation holding each slug once `changes` are recorded.
+    pub holders: HashMap<String, u64>,
 }
 
 /// Which claimant serves each slug, given the recorded `holders` (slug → organisation ID):
@@ -100,8 +100,11 @@ pub(super) fn assign_slugs(holders: &HashMap<String, u64>, claimants: Vec<Claima
     for (holder, _, claimants) in leaving {
         refuse(&claimants, holder);
     }
-    let held: HashSet<u64> = holders.values().copied().collect();
-    let holders = holders.len() + changes.iter().filter(|c| !held.contains(&c.org_id)).count();
+    let mut holders = holders.clone();
+    for change in &changes {
+        holders.retain(|_, org_id| *org_id != change.org_id);
+        holders.insert(change.slug.clone(), change.org_id);
+    }
     Assigned {
         served,
         changes,
@@ -277,7 +280,7 @@ mod tests {
                     after.retain(|_, org_id| *org_id != c.org_id);
                     after.insert(c.slug.clone(), c.org_id);
                 }
-                assert_eq!(assigned.holders, after.len(), "{context}");
+                assert_eq!(assigned.holders, after, "{context}");
             }
         }
     }
