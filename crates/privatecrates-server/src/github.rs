@@ -527,6 +527,19 @@ pub struct Commit {
     pub author: Option<CommitAccount>,
 }
 
+impl Commit {
+    /// Whether our storage App made this commit: attributed to its bot account (`app_login`, `{slug}[bot]`) and
+    /// signed by GitHub, since an author email alone could be anyone's.
+    pub(crate) fn by_storage_app(&self, app_login: &str) -> bool {
+        self.author.as_ref().is_some_and(|a| a.login == app_login)
+            && self
+                .commit
+                .verification
+                .as_ref()
+                .is_some_and(|v| v.verified)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct CommitDetail {
     pub message: String,
@@ -1790,6 +1803,35 @@ mod tests {
         config.reader_app.key = AppKey::Pem(key.clone());
         config.storage_app.key = AppKey::Pem(key);
         GitHub::new(&config).unwrap()
+    }
+
+    #[test]
+    fn a_commit_is_the_storage_apps_only_when_its_bot_authored_it_and_github_verified_it() {
+        let app = "privatecrates-storage[bot]";
+        let commit = |login: Option<&str>, verified: bool| Commit {
+            sha: "c1".into(),
+            commit: CommitDetail {
+                message: "Publish a 1.0.0".into(),
+                author: None,
+                committer: None,
+                verification: Some(Verification { verified }),
+            },
+            author: login.map(|login| CommitAccount {
+                login: login.into(),
+            }),
+        };
+        for (login, verified, by_app) in [
+            (Some(app), true, true),
+            (Some(app), false, false),
+            (Some("mallory"), true, false),
+            (None, true, false),
+        ] {
+            assert_eq!(
+                commit(login, verified).by_storage_app(app),
+                by_app,
+                "{login:?} {verified}"
+            );
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod discovery;
 pub mod error;
 #[cfg(unix)]
 pub mod file_limit;
+mod git_blob;
 pub mod github;
 pub mod http_error;
 pub mod kms;
