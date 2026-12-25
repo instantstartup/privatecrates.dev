@@ -883,7 +883,9 @@ The pitch this supports: "don't trust us, verify us."
   attested binaries.
 - **Configuration**, from the environment only; `docs/deploy.md` lists every variable per environment. The App
   private keys are Cloud KMS key versions in deployments (`READER_APP_KMS_KEY`, `STORAGE_APP_KMS_KEY`), with the PEM
-  variables for local development; the signing secrets are environment variables until they move into KMS too.
+  variables for local development. The session key is decrypted by Cloud KMS at start in deployments
+  (`SESSION_KEY_KMS`, `SESSION_KEY_WRAPPED`), with `SESSION_SECRET` for local development. The registry-token signing
+  secret is an environment variable until it moves into KMS too.
 - **Deployment:** one container on Railway, with health check `GET /healthz` (no GitHub calls: it reports
   whether the first tenant discovery has succeeded, 503 with the reason until then). Logs are structured,
   without tokens.

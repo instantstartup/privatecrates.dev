@@ -748,7 +748,7 @@ async fn a_double_click_starts_one_trial() {
     assert_eq!(stripe.subscriptions(h.org.id).len(), 1);
 
     // Another instance that has not seen the subscription yet repeats the same idempotent requests.
-    let other = AppState::new(h.state.config.clone()).unwrap();
+    let other = AppState::new(h.state.config.clone()).await.unwrap();
     other
         .billing
         .start_trial(h.org.id, "acme", Some(12), Some(BILLING_EMAIL))

@@ -1,6 +1,6 @@
-//! Google Cloud KMS, which signs with keys the server never holds: a service account's access token from Google's
-//! OAuth token endpoint, then `asymmetricSign` on a SHA-256 digest. Three REST calls, made over the server's own
-//! HTTP client.
+//! Google Cloud KMS, which signs and decrypts with keys the server never holds: a service account's access token from
+//! Google's OAuth token endpoint, then `asymmetricSign` on a SHA-256 digest or `decrypt` on a ciphertext. REST calls,
+//! made over the server's own HTTP client.
 
 use std::sync::Arc;
 
@@ -23,8 +23,31 @@ const TOKEN_MARGIN_SECS: u64 = 5 * 60;
 /// The longest an access token from Google lasts.
 const TOKEN_MAX_SECS: u64 = 3600;
 
+/// The words of a key version's name, a key's being the first four.
+const NAME_WORDS: [&str; 5] = [
+    "projects",
+    "locations",
+    "keyRings",
+    "cryptoKeys",
+    "cryptoKeyVersions",
+];
+
+/// Whether `name` is `words` each followed by a value, all joined by `/`, each value letters, digits, `-` or `_`:
+/// so the name is a URL path as it stands.
+fn has_shape(name: &str, words: &[&str]) -> bool {
+    let segments: Vec<&str> = name.split('/').collect();
+    segments.len() == 2 * words.len()
+        && segments.chunks(2).zip(words).all(|(pair, word)| {
+            pair[0] == *word
+                && !pair[1].is_empty()
+                && pair[1]
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+
 /// A Cloud KMS key version's full name, `projects/P/locations/L/keyRings/R/cryptoKeys/K/cryptoKeyVersions/N`, its
-/// shape checked: each value is letters, digits, `-` or `_`, so the name is a URL path as it stands.
+/// shape checked: what signs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KmsKeyVersion(String);
 
@@ -33,23 +56,25 @@ impl KmsKeyVersion {
 
     /// The name, if it has [`Self::SHAPE`].
     pub fn parse(name: &str) -> Option<Self> {
-        const WORDS: [&str; 5] = [
-            "projects",
-            "locations",
-            "keyRings",
-            "cryptoKeys",
-            "cryptoKeyVersions",
-        ];
-        let segments: Vec<&str> = name.split('/').collect();
-        let shaped = segments.len() == 2 * WORDS.len()
-            && segments.chunks(2).zip(WORDS).all(|(pair, word)| {
-                pair[0] == word
-                    && !pair[1].is_empty()
-                    && pair[1]
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            });
-        shaped.then(|| Self(name.to_owned()))
+        has_shape(name, &NAME_WORDS).then(|| Self(name.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A Cloud KMS key's full name, `projects/P/locations/L/keyRings/R/cryptoKeys/K`, its shape checked: what decrypts,
+/// with whichever of its versions encrypted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KmsKey(String);
+
+impl KmsKey {
+    pub const SHAPE: &str = "projects/…/locations/…/keyRings/…/cryptoKeys/…";
+
+    /// The name, if it has [`Self::SHAPE`].
+    pub fn parse(name: &str) -> Option<Self> {
+        has_shape(name, &NAME_WORDS[..4]).then(|| Self(name.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -99,6 +124,9 @@ pub enum KmsError {
     #[error("Cloud KMS answered {status} to a signing request")]
     #[diagnostic(code(kms::sign))]
     Sign { status: StatusCode },
+    #[error("Cloud KMS answered {status} to a decrypt request")]
+    #[diagnostic(code(kms::decrypt))]
+    Decrypt { status: StatusCode },
     #[error("a request to Google failed")]
     #[diagnostic(code(kms::http))]
     Http {
@@ -121,7 +149,9 @@ impl KmsError {
     /// it can be tried again later.
     pub fn is_unavailable(&self) -> bool {
         match self {
-            Self::Token { status } | Self::Sign { status } => status.is_server_error(),
+            Self::Token { status } | Self::Sign { status } | Self::Decrypt { status } => {
+                status.is_server_error()
+            }
             Self::Http { source } => source.is_unreachable(),
             Self::Malformed { .. } | Self::Assertion { .. } => false,
         }
@@ -136,7 +166,7 @@ impl From<reqwest::Error> for KmsError {
     }
 }
 
-/// Signs with Cloud KMS keys as one service account.
+/// Signs and decrypts with Cloud KMS keys as one service account.
 pub struct Kms {
     http: reqwest::Client,
     /// `https://cloudkms.googleapis.com`.
@@ -170,29 +200,78 @@ impl Kms {
         struct Signed {
             signature: String,
         }
-        let token = self.access_token(now).await?;
-        let url = self
-            .api
-            .join(&format!("v1/{}:asymmetricSign", key.as_str()))
-            .expect("a checked key version name is a URL path");
         let base64 = base64::engine::general_purpose::STANDARD;
-        let response = self
-            .http
-            .post(url)
-            .bearer_auth(token)
-            .json(&serde_json::json!({ "digest": { "sha256": base64.encode(sha256) } }))
-            .send()
+        let signed: Signed = self
+            .call(
+                &format!("{}:asymmetricSign", key.as_str()),
+                serde_json::json!({ "digest": { "sha256": base64.encode(sha256) } }),
+                now,
+                |status| KmsError::Sign { status },
+                "the signing answer has no signature",
+            )
             .await?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(KmsError::Sign { status });
-        }
-        let signed: Signed = answer(response, "the signing answer has no signature").await?;
         base64
             .decode(signed.signature)
             .map_err(|_| KmsError::Malformed {
                 reason: "the signature is not base64",
             })
+    }
+
+    /// Decrypts `ciphertext`, which `key` encrypted: the plaintext as KMS gives it. `now` is Unix seconds.
+    pub async fn decrypt(
+        &self,
+        key: &KmsKey,
+        ciphertext: &[u8],
+        now: u64,
+    ) -> Result<Vec<u8>, KmsError> {
+        #[derive(Deserialize)]
+        struct Decrypted {
+            plaintext: String,
+        }
+        let base64 = base64::engine::general_purpose::STANDARD;
+        let decrypted: Decrypted = self
+            .call(
+                &format!("{}:decrypt", key.as_str()),
+                serde_json::json!({ "ciphertext": base64.encode(ciphertext) }),
+                now,
+                |status| KmsError::Decrypt { status },
+                "the decrypt answer has no plaintext",
+            )
+            .await?;
+        base64
+            .decode(decrypted.plaintext)
+            .map_err(|_| KmsError::Malformed {
+                reason: "the plaintext is not base64",
+            })
+    }
+
+    /// POSTs `body` to `v1/{method}` with an access token: the answer read as `T`, `refused` the error for a status
+    /// other than success and `reason` for an answer that is not a `T`.
+    async fn call<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        body: serde_json::Value,
+        now: u64,
+        refused: fn(StatusCode) -> KmsError,
+        reason: &'static str,
+    ) -> Result<T, KmsError> {
+        let token = self.access_token(now).await?;
+        let url = self
+            .api
+            .join(&format!("v1/{method}"))
+            .expect("a checked key name is a URL path");
+        let response = self
+            .http
+            .post(url)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(refused(status));
+        }
+        answer(response, reason).await
     }
 
     /// An access token with more than [`TOKEN_MARGIN_SECS`] left, from the token endpoint when the last has less.
@@ -319,9 +398,25 @@ mod tests {
     }
 
     #[test]
-    fn kms_key_version_checks_its_shape() {
-        let good = "projects/p-1/locations/europe-west1/keyRings/apps/cryptoKeys/reader_app/cryptoKeyVersions/3";
-        assert_eq!(KmsKeyVersion::parse(good).unwrap().as_str(), good);
+    fn key_names_have_their_shape() {
+        let version = "projects/p-1/locations/europe-west1/keyRings/apps/cryptoKeys/reader_app/cryptoKeyVersions/3";
+        let key = "projects/p-1/locations/europe-west1/keyRings/session/cryptoKeys/session_key";
+        assert_eq!(KmsKeyVersion::parse(version).unwrap().as_str(), version);
+        assert_eq!(KmsKey::parse(key).unwrap().as_str(), key);
+        assert_eq!(KmsKeyVersion::parse(key), None, "a key is not a version");
+        assert_eq!(KmsKey::parse(version), None, "a version is not a key");
+        for broken in [
+            "",
+            "projects/p/locations/l/keyRings/r",
+            "projects/p/locations/l/keyRings/r/cryptoKeys",
+            "projects/p/locations/l/keyRings/r/cryptoKey/k",
+            "projects/p/locations/l/keyRings//cryptoKeys/k",
+            "projects/p/locations/l/keyRings/r/cryptoKeys/k/",
+            "projects/p/locations/l/keyRings/r/cryptoKeys/k:decrypt",
+            "projects/p/locations/l/keyRings/r/cryptoKeys/..",
+        ] {
+            assert_eq!(KmsKey::parse(broken), None, "{broken}");
+        }
         for broken in [
             "",
             // a segment missing

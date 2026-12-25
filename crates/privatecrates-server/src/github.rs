@@ -625,6 +625,11 @@ impl GitHub {
         })
     }
 
+    /// The client GitHub's calls and the Apps' KMS calls go over, whose timeout bounds each.
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
     /// Sends a request to GitHub, honouring its rate limits: a token GitHub asked to wait is not used again until
     /// then, a wait of a few seconds is taken inside the request, and a longer one fails with
     /// [`GitHubError::RateLimited`], which reaches Cargo as 503 with `Retry-After`. A 502, 503 or 504 is retried

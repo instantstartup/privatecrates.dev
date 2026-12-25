@@ -11,7 +11,7 @@ use bytes::Bytes;
 use privatecrates_common::{TERMS_VERSION, audience, sha256_hex};
 use privatecrates_server::{
     AppState,
-    config::{self, AppConfig, AppKey, Config, StripeConfig, StripeMode},
+    config::{self, AppConfig, AppKey, Config, SessionKey, StripeConfig, StripeMode},
     records::{self, Acceptance, Via},
     router,
     tenant::DiscoveryError,
@@ -143,7 +143,7 @@ impl Harness {
                 READER_WEBHOOK_SECRET.to_vec(),
                 STORAGE_WEBHOOK_SECRET.to_vec(),
             ],
-            session_secret: b"another test secret, long enough for a key".to_vec(),
+            session_key: SessionKey::Secret(b"another test secret, long enough for a key".to_vec()),
             website_dir: options.website_dir,
             preview: options.preview,
             new_registries_paused: options.new_registries_paused,
@@ -171,7 +171,7 @@ impl Harness {
             first_discovery_wait: config::FIRST_DISCOVERY_WAIT,
         };
         prepare(&fake, &mut config);
-        let state = Arc::new(AppState::new(config).unwrap());
+        let state = Arc::new(AppState::new(config).await.unwrap());
         let app = router(state.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
         let local = SocketAddr::from(([127, 0, 0, 1], port));

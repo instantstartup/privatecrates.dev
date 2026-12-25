@@ -1,6 +1,6 @@
-//! An in-process fake of the Google endpoints the server signs with: the OAuth token endpoint, which takes a service
-//! account's signed assertion for an access token, and Cloud KMS's `asymmetricSign`, which signs a SHA-256 digest
-//! with a key only it holds.
+//! An in-process fake of the Google endpoints the server signs and decrypts with: the OAuth token endpoint, which
+//! takes a service account's signed assertion for an access token, and Cloud KMS's `asymmetricSign`, which signs a
+//! SHA-256 digest with a key only it holds, and `decrypt`, which gives back what it encrypted.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,7 +15,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use base64::Engine;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use bytes::Bytes;
 use jsonwebtoken::{Algorithm, Validation};
 use serde::Deserialize;
 use serde_json::json;
@@ -35,8 +36,11 @@ struct World {
     keys: HashMap<String, Vec<u8>>,
     /// The access tokens handed out.
     tokens: HashSet<String>,
+    /// (key name, ciphertext) → the plaintext [`FakeKms::wrap`] encrypted.
+    wrapped: HashMap<(String, Vec<u8>), Vec<u8>>,
     token_calls: usize,
     sign_calls: usize,
+    decrypt_calls: usize,
     /// The status the next signing request fails with, before it is looked at.
     failing_sign: Option<StatusCode>,
 }
@@ -59,7 +63,7 @@ impl FakeKms {
         };
         let app = Router::new()
             .route("/token", post(token))
-            .route("/v1/{*name}", post(asymmetric_sign))
+            .route("/v1/{*name}", post(key_call))
             .with_state(fake.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
         fake
@@ -88,6 +92,23 @@ impl FakeKms {
     /// what the fake GitHub accepts.
     pub fn register_app_key(&self, name: &str) {
         self.world().keys.insert(name.into(), APP_KEY.der.clone());
+    }
+
+    /// Encrypts `plaintext` under the key `name`: the base64 ciphertext, as `SESSION_KEY_WRAPPED` holds one, which
+    /// only a decrypt under that key opens.
+    pub fn wrap(&self, name: &str, plaintext: &[u8]) -> String {
+        let mut ciphertext = vec![0; 64];
+        aws_lc_rs::rand::fill(&mut ciphertext).expect("random bytes");
+        let encoded = STANDARD.encode(&ciphertext);
+        self.world()
+            .wrapped
+            .insert((name.into(), ciphertext), plaintext.to_vec());
+        encoded
+    }
+
+    /// How many decrypt requests arrived, failed ones included.
+    pub fn decrypt_calls(&self) -> usize {
+        self.world().decrypt_calls
     }
 
     /// How many signing requests arrived, failed ones included.
@@ -149,6 +170,29 @@ async fn token(State(fake): State<FakeKms>, Form(request): Form<TokenRequest>) -
         .into_response()
 }
 
+/// `POST /v1/{name}:{verb}`, to the verb's handler.
+async fn key_call(
+    State(fake): State<FakeKms>,
+    Path(path): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Some(name) = path.strip_suffix(":asymmetricSign") {
+        asymmetric_sign(&fake, name, &headers, &body)
+    } else if let Some(name) = path.strip_suffix(":decrypt") {
+        decrypt(&fake, name, &headers, &body)
+    } else {
+        google_error(StatusCode::NOT_FOUND, "Not found.")
+    }
+}
+
+fn unauthenticated() -> Response {
+    google_error(
+        StatusCode::UNAUTHORIZED,
+        "Request had invalid authentication credentials.",
+    )
+}
+
 #[derive(Deserialize)]
 struct SignRequest {
     digest: Digest,
@@ -160,25 +204,17 @@ struct Digest {
 }
 
 /// `POST /v1/{key version}:asymmetricSign`: PKCS #1 v1.5 over the given SHA-256 digest.
-async fn asymmetric_sign(
-    State(fake): State<FakeKms>,
-    Path(path): Path<String>,
-    headers: HeaderMap,
-    Json(request): Json<SignRequest>,
-) -> Response {
+fn asymmetric_sign(fake: &FakeKms, name: &str, headers: &HeaderMap, body: &[u8]) -> Response {
     let mut w = fake.world();
     w.sign_calls += 1;
     if let Some(status) = w.failing_sign.take() {
         return google_error(status, "The service is currently unavailable.");
     }
-    if !bearer(&headers).is_some_and(|token| w.tokens.contains(token)) {
-        return google_error(
-            StatusCode::UNAUTHORIZED,
-            "Request had invalid authentication credentials.",
-        );
+    if !bearer(headers).is_some_and(|token| w.tokens.contains(token)) {
+        return unauthenticated();
     }
-    let Some(name) = path.strip_suffix(":asymmetricSign") else {
-        return google_error(StatusCode::NOT_FOUND, "Not found.");
+    let Ok(request) = serde_json::from_slice::<SignRequest>(body) else {
+        return google_error(StatusCode::BAD_REQUEST, "Invalid JSON payload received.");
     };
     let Some(der) = w.keys.get(name) else {
         return google_error(
@@ -196,6 +232,31 @@ async fn asymmetric_sign(
     };
     Json(json!({ "name": name, "signature": base64.encode(sign_digest(der, &digest)) }))
         .into_response()
+}
+
+#[derive(Deserialize)]
+struct DecryptRequest {
+    ciphertext: String,
+}
+
+/// `POST /v1/{key}:decrypt`: what [`FakeKms::wrap`] encrypted under this key, and nothing else.
+fn decrypt(fake: &FakeKms, name: &str, headers: &HeaderMap, body: &[u8]) -> Response {
+    let mut w = fake.world();
+    w.decrypt_calls += 1;
+    if !bearer(headers).is_some_and(|token| w.tokens.contains(token)) {
+        return unauthenticated();
+    }
+    let plaintext = serde_json::from_slice::<DecryptRequest>(body)
+        .ok()
+        .and_then(|request| STANDARD.decode(request.ciphertext).ok())
+        .and_then(|ciphertext| w.wrapped.get(&(name.to_owned(), ciphertext)));
+    match plaintext {
+        Some(plaintext) => Json(json!({ "plaintext": STANDARD.encode(plaintext) })).into_response(),
+        None => google_error(
+            StatusCode::BAD_REQUEST,
+            "Decryption failed: the ciphertext is invalid.",
+        ),
+    }
 }
 
 /// Signs a SHA-256 digest as KMS's `RSA_SIGN_PKCS1_*_SHA256` keys do: the RS256 signature of what it is the digest
@@ -318,5 +379,42 @@ mod tests {
         fake.fail_next_sign(StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(sign(&fake, KEY, token, &digest).await.status(), 503);
         assert_eq!(sign(&fake, KEY, token, &digest).await.status(), 200);
+    }
+
+    #[tokio::test]
+    async fn fake_kms_decrypts_only_what_it_wrapped() {
+        const SESSION_KEY: &str = "projects/p/locations/l/keyRings/r/cryptoKeys/session";
+        const OTHER_KEY: &str = "projects/p/locations/l/keyRings/r/cryptoKeys/other";
+        let fake = FakeKms::start().await;
+        let wrapped = fake.wrap(SESSION_KEY, b"the session key");
+        let answer: Value = access_token(&fake, &ACCOUNT_KEY)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let token = answer["access_token"].as_str().unwrap();
+        let decrypt = |name: &str, token: &str| {
+            reqwest::Client::new()
+                .post(format!("{}/v1/{name}:decrypt", fake.url))
+                .bearer_auth(token)
+                .json(&json!({ "ciphertext": wrapped }))
+                .send()
+        };
+
+        let response = decrypt(SESSION_KEY, token).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let answer: Value = response.json().await.unwrap();
+        let plaintext = STANDARD
+            .decode(answer["plaintext"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(plaintext, b"the session key");
+        for (name, token, status) in [(OTHER_KEY, token, 400), (SESSION_KEY, "ya29.made-up", 401)] {
+            assert_eq!(
+                decrypt(name, token).await.unwrap().status(),
+                status,
+                "{name} {token}"
+            );
+        }
+        assert_eq!(fake.decrypt_calls(), 3);
     }
 }
