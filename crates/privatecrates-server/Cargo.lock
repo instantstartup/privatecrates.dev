@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "privatecrates-common"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hex",
  "semver",
@@ -2616,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "privatecrates-verify"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "jsonwebtoken",
