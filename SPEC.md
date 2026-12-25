@@ -175,6 +175,11 @@ App is allowed to do, which is read repository metadata; the registry accepts it
 (§6.1). It expires after 8 hours and is refreshed silently.
 `cargo login --registry acme` runs the device flow on demand; `cargo logout --registry acme` deletes the stored
 tokens.
+The provider, and `cargo privatecrates`, read, refresh or sign in with the reader App's tokens only for registries
+under PrivateCrates' domains over https (`https://acme.privatecrates.dev`), and on loopback hosts
+(`http://acme.localhost:8080`) for local development; any other registry is refused before a request is made.
+Sign-ins and refreshes go to `https://github.com` whatever a registry answers, except that tests against a fake
+GitHub may set `PRIVATECRATES_TRUST_REGISTRY_GITHUB_URL` to take a loopback registry's answer.
 
 Installing it: `cargo binstall cargo-credential-privatecrates` on a developer's machine, or `cargo install
 cargo-credential-privatecrates --locked` without cargo-binstall. Prebuilt, checksummed binaries are published with

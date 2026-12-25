@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Error, now,
     store::{Store, Stored},
+    trusted::{self, Trust},
 };
 
 #[derive(Deserialize)]
@@ -63,6 +64,7 @@ pub fn apex_of(registry: &str) -> Option<String> {
 /// A usable access token from the store, refreshed with GitHub if it has expired, without signing in. `None` when
 /// the user must sign in again.
 pub fn current(http: &Client, base: &str, store: &Store) -> Result<Option<Stored>, Error> {
+    trust(base)?;
     let now = now();
     let Some(stored) = store.load(base)? else {
         return Ok(None);
@@ -226,7 +228,15 @@ fn grant(http: &Client, info: &AuthInfo, params: &[(&str, &str)]) -> Result<Opti
     }
 }
 
+/// How far the registry is trusted; refused before any request for one PrivateCrates does not serve.
+fn trust(base: &str) -> Result<Trust, Error> {
+    trusted::registry(base).ok_or_else(|| Error::UntrustedRegistry {
+        base: base.to_owned(),
+    })
+}
+
 fn auth_info(http: &Client, base: &str) -> Result<AuthInfo, Error> {
+    let trust = trust(base)?;
     let mut info: AuthInfo = http
         .get(format!("{base}/api/v1/auth"))
         .send()
@@ -236,12 +246,22 @@ fn auth_info(http: &Client, base: &str) -> Result<AuthInfo, Error> {
             base: base.to_owned(),
             error,
         })?;
-    // Sign-ins and refresh tokens go to GitHub itself, never to wherever a registry says GitHub is: a compromised or
-    // impostor registry must not collect them. Tests against a fake GitHub opt in to the registry's answer.
-    if std::env::var_os("PRIVATECRATES_TRUST_REGISTRY_GITHUB_URL").is_none() {
-        info.github_url = "https://github.com".to_owned();
-    }
+    info.github_url = github_url(
+        trust,
+        info.github_url,
+        std::env::var_os("PRIVATECRATES_TRUST_REGISTRY_GITHUB_URL").is_some(),
+    );
     Ok(info)
+}
+
+/// Where sign-ins and refresh tokens go: GitHub itself, never wherever a registry says GitHub is, so a compromised
+/// registry cannot collect them. Tests against a fake GitHub opt in to a loopback registry's answer with
+/// `PRIVATECRATES_TRUST_REGISTRY_GITHUB_URL`; a served registry's answer is never taken.
+fn github_url(trust: Trust, registry_answer: String, override_set: bool) -> String {
+    match (trust, override_set) {
+        (Trust::Loopback, true) => registry_answer,
+        _ => "https://github.com".to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -264,5 +284,57 @@ mod tests {
         );
         assert_eq!(apex_of("https://localhost"), None);
         assert_eq!(apex_of("not a url"), None);
+    }
+
+    #[test]
+    fn sign_in_refuses_an_untrusted_registry_without_a_request() {
+        // Every request goes to a proxy nothing listens on, so one sent fails as unreachable, not untrusted.
+        let http = Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap())
+            .build()
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "privatecrates-auth-{}-untrusted",
+            std::process::id()
+        ));
+        let store = Store::File(dir.join("credentials.json"));
+        let base = "https://example.com";
+        // A token stored for it by an earlier version is never handed out.
+        let fresh = Stored {
+            access_token: "token".into(),
+            expires_at: now() + 3600,
+            refresh_token: None,
+            refresh_expires_at: None,
+        };
+        store.save(base, &fresh).unwrap();
+        let current = current(&http, base, &store);
+        assert!(
+            matches!(current, Err(Error::UntrustedRegistry { .. })),
+            "{current:?}"
+        );
+        let signed_in = sign_in(&http, base, &store);
+        assert!(
+            matches!(signed_in, Err(Error::UntrustedRegistry { .. })),
+            "{signed_in:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_github_url_override_applies_to_loopback_only() {
+        let answer = "http://localhost:9/github";
+        let table = [
+            (Trust::Loopback, true, answer),
+            (Trust::Loopback, false, "https://github.com"),
+            (Trust::Served, true, "https://github.com"),
+            (Trust::Served, false, "https://github.com"),
+        ];
+        for (trust, override_set, expected) in table {
+            assert_eq!(
+                github_url(trust, answer.to_owned(), override_set),
+                expected,
+                "{trust:?} with the override {override_set}"
+            );
+        }
     }
 }

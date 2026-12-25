@@ -3,9 +3,11 @@
 //!
 //! - [`device`]: GitHub's device flow for the registry's reader App, and refreshing its tokens.
 //! - [`store`]: where the tokens are kept: the operating system's keyring, or a file readable only by the user.
+//! - [`trusted`]: the registries the client tools answer for.
 
 pub mod device;
 pub mod store;
+pub mod trusted;
 
 use std::{
     path::PathBuf,
@@ -102,6 +104,13 @@ pub enum Error {
          https://www.githubstatus.com"
     )]
     Refused { reason: String },
+
+    #[error(
+        "{base} is not a PrivateCrates registry: the credential provider answers only for \
+         https://<name>.privatecrates.dev (and dev.privatecrates.dev). Check the registry's index URL in \
+         .cargo/config.toml"
+    )]
+    UntrustedRegistry { base: String },
 }
 
 /// Seconds since the Unix epoch.
@@ -134,6 +143,7 @@ mod tests {
         Declined,
         Expired,
         Refused,
+        UntrustedRegistry,
     );
 
     const EXEMPT: &[(&str, &str)] = &[];
@@ -183,6 +193,9 @@ mod tests {
             Error::Expired,
             Error::Refused {
                 reason: "incorrect_client_credentials".into(),
+            },
+            Error::UntrustedRegistry {
+                base: "https://example.com".into(),
             },
         ]
     }
