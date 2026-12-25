@@ -251,16 +251,18 @@ Admin only. `allow_manual_publish` (optional, default `false`) is the admin's ch
 published from developers' machines; it is written to `privatecrates.toml` as the default for every repository.
 Checks first that the organisation has no registry (`account::settings_exist` 409), then that new registries are not
 paused (`account::new_registries_paused` 403, nothing recorded or created). Validates the slug (format, reserved), then
-`accept_terms` (`account::terms_not_accepted` 400), then that the slug is not taken. It records the admin's acceptance
-of the terms first (if that fails, `records::unavailable` 503 and nothing is created), then has the storage App
-**create** `privatecrates.toml` in the storage repository (creation only; refused if it exists). Returns the onboarding
-document. `billing_email` is optional (missing or `null`); when it is sent it is checked right after `accept_terms`, as
-for `/trial` (`billing::email_invalid` 400, nothing recorded or created), and once the file is written, if the
-organisation's trial is available, the trial starts with that address as the Stripe customer's email, as `POST /terms`
-starts it. An email sent for an organisation with no trial to start (free, or during the preview) is ignored. Once the
-file is written the request succeeds whatever the trial does: a trial Stripe refused is logged, the document's `plan`
-step shows it still `todo`, and `POST /trial` or the next refresh starts it. Without `billing_email` no trial starts
-here, so a `POST /trial` that follows it (as the command line's set-up sends) starts it with its email.
+`accept_terms` (`account::terms_not_accepted` 400). Whether another organisation holds the slug is not checked here:
+the file is written, and a slug that can't be served to the organisation leaves no registry and the settings step's
+warning in the returned document. It records the admin's acceptance of the terms first (if that fails,
+`records::unavailable` 503 and nothing is created), then has the storage App **create** `privatecrates.toml` in the
+storage repository (creation only; refused if it exists). Returns the onboarding document. `billing_email` is optional
+(missing or `null`); when it is sent it is checked right after `accept_terms`, as for `/trial` (`billing::email_invalid`
+400, nothing recorded or created), and once the file is written and has made the organisation's registry, if its trial
+is available, the trial starts with that address as the Stripe customer's email, as `POST /terms` starts it. An email
+sent for an organisation with no trial to start (free, or during the preview) is ignored. Once the file is written the
+request succeeds whatever the trial does: a trial Stripe refused is logged, the document's `plan` step shows it still
+`todo`, and `POST /trial` or the next refresh starts it. Without `billing_email` no trial starts here, so a
+`POST /trial` that follows it (as the command line's set-up sends) starts it with its email.
 
 ### `POST /api/orgs/{org}/terms` `{"accept_terms": "2026-12-24", "billing_email": "billing@acme.example"}`
 Admin only. For a registry set up before the terms, or before their current version: records the admin's acceptance.

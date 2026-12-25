@@ -666,11 +666,6 @@ pub enum ApiError {
     #[http_status(400)]
     SlugReserved { slug: String },
 
-    #[error("the registry name {slug} is taken; choose another")]
-    #[diagnostic(code(account::slug_taken))]
-    #[http_status(409)]
-    SlugTaken { slug: String },
-
     #[error(
         "privatecrates.toml already exists in {repository}, so settings are not changed here; open a pull \
          request to that file instead"

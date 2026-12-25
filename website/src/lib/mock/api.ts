@@ -152,7 +152,6 @@ const RESERVED = [
 	'assets'
 ];
 const INSTALL_URL = 'https://github.com/apps/privatecrates-reader/installations/new';
-const TAKEN = ['globex', 'initech'];
 
 function model(id: number, login: string, over: Partial<OrgModel> = {}): OrgModel {
 	return {
@@ -872,8 +871,6 @@ export const mockFetch: typeof fetch = async (input, init) => {
 			);
 		if (RESERVED.includes(slug))
 			return delay(error(422, `${slug} is reserved. Choose another name.`, 'account::slug_reserved'));
-		if (TAKEN.includes(slug) && slug !== login)
-			return delay(error(409, `${slug} is taken. Choose another name.`, 'account::slug_taken'));
 		if (body.accept_terms !== TERMS_VERSION) return termsRefused();
 		const email = body.billing_email?.trim();
 		if (email !== undefined && !EMAIL.test(email)) return emailRefused(email);
