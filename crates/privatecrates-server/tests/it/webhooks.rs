@@ -270,11 +270,24 @@ async fn a_repository_moved_out_of_the_organisation_counts_as_deleted() {
             "repository_id = {repo}\nrepository = \"acme/story-engine\"\npublish_workflows = [\"release.yml\"]\nallow_manual_publish = true\n"
         ),
     );
+    // A second crate, owned by a repository that stays, keeps its people's registry access: what refuses
+    // them below is the moved repository's own rule.
+    let other = h.repo("other");
+    h.fake.write_file(
+        h.org.storage_repo,
+        "owners/other_crate.toml",
+        &format!("repository_id = {other}\nrepository = \"acme/other\"\n"),
+    );
     h.refresh().await;
     // The same person with each kind of token: both can push to the repository wherever it is.
-    let pat = h.fake.add_user("dana", "ghp_", &[(repo, true)]);
-    let app_user = h.fake.add_user("dana", "ghu_", &[(repo, true)]);
-    let owner = h.fake.add_user("olivia", "ghp_", &[]);
+    let pat = h
+        .fake
+        .add_user("dana", "ghp_", &[(repo, true), (other, true)]);
+    let app_user = h
+        .fake
+        .add_user("dana", "ghu_", &[(repo, true), (other, true)]);
+    // An organisation owner who can push to the repository too, wherever it is.
+    let owner = h.fake.add_user("olivia", "ghp_", &[(repo, true)]);
     h.fake.add_member(&owner, &h.org, "admin");
     let callers = [
         ("another GitHub token", &pat),
@@ -283,7 +296,6 @@ async fn a_repository_moved_out_of_the_organisation_counts_as_deleted() {
     for (kind, token) in callers {
         assert_eq!(h.get(path, Some(token)).await.status(), 200, "{kind}");
     }
-    assert_eq!(h.get(path, Some(&owner)).await.status(), 404);
 
     let elsewhere = h.fake.add_org("elsewhere", "elsewhere");
     h.fake.transfer_repo(repo, &elsewhere);
@@ -300,6 +312,12 @@ async fn a_repository_moved_out_of_the_organisation_counts_as_deleted() {
     );
 
     let next = Crate::new("story_engine", "0.2.0", "acme/story-engine");
+    let yank = |token: &str| {
+        h.client
+            .delete(h.url("/api/v1/crates/story_engine/0.1.0/yank"))
+            .header("Authorization", token)
+            .send()
+    };
     for (kind, token) in callers {
         assert_eq!(h.get(path, Some(token)).await.status(), 404, "{kind}");
         assert_eq!(
@@ -309,18 +327,12 @@ async fn a_repository_moved_out_of_the_organisation_counts_as_deleted() {
             404,
             "{kind}"
         );
-        let yank = h
-            .client
-            .delete(h.url("/api/v1/crates/story_engine/0.1.0/yank"))
-            .header("Authorization", token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(yank.status(), 404, "{kind}");
-        // With no repository of the organisation left to them, the person has no registry access at
-        // all, so the publish is refused before its crate is looked at.
-        assert_eq!(h.publish(&next, token).await.status(), 403, "{kind}");
+        assert_eq!(yank(token).await.unwrap().status(), 404, "{kind}");
+        assert_eq!(h.publish(&next, token).await.status(), 404, "{kind}");
     }
+    // The owner still reads the crate, but nobody pushes to a repository that does not count.
+    assert_eq!(yank(&owner).await.unwrap().status(), 403);
+    assert_eq!(h.publish(&next, &owner).await.status(), 403);
     let index = h
         .fake
         .file(h.org.storage_repo, "index/st/or/story_engine")
