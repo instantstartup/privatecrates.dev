@@ -204,7 +204,12 @@ impl AppState {
     pub async fn discover(&self) -> Result<(), DiscoveryError> {
         let discovered = self
             .tenants
-            .discover(&self.gh, &self.blobs, self.terms.records())
+            .discover(
+                &self.gh,
+                &self.blobs,
+                self.terms.records(),
+                time::OffsetDateTime::now_utc(),
+            )
             .await?;
         if discovered.first {
             log::info!(tenants = discovered.tenants, slug_holders = discovered.slug_holders; "tenants discovered");

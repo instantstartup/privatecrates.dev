@@ -166,10 +166,56 @@ fn serving(tenants: &Tenants, slug: &str) -> Option<u64> {
 async fn restarted(h: &Harness, records: &dyn Records) -> Tenants {
     let tenants = Tenants::default();
     tenants
-        .discover(&h.state.gh, &h.state.blobs, records)
+        .discover(
+            &h.state.gh,
+            &h.state.blobs,
+            records,
+            OffsetDateTime::now_utc(),
+        )
         .await
         .unwrap();
     tenants
+}
+
+#[tokio::test]
+async fn a_name_is_freed_six_years_after_its_holder_stops_using_privatecrates() {
+    let h = Harness::start().await;
+    let globex = h.fake.add_org("globex", "acme");
+    h.state.discover().await.unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(h.org.id));
+
+    h.fake.uninstall_app(&h.org, READER_APP_ID);
+    h.fake.uninstall_app(&h.org, STORAGE_APP_ID);
+    h.state.discover().await.unwrap();
+    let records = h.state.terms.records();
+    let left_at = records.slug_holders().await.unwrap()["acme"]
+        .left_at
+        .expect("acme's leaving is recorded");
+    let discover_at = |now| {
+        h.state
+            .tenants
+            .discover(&h.state.gh, &h.state.blobs, records, now)
+    };
+
+    // Six calendar years hold at least one leap day, so 6 × 365 days fall short of them.
+    discover_at(left_at + time::Duration::days(6 * 365))
+        .await
+        .unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), None);
+    assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
+    assert_eq!(
+        records.slug_holders().await.unwrap()["acme"].left_at,
+        Some(left_at)
+    );
+
+    discover_at(left_at + time::Duration::days(6 * 366))
+        .await
+        .unwrap();
+    assert_eq!(serving(&h.state.tenants, "acme"), Some(globex.id));
+    assert_eq!(
+        holder_orgs(records).await,
+        HashMap::from([("acme".to_owned(), globex.id)])
+    );
 }
 
 fn settings(slug: &str) -> String {
@@ -249,11 +295,12 @@ async fn a_discovery_started_during_another_records_the_later_state() {
         records: h.state.terms.records(),
         read: AtomicBool::new(false),
     };
-    let mut second = pin!(
-        h.state
-            .tenants
-            .discover(&h.state.gh, &h.state.blobs, &records)
-    );
+    let mut second = pin!(h.state.tenants.discover(
+        &h.state.gh,
+        &h.state.blobs,
+        &records,
+        OffsetDateTime::now_utc()
+    ));
     // One poll takes the second discovery as far as it goes without waiting: to its first read of the records,
     // unless it waits for the first discovery to end.
     let polled = poll_fn(|cx| Poll::Ready(second.as_mut().poll(cx))).await;
@@ -367,7 +414,12 @@ async fn while_the_records_are_unreachable_discovery_fails_and_no_name_changes_h
     let failed = h
         .state
         .tenants
-        .discover(&h.state.gh, &h.state.blobs, &Unreachable)
+        .discover(
+            &h.state.gh,
+            &h.state.blobs,
+            &Unreachable,
+            OffsetDateTime::now_utc(),
+        )
         .await;
     assert!(
         matches!(failed, Err(DiscoveryError::Records { .. })),
@@ -385,7 +437,12 @@ async fn while_the_records_are_unreachable_discovery_fails_and_no_name_changes_h
     // A server starting while they are unreachable knows no tenants, rather than guessing who holds a name.
     let tenants = Tenants::default();
     let failed = tenants
-        .discover(&h.state.gh, &h.state.blobs, &Unreachable)
+        .discover(
+            &h.state.gh,
+            &h.state.blobs,
+            &Unreachable,
+            OffsetDateTime::now_utc(),
+        )
         .await;
     assert!(matches!(failed, Err(DiscoveryError::Records { .. })));
     assert_eq!(tenants.status(), Err(NotDiscovered::Failed));
