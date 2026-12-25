@@ -12,7 +12,7 @@ pub fn check_settings(content: Option<&[u8]>) -> Option<Finding> {
         None => "privatecrates.toml is missing: the registry is not served until it is restored"
             .to_owned(),
         Some(Err(e)) => format!(
-            "{e}. The registry is not served while this file is on the default branch: fix it before merging."
+            "{e}. The registry is not served while this file is on the default branch: fix it there, or before merging a pull request that changes it."
         ),
     };
     Some(Finding {

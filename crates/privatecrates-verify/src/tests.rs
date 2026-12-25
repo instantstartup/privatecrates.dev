@@ -379,6 +379,24 @@ fn a_head_that_breaks_or_removes_the_settings_is_reported() {
 }
 
 #[test]
+fn a_head_settings_file_that_is_not_utf8_is_named_as_such_not_as_missing() {
+    let (repo, mem) = published();
+    std::fs::write(
+        repo.dir.path().join("privatecrates.toml"),
+        b"slug = \"acme\"\n\xff\n",
+    )
+    .unwrap();
+    repo.commit(&[]);
+    let e = errors(&run(&repo, &mem, &State::default()));
+    assert!(
+        e.iter().any(|e| e
+            .starts_with("privatecrates.toml: privatecrates.toml is not UTF-8 at line 2")),
+        "{e:?}"
+    );
+    assert!(!e.iter().any(|e| e.contains("is missing")), "{e:?}");
+}
+
+#[test]
 fn a_person_may_change_owners() {
     let (repo, mem) = published();
     repo.commit(&[(

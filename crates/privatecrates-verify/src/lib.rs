@@ -67,10 +67,9 @@ pub struct Report {
     pub state: State,
 }
 
-impl Report {
-    pub fn has_errors(&self) -> bool {
-        self.findings.iter().any(|f| f.severity == Severity::Error)
-    }
+/// Whether any finding is an error, which fails the run.
+pub fn has_errors(findings: &[Finding]) -> bool {
+    findings.iter().any(|f| f.severity == Severity::Error)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -145,17 +144,31 @@ pub fn verify(
     // Current content of the files that matter, as the history is replayed.
     let mut files: HashMap<String, String> = HashMap::new();
     let mut appended: BTreeMap<String, Appended> = BTreeMap::new();
+    // privatecrates.toml's bytes as the history is replayed, judged as the server reads them.
+    let mut settings: Option<Vec<u8>> = None;
 
     for commit in &commits {
-        let mut changes: Vec<(String, Option<String>)> = git
-            .changed_paths(commit)?
-            .into_iter()
-            .filter(|p| p.starts_with(INDEX_DIR) || p.starts_with(OWNERS_DIR) || p == SETTINGS_PATH)
-            .map(|p| {
-                let content = git.show(commit, &p).ok();
-                (p, content)
-            })
-            .collect();
+        let mut changes: Vec<(String, Option<String>)> = Vec::new();
+        for changed in git.changed_paths(commit)? {
+            let path = changed.path;
+            if !(path.starts_with(INDEX_DIR)
+                || path.starts_with(OWNERS_DIR)
+                || path == SETTINGS_PATH)
+            {
+                continue;
+            }
+            let bytes = if changed.deleted {
+                None
+            } else {
+                Some(git.file(commit, &path)?)
+            };
+            if path == SETTINGS_PATH {
+                settings.clone_from(&bytes);
+            }
+            // A file that is not UTF-8 stays present, and the checks that parse its text report it.
+            let content = bytes.map(|b| String::from_utf8_lossy(&b).into_owned());
+            changes.push((path, content));
+        }
         // Owners files first, so an index line is attributed to the owners in force after its commit.
         changes.sort_by_key(|(p, _)| !p.starts_with(OWNERS_DIR));
         let by_app = if checking && !changes.is_empty() {
@@ -189,10 +202,8 @@ pub fn verify(
             checking = true;
         }
     }
-    // `files` now holds the head commit's content.
-    v.findings.extend(settings::check_settings(
-        files.get(SETTINGS_PATH).map(|s| s.as_bytes()),
-    ));
+    v.findings
+        .extend(settings::check_settings(settings.as_deref()));
 
     let mut versions = state.versions.clone();
     let mut names = BTreeSet::new();

@@ -9,10 +9,10 @@ use std::{
     process::ExitCode,
 };
 
-use clap::Parser;
+use clap::{CommandFactory, Parser, error::ErrorKind as UsageError};
 use privatecrates_common::storage::SETTINGS_PATH;
 use privatecrates_verify::{
-    Finding, Options, Severity, State, VerifyError, git::Git, remote::GitHub,
+    Finding, Options, Severity, State, VerifyError, git::Git, has_errors, remote::GitHub,
     settings::check_settings, verify,
 };
 
@@ -22,40 +22,49 @@ struct Args {
     /// The registry's base URL, e.g. https://acme.privatecrates.dev
     #[arg(long)]
     registry: String,
-    /// The storage repository, `owner/name`. Defaults to the repository the workflow runs in.
-    #[arg(
-        long,
-        env = "GITHUB_REPOSITORY",
-        required_unless_present = "settings_only"
-    )]
+    /// The storage repository, `owner/name`. Defaults to the repository the workflow runs in. Needed unless
+    /// `--settings-only` is given.
+    #[arg(long, env = "GITHUB_REPOSITORY")]
     repo: Option<String>,
-    /// A token that can read the storage repository.
-    #[arg(
-        long,
-        env = "GITHUB_TOKEN",
-        hide_env_values = true,
-        required_unless_present = "settings_only"
-    )]
+    /// A token that can read the storage repository. Needed unless `--settings-only` is given.
+    #[arg(long, env = "GITHUB_TOKEN", hide_env_values = true)]
     token: Option<String>,
     /// The local clone, with full history.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
     /// Where to keep what has been verified, so later runs check only what is new.
-    #[arg(long, default_value = ".privatecrates-verify.json")]
+    #[arg(
+        long,
+        default_value = ".privatecrates-verify.json",
+        conflicts_with = "settings_only"
+    )]
     state: PathBuf,
     /// The login of the registry's storage App bot.
-    #[arg(long, default_value = "privatecrates-storage[bot]")]
+    #[arg(
+        long,
+        default_value = "privatecrates-storage[bot]",
+        conflicts_with = "settings_only"
+    )]
     storage_app: String,
     #[arg(long, env = "GITHUB_API_URL", default_value = "https://api.github.com")]
     github_api: String,
-    #[arg(long, default_value = "https://token.actions.githubusercontent.com")]
+    #[arg(
+        long,
+        default_value = "https://token.actions.githubusercontent.com",
+        conflicts_with = "settings_only"
+    )]
     oidc_issuer: String,
     #[arg(
         long,
-        default_value = "https://token.actions.githubusercontent.com/.well-known/jwks"
+        default_value = "https://token.actions.githubusercontent.com/.well-known/jwks",
+        conflicts_with = "settings_only"
     )]
     oidc_jwks: String,
-    #[arg(long, default_value = "https://crates.io")]
+    #[arg(
+        long,
+        default_value = "https://crates.io",
+        conflicts_with = "settings_only"
+    )]
     crates_io: String,
     /// Check only privatecrates.toml in the checkout, for a pull request: no history, no state, no network.
     #[arg(long)]
@@ -77,7 +86,16 @@ fn main() -> ExitCode {
             }
         }
     } else {
-        match verify_history(args) {
+        let (Some(repo), Some(token)) = (args.repo.clone(), args.token.clone()) else {
+            Args::command()
+                .error(
+                    UsageError::MissingRequiredArgument,
+                    "--repo and --token (or GITHUB_REPOSITORY and GITHUB_TOKEN) are needed to verify the history; \
+                     give --settings-only to check just privatecrates.toml",
+                )
+                .exit();
+        };
+        match verify_history(args, repo, token) {
             Ok(findings) => findings,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -86,7 +104,7 @@ fn main() -> ExitCode {
         }
     };
     print(&findings, json);
-    if findings.iter().any(|f| f.severity == Severity::Error) {
+    if has_errors(&findings) {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -103,14 +121,11 @@ fn read_settings(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 /// Verifies the whole history, from the state file's last commit on, and saves the new state.
-fn verify_history(args: Args) -> Result<Vec<Finding>, VerifyError> {
+fn verify_history(args: Args, repo: String, token: String) -> Result<Vec<Finding>, VerifyError> {
     let state: State = std::fs::read_to_string(&args.state)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    let (Some(repo), Some(token)) = (args.repo, args.token) else {
-        unreachable!("clap requires --repo and --token without --settings-only");
-    };
     let remote = GitHub {
         http: GitHub::client(),
         api: args.github_api.trim_end_matches('/').to_owned(),
