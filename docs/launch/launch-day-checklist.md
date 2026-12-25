@@ -161,8 +161,8 @@ Details: https://privatecrates.dev/docs/security
 
 **What if a developer's laptop is stolen?**
 On GitHub the token lets the thief list repository metadata, nothing else. Through us it reads the crates that
-developer could read, until they sign out everywhere, which takes effect within seconds. It can't publish:
-publishing is from Actions only unless an admin allows laptops.
+developer could read and yanks where they have push, until they sign out everywhere, which takes effect within seconds.
+It can't publish: publishing is from Actions only unless an admin allows laptops.
 
 **Do you have SOC 2 or ISO 27001?**
 Not yet, and no independent penetration test yet. They are on the roadmap on the trust page. We'd rather say so.
