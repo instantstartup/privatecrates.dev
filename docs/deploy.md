@@ -444,9 +444,9 @@ organisation to take.
    ```
 
 4. Check whether either of our Apps is still installed on the account (the App's settings on GitHub →
-   **Install App** lists every installation). If one is, the account still uses PrivateCrates: while it is served
-   under its name, the next discovery (within 10 minutes) records it as the name's holder again, because serving it
-   needs the record. Tell them so, and that the record can be deleted for good once both Apps are uninstalled.
+   **Install App** lists every installation). If one is, stop here: the account still uses PrivateCrates, and the
+   record is what keeps its name its own. Deleting it would free the name to whichever organisation naming it
+   installed the storage App first, which may be another. Tell them to uninstall both Apps first, then ask again.
 5. Delete the row in production: do steps 1 and 2 of §6.3's dump (key, SSH to the Postgres service), then inside
    the container run
 
