@@ -13,6 +13,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use bytes::Bytes;
+use privatecrates_common::audience;
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -100,6 +101,57 @@ async fn publish_past_the_cap_by_content_length_is_refused_unread() {
     assert_eq!(answer.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(answer.code, "request::body_too_large");
     assert!(!answer.polled, "the body was read");
+}
+
+#[tokio::test]
+async fn publish_whose_stream_passes_the_cap_is_refused() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    let writer = h.fake.add_user("alice", "ghu_", &[(repo, true)]);
+    // The harness's cap is 2 MiB; this body declares no length and runs past it.
+    let answer = publish_watched(&h, Some(&writer), 3 * MIB, None).await;
+    assert_eq!(answer.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(answer.code, "request::body_too_large");
+}
+
+/// A workflow's token is checked for who sent it before the body, and for what it was issued for after: a token
+/// issued for other bytes, another version or another crate publishes nothing.
+#[tokio::test]
+async fn a_workflow_token_for_anything_but_these_bytes_is_refused() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    let krate = Crate::new("story_engine", "0.1.0", "acme/story-engine");
+    let other = Crate::new("story_engine", "0.1.1", "acme/story-engine");
+    assert_ne!(krate.cksum(), other.cksum());
+    let claims = h
+        .fake
+        .actions_claims(&h.org, "acme/story-engine", repo, "release.yml");
+    let base = h.base();
+    for (case, audience) in [
+        (
+            "other bytes",
+            audience::publish(&base, &krate.name, &krate.version, &other.cksum()),
+        ),
+        (
+            "another version",
+            audience::publish(&base, &krate.name, &other.version, &krate.cksum()),
+        ),
+        (
+            "another crate",
+            audience::publish(&base, "other_crate", &krate.version, &krate.cksum()),
+        ),
+    ] {
+        let token = h.fake.oidc_token(&audience, &claims);
+        let response = h.publish(&krate, &token).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{case}");
+        let error: Value = response.json().await.unwrap();
+        assert_eq!(
+            error["errors"][0]["code"], "publish::token_not_bound",
+            "{case}: {error}"
+        );
+    }
+    // The same workflow, with a token for these bytes, publishes them.
+    h.publish_from_ci("acme/story-engine", repo, &krate).await;
 }
 
 #[tokio::test]
