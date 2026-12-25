@@ -763,10 +763,13 @@ as start-up ([scaling.md §2](scaling.md#2-limits), *Registries unavailable whil
 
 The server starts and serves the website and docs without GitHub, then discovers tenants in the background,
 retrying after 5 s, 10 s, 20 s and so on, up to `TENANT_REFRESH_SECS`, or after as long as GitHub asks when it limits
-our rate. The same backoff follows a failure after the first success; a success goes back to one discovery every
-`TENANT_REFRESH_SECS`. While the first discovery runs, registry hosts and the account API wait up to 3 s for it,
-then answer 503 with `Retry-After: 1`; once a discovery has failed with none succeeded, they answer 503 at once.
-Until the first discovery succeeds, `/healthz` answers 503 with one line saying why:
+our rate. The same backoff follows a failure after the first success; a success of every organisation goes back to
+one discovery every `TENANT_REFRESH_SECS`. A webhook, onboarding read or registry setup that needs a discovery asks for
+one of its organisation and waits up to 15 s for it; however many ask, discoveries start at most every 10 s, never
+before a failure's backoff ends, and each loads only the organisations asked for and those whose installations
+changed. While the first discovery runs, registry hosts and
+the account API wait up to 3 s for it, then answer 503 with `Retry-After: 1`; once a discovery has failed with none
+succeeded, they answer 503 at once. Until the first discovery succeeds, `/healthz` answers 503 with one line saying why:
 
 | `/healthz` body | Meaning | What to do |
 | --- | --- | --- |

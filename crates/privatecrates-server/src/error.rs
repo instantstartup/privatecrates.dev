@@ -919,7 +919,7 @@ impl From<DiscoveryError> for ApiError {
     fn from(e: DiscoveryError) -> Self {
         match e {
             DiscoveryError::GitHub { source } => source.into(),
-            DiscoveryError::Records { source } => source.into(),
+            DiscoveryError::Records { source } => Self::Records { source },
         }
     }
 }

@@ -23,7 +23,7 @@ use crate::{
     AppState,
     error::ApiError,
     github,
-    tenant::{NotDiscovered, SETTINGS_PATH, Tenant},
+    tenant::{NotDiscovered, SETTINGS_PATH, Scope, Tenant},
 };
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -172,7 +172,7 @@ fn verify(secrets: &[Vec<u8>], headers: &HeaderMap, body: &[u8]) -> Result<(), A
 #[derive(Deserialize)]
 struct Payload {
     action: Option<String>,
-    installation: Option<Id>,
+    installation: Option<Installation>,
     organization: Option<Id>,
     /// `organization` events: the member added or removed.
     membership: Option<OrgMembership>,
@@ -194,9 +194,17 @@ struct Id {
 }
 
 #[derive(Deserialize)]
+struct Installation {
+    id: u64,
+    /// `installation` and `installation_repositories` events: the organisation or user that installed the App.
+    account: Option<Id>,
+}
+
+#[derive(Deserialize)]
 struct Repository {
     id: u64,
     default_branch: Option<String>,
+    owner: Option<Id>,
 }
 
 #[derive(Deserialize)]
@@ -248,6 +256,16 @@ impl Payload {
             })
     }
 
+    /// What a discovery the event calls for loads: the account the installation belongs to, or else the owner of the
+    /// repository; every organisation when the payload names neither.
+    fn discovery_scope(&self) -> Scope {
+        let installed = self.installation.as_ref().and_then(|i| i.account.as_ref());
+        let owner = self.repository.as_ref().and_then(|r| r.owner.as_ref());
+        installed
+            .or(owner)
+            .map_or(Scope::All, |account| Scope::org(account.id))
+    }
+
     /// The tenant of the App installation that sent the event.
     fn tenant(&self, state: &AppState) -> Result<Option<Arc<Tenant>>, NotDiscovered> {
         let Some(installation) = self.installation.as_ref().map(|i| i.id) else {
@@ -269,13 +287,14 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
         // An App was installed, removed, suspended or given other repositories: the tenant may have appeared,
         // gone or changed, and so may what its users can see.
         "installation" | "installation_repositories" => {
-            if let Some(tenant) = payload()?.tenant(state)? {
+            let payload = payload()?;
+            if let Some(tenant) = payload.tenant(state)? {
                 state
                     .permissions
                     .forget_installation(tenant.reader_installation)
                     .await;
             }
-            state.discover().await?;
+            state.discover_for(payload.discovery_scope()).await?;
         }
         "organization" | "membership" | "member" | "github_app_authorization" => {
             let payload = payload()?;
@@ -310,7 +329,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
                 // Only the storage App, installed on storage repositories alone, receives pushes: this one is to an
                 // organisation's storage repository that is not served, perhaps for settings that did not load.
                 if payload.unserved_push_rediscovers() {
-                    state.discover().await?;
+                    state.discover_for(payload.discovery_scope()).await?;
                 }
                 return Ok(());
             };
@@ -322,7 +341,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
             state.compliance.invalidate(tenant.storage_repo_id).await;
             // A changed slug or other setting takes effect only through discovery.
             if tenant.file_sha(SETTINGS_PATH) != settings {
-                state.discover().await?;
+                state.discover_for(Scope::org(tenant.org_id)).await?;
             }
         }
         _ => {}
@@ -420,6 +439,28 @@ mod tests {
             serde_json::from_str(r#"{"action":"revoked","sender":{"id":9}}"#).unwrap();
         assert_eq!(payload.user("github_app_authorization"), Some(9));
         assert_eq!(payload.user("team"), None);
+    }
+
+    #[test]
+    fn a_discovery_an_event_calls_for_loads_the_account_it_names() {
+        for (body, scope) in [
+            (
+                r#"{"installation":{"id":1,"account":{"id":7}},"repository":{"id":2,"owner":{"id":8}}}"#,
+                Scope::org(7),
+            ),
+            (
+                r#"{"installation":{"id":1},"repository":{"id":2,"owner":{"id":8}}}"#,
+                Scope::org(8),
+            ),
+            (
+                r#"{"installation":{"id":1},"repository":{"id":2}}"#,
+                Scope::All,
+            ),
+            (r#"{}"#, Scope::All),
+        ] {
+            let payload: Payload = serde_json::from_str(body).unwrap();
+            assert_eq!(payload.discovery_scope(), scope, "{body}");
+        }
     }
 
     #[test]

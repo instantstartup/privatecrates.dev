@@ -6,7 +6,7 @@
 //! names its content.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{Arc, RwLock},
     time::Duration,
 };
@@ -464,7 +464,9 @@ impl From<&DiscoveryError> for NotDiscovered {
 }
 
 /// Why a discovery failed as a whole. An organisation whose own load fails is no failure of discovery.
-#[derive(Debug, Error, Diagnostic)]
+///
+/// Clone, so that every request waiting on one run gets its error: the source that is not Clone is shared.
+#[derive(Debug, Clone, Error, Diagnostic)]
 pub enum DiscoveryError {
     #[error("a call to GitHub failed")]
     #[diagnostic(code(tenant::github))]
@@ -476,9 +478,58 @@ pub enum DiscoveryError {
     #[error("reading or recording which organisation holds each registry name failed")]
     #[diagnostic(code(tenant::slug_holders))]
     Records {
-        #[from]
-        source: RecordsError,
+        #[source]
+        source: Arc<RecordsError>,
     },
+}
+
+impl From<RecordsError> for DiscoveryError {
+    fn from(source: RecordsError) -> Self {
+        Self::Records {
+            source: Arc::new(source),
+        }
+    }
+}
+
+/// The organisations a discovery loads afresh. A tenant outside it whose two installations GitHub still lists
+/// unchanged stays as the last discovery loaded it, at no GitHub call; one newly listed, or with another installation,
+/// loads whatever the scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    All,
+    Orgs(BTreeSet<u64>),
+}
+
+/// Whether a discovery of `scope` keeps `earlier` as the last discovery loaded it, at no GitHub call, now that GitHub
+/// lists its organisation's installations as `reader` and `storage`.
+fn kept_unloaded(earlier: &Tenant, scope: &Scope, reader: u64, storage: u64) -> bool {
+    !scope.covers(earlier.org_id)
+        && earlier.reader_installation == reader
+        && earlier.storage_installation == storage
+}
+
+impl Scope {
+    pub fn org(org_id: u64) -> Self {
+        Self::Orgs(BTreeSet::from([org_id]))
+    }
+
+    /// The scope that loads what either does.
+    pub fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Orgs(mut a), Self::Orgs(b)) => {
+                a.extend(b);
+                Self::Orgs(a)
+            }
+            _ => Self::All,
+        }
+    }
+
+    fn covers(&self, org_id: u64) -> bool {
+        match self {
+            Self::All => true,
+            Self::Orgs(orgs) => orgs.contains(&org_id),
+        }
+    }
 }
 
 /// What a successful [`Tenants::discover`] found.
@@ -510,9 +561,6 @@ pub struct Tenants {
     known: watch::Sender<Result<Known, NotDiscovered>>,
     /// How many [`Tenants::first_discovery`] calls are waiting now.
     waiting: watch::Sender<usize>,
-    /// Held by a discovery from its start to its recorded outcome: each one starts from the outcome of the one
-    /// before, and none records over a later one.
-    discovering: Mutex<()>,
 }
 
 impl Default for Tenants {
@@ -520,7 +568,6 @@ impl Default for Tenants {
         Self {
             known: watch::Sender::new(Err(NotDiscovered::Discovering)),
             waiting: watch::Sender::new(0),
-            discovering: Mutex::new(()),
         }
     }
 }
@@ -600,18 +647,19 @@ impl Tenants {
         self.waiting.subscribe()
     }
 
-    /// Rebuilds the tenant list from our Apps' installations and the slug holders in `records`, and records the
-    /// outcome: a failure keeps the last known tenants, or before any success records why they are unknown. Waits
-    /// for a discovery already running to end first.
+    /// Rebuilds the tenant list from our Apps' installations and the slug holders in `records`, loading the tenants
+    /// `scope` names, and records the outcome: a failure keeps the last known tenants, or before any success records
+    /// why they are unknown. Each discovery starts from the one before's outcome, so two at once could record over a
+    /// later state: the server's one caller is [`crate::discovery::keep_discovering`], which runs one at a time.
     pub async fn discover(
         &self,
         gh: &GitHub,
         blobs: &BlobCache,
         records: &dyn Records,
         now: OffsetDateTime,
+        scope: &Scope,
     ) -> Result<Discovered, DiscoveryError> {
-        let _one_at_a_time = self.discovering.lock().await;
-        match self.assign(gh, blobs, records, now).await {
+        match self.assign(gh, blobs, records, now, scope).await {
             Ok(Assigned {
                 served, holders, ..
             }) => {
@@ -639,9 +687,10 @@ impl Tenants {
         blobs: &BlobCache,
         records: &dyn Records,
         now: OffsetDateTime,
+        scope: &Scope,
     ) -> Result<Assigned, DiscoveryError> {
         let holders = records.slug_holders().await?;
-        let (claimants, present) = self.find(gh, blobs).await?;
+        let (claimants, present) = self.find(gh, blobs, scope).await?;
         let lapse = slugs::lapse(&holders, &present, now);
         if !lapse.is_empty() {
             records.record_lapse(&lapse, now).await?;
@@ -684,11 +733,13 @@ impl Tenants {
     /// The tenants our Apps' installations make, each claiming the slug its settings name. An organisation is a tenant
     /// when it has installed both Apps, the storage App on exactly one repository with a valid settings file; one
     /// whose load fails stays the tenant it was at the last discovery, if it was one. Also answers the accounts that
-    /// have installed either App, suspended or not: those still using PrivateCrates.
+    /// have installed either App, suspended or not: those still using PrivateCrates. Only tenants `scope` names, or
+    /// whose installations changed, are loaded.
     async fn find(
         &self,
         gh: &GitHub,
         blobs: &BlobCache,
+        scope: &Scope,
     ) -> Result<(Vec<Claimant>, HashSet<u64>), GitHubError> {
         let reader_installations = gh.installations(AppKind::Reader).await?;
         let storage_installations = gh.installations(AppKind::Storage).await?;
@@ -709,34 +760,45 @@ impl Tenants {
             .collect();
         // Before the first discovery there is no earlier tenant to reuse.
         let earlier = self.all().unwrap_or_default();
+        let mut claimants = Vec::new();
+        let mut to_load = Vec::new();
+        for (reader, storage) in candidates {
+            let existing = earlier
+                .iter()
+                .find(|t| t.org_id == storage.account.id)
+                .cloned();
+            match existing
+                .clone()
+                .filter(|t| kept_unloaded(t, scope, reader, storage.id))
+            {
+                Some(tenant) => claimants.push(Claimant {
+                    tenant,
+                    installed_at: storage.created_at,
+                }),
+                None => to_load.push((reader, storage, existing)),
+            }
+        }
         // Several organisations load at once: start-up takes a few GitHub calls per organisation, plus one per
         // crate, and one after another that grows with every customer.
-        let loads: Vec<_> = candidates
+        let loads: Vec<_> = to_load
             .into_iter()
-            .map(|(reader, storage)| {
-                let existing = earlier
-                    .iter()
-                    .find(|t| t.org_id == storage.account.id)
-                    .cloned();
-                async move {
-                    let result = load(
-                        gh,
-                        blobs,
-                        reader,
-                        storage.id,
-                        &storage.account,
-                        existing.clone(),
-                    )
-                    .await;
-                    (storage, existing, result)
-                }
+            .map(|(reader, storage, existing)| async move {
+                let result = load(
+                    gh,
+                    blobs,
+                    reader,
+                    storage.id,
+                    &storage.account,
+                    existing.clone(),
+                )
+                .await;
+                (storage, existing, result)
             })
             .collect();
         let loaded: Vec<_> = futures_util::stream::iter(loads)
             .buffer_unordered(TENANT_CONCURRENCY)
             .collect()
             .await;
-        let mut claimants = Vec::new();
         for (storage, existing, result) in loaded {
             let error = match result {
                 Ok(tenant) => {
@@ -974,6 +1036,27 @@ pub(crate) mod tests {
         Known {
             served: HashMap::from([("acme".to_owned(), Arc::new(tenant("acme")))]),
             holders: HashMap::from([("acme".to_owned(), 100)]),
+        }
+    }
+
+    /// The fixture is organisation 100, reader installation 1, storage installation 2.
+    #[test]
+    fn a_tenant_outside_the_scope_is_kept_unloaded_only_while_its_installations_are_unchanged() {
+        let earlier = tenant("acme");
+        let others = Scope::Orgs(BTreeSet::from([7, 8]));
+        for (scope, reader, storage, kept) in [
+            (&others, 1, 2, true),
+            (&others, 3, 2, false),
+            (&others, 1, 3, false),
+            (&Scope::org(100), 1, 2, false),
+            (&Scope::Orgs(BTreeSet::from([7, 100])), 1, 2, false),
+            (&Scope::All, 1, 2, false),
+        ] {
+            assert_eq!(
+                kept_unloaded(&earlier, scope, reader, storage),
+                kept,
+                "{scope:?}, reader {reader}, storage {storage}"
+            );
         }
     }
 

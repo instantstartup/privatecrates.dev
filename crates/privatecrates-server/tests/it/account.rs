@@ -1,6 +1,6 @@
 //! The website's sign-in, session and account API (docs/website-api.md).
 
-use crate::common::{Crate, Harness, Options, cookie, error_code};
+use crate::common::{Crate, DiscoverAll, Harness, Options, cookie, error_code};
 use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::{github::AppKind, records::Accepted};
 use privatecrates_testkit::{READER_APP_ID, STORAGE_APP_ID, StorageSelection};
@@ -840,6 +840,30 @@ async fn settings_are_never_overwritten() {
         .unwrap();
     assert_eq!(statuses(&doc)[4], "done");
     assert_eq!(doc["suggested_slug"], "initech");
+}
+
+#[tokio::test]
+async fn an_onboarding_read_loads_its_own_organisation_and_no_other() {
+    let h = Harness::start().await;
+    // Both Apps and its settings, but not served yet, as after a missed webhook: the read asks for a discovery.
+    let initech = h.fake.add_org("initech", "initech");
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &initech, "admin");
+    let session = h.sign_in(&token).await;
+    h.fake.clear_calls();
+
+    let response = h.api_get("/api/orgs/initech/onboarding", &session).await;
+    assert_eq!(response.status(), 200);
+    assert!(h.state.tenants.by_org(initech.id).unwrap().is_some());
+    let calls = h.fake.calls();
+    let acme_repo = format!("/repos/{}/", h.org.login);
+    let acme_mint = format!("/app/installations/{}/", h.org.storage_installation);
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.contains(&acme_repo) || c.contains(&acme_mint)),
+        "acme, served and unchanged, costs no call: {calls:?}"
+    );
 }
 
 #[tokio::test]

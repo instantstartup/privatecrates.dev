@@ -13,7 +13,7 @@ use privatecrates_server::{
 use privatecrates_testkit::kms::FakeKms;
 use serde_json::Value;
 
-use crate::common::{Harness, error_code};
+use crate::common::{DiscoverAll, Harness, error_code};
 
 const READER_KEY: &str =
     "projects/p/locations/europe-west1/keyRings/apps/cryptoKeys/reader/cryptoKeyVersions/1";

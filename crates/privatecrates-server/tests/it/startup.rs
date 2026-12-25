@@ -1,8 +1,8 @@
 //! Discovery: how widely start-up loads organisations, and the bound our Apps' own calls keep meanwhile; what an
 //! organisation whose load fails keeps serving; and which organisation serves each registry name, across restarts,
-//! failed loads, discoveries at once and records that can't be reached.
+//! failed loads and records that can't be reached.
 
-use crate::common::Harness;
+use crate::common::{DiscoverAll, Harness};
 use async_trait::async_trait;
 use privatecrates_server::{
     github::APP_CALL_CONCURRENCY,
@@ -10,20 +10,10 @@ use privatecrates_server::{
         Acceptance, Accepted, Holder, HolderChange, IndexBlobSource, IndexHead, Lapse, Memory,
         Records, RecordsError,
     },
-    tenant::{DiscoveryError, NotDiscovered, Tenants},
+    tenant::{DiscoveryError, NotDiscovered, Scope, Tenants},
 };
 use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID};
-use std::{
-    collections::HashMap,
-    future::poll_fn,
-    pin::pin,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    task::Poll,
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use time::{OffsetDateTime, macros::datetime};
 use tokio::time::timeout;
 
@@ -174,10 +164,57 @@ async fn restarted(h: &Harness, records: &dyn Records) -> Tenants {
             &h.state.blobs,
             records,
             OffsetDateTime::now_utc(),
+            &Scope::All,
         )
         .await
         .unwrap();
     tenants
+}
+
+/// A discovery for one organisation loads it and any organisation newly listed, keeps the other tenants as they were
+/// without a call for them, and drops one GitHub no longer lists.
+#[tokio::test]
+async fn a_scoped_discovery_loads_only_its_organisation_and_changed_ones() {
+    let h = Harness::start().await;
+    let beta = h.fake.add_org("beta", "beta");
+    let gamma = h.fake.add_org("gamma", "gamma");
+    h.state.discover().await.unwrap();
+    let beta_before = h.state.tenants.by_org(beta.id).unwrap().unwrap();
+    let delta = h.fake.add_org("delta", "delta");
+    h.fake.uninstall_app(&gamma, STORAGE_APP_ID);
+
+    h.fake.clear_calls();
+    h.state
+        .tenants
+        .discover(
+            &h.state.gh,
+            &h.state.blobs,
+            h.state.terms.records(),
+            OffsetDateTime::now_utc(),
+            &Scope::org(h.org.id),
+        )
+        .await
+        .unwrap();
+
+    let calls = h.fake.calls();
+    let read = |org: &Org| {
+        let repo = format!("/repos/{}/", org.login);
+        calls.iter().any(|c| c.contains(&repo))
+    };
+    let minted = |org: &Org| {
+        let mint = format!("/app/installations/{}/", org.storage_installation);
+        calls.iter().any(|c| c.contains(&mint))
+    };
+    assert!(read(&h.org), "acme, asked for, loads: {calls:?}");
+    assert!(read(&delta), "delta, newly listed, loads: {calls:?}");
+    assert!(
+        !read(&beta) && !minted(&beta),
+        "beta, unchanged, costs no call: {calls:?}"
+    );
+    let beta_after = h.state.tenants.by_org(beta.id).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&beta_before, &beta_after));
+    assert!(h.state.tenants.by_org(delta.id).unwrap().is_some());
+    assert!(h.state.tenants.by_org(gamma.id).unwrap().is_none());
 }
 
 #[tokio::test]
@@ -188,7 +225,7 @@ async fn a_name_is_freed_six_years_after_its_holder_stops_using_privatecrates() 
     let discover_at = |now| {
         h.state
             .tenants
-            .discover(&h.state.gh, &h.state.blobs, records, now)
+            .discover(&h.state.gh, &h.state.blobs, records, now, &Scope::All)
     };
     let left_at = datetime!(2026-03-10 12:00 UTC);
     discover_at(left_at - time::Duration::days(1))
@@ -281,136 +318,6 @@ async fn a_registry_name_stays_with_its_holder_while_the_holder_fails_to_load() 
     h.fake.clear_faults();
     h.state.discover().await.unwrap();
     assert_eq!(serving(&h.state.tenants, "acme"), Some(h.org.id));
-}
-
-#[tokio::test]
-async fn a_discovery_started_during_another_records_the_later_state() {
-    let h = Harness::start().await;
-    // The first discovery waits at the fake while reading acme's tree, after listing acme as installed.
-    let hold = h.fake.hold(&tree_path(&h.org));
-    let state = h.state.clone();
-    let first = tokio::spawn(async move { state.discover().await });
-    hold.until_held(1).await;
-
-    h.fake.uninstall_app(&h.org, STORAGE_APP_ID);
-    let records = Watched {
-        records: h.state.terms.records(),
-        read: AtomicBool::new(false),
-    };
-    let mut second = pin!(h.state.tenants.discover(
-        &h.state.gh,
-        &h.state.blobs,
-        &records,
-        OffsetDateTime::now_utc()
-    ));
-    // One poll takes the second discovery as far as it goes without waiting: to its first read of the records,
-    // unless it waits for the first discovery to end.
-    let polled = poll_fn(|cx| Poll::Ready(second.as_mut().poll(cx))).await;
-    assert!(polled.is_pending());
-    assert!(
-        !records.read.load(Ordering::SeqCst),
-        "the second discovery read the records while the first was running"
-    );
-
-    hold.release();
-    first.await.unwrap().unwrap();
-    second.await.unwrap();
-    assert!(h.state.tenants.by_org(h.org.id).unwrap().is_none());
-}
-
-/// Records that note when a discovery first reads them.
-struct Watched<'a> {
-    records: &'a dyn Records,
-    read: AtomicBool,
-}
-
-#[async_trait]
-impl Records for Watched<'_> {
-    async fn migrate(&self) -> Result<(), RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn accept(&self, _: &Acceptance<'_>) -> Result<bool, RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn acceptance(&self, _: u64, _: &str) -> Result<Option<Accepted>, RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn provenance_verified(&self, _: &[u8; 32]) -> Result<bool, RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn record_provenance_verified(&self, _: &[u8; 32]) -> Result<(), RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn slug_holders(&self) -> Result<HashMap<String, Holder>, RecordsError> {
-        self.read.store(true, Ordering::SeqCst);
-        self.records.slug_holders().await
-    }
-
-    async fn set_slug_holders(&self, changes: &[HolderChange]) -> Result<(), RecordsError> {
-        self.records.set_slug_holders(changes).await
-    }
-
-    async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError> {
-        self.records.record_lapse(lapse, now).await
-    }
-
-    async fn index_head(&self, _: u64, _: &str) -> Result<Option<IndexHead>, RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn clear_pending(
-        &self,
-        _: u64,
-        _: &str,
-        _: &str,
-    ) -> Result<Option<IndexHead>, RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn record_pending(
-        &self,
-        _: u64,
-        _: u64,
-        _: &str,
-        _: &str,
-    ) -> Result<IndexHead, RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn record_committed(
-        &self,
-        _: u64,
-        _: u64,
-        _: &str,
-        _: &str,
-    ) -> Result<IndexHead, RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn promote_pending(
-        &self,
-        _: u64,
-        _: &str,
-        _: &str,
-    ) -> Result<Option<IndexHead>, RecordsError> {
-        Err(unreachable())
-    }
-
-    async fn record_judged(
-        &self,
-        _: u64,
-        _: u64,
-        _: &str,
-        _: &str,
-        _: IndexBlobSource,
-    ) -> Result<Option<IndexHead>, RecordsError> {
-        Err(unreachable())
-    }
 }
 
 /// Records whose database can't be reached: every call fails.
@@ -527,6 +434,7 @@ async fn while_the_records_are_unreachable_discovery_fails_and_no_name_changes_h
             &h.state.blobs,
             &Unreachable,
             OffsetDateTime::now_utc(),
+            &Scope::All,
         )
         .await;
     assert!(
@@ -550,6 +458,7 @@ async fn while_the_records_are_unreachable_discovery_fails_and_no_name_changes_h
             &h.state.blobs,
             &Unreachable,
             OffsetDateTime::now_utc(),
+            &Scope::All,
         )
         .await;
     assert!(matches!(failed, Err(DiscoveryError::Records { .. })));

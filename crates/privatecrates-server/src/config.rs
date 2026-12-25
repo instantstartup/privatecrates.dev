@@ -37,6 +37,15 @@ pub const NEW_TOKENS_PER_ORGANISATION: TokenBucketConfig = TokenBucketConfig {
 /// that Cargo, which retries a 503, is not held long.
 pub const FIRST_DISCOVERY_WAIT: Duration = Duration::from_secs(3);
 
+/// [`Config::discovery_interval`] outside tests: however many requests ask for a discovery, they call GitHub at most
+/// once per interval.
+pub const DISCOVERY_INTERVAL: Duration = Duration::from_secs(10);
+
+/// [`Config::demand_wait`] outside tests: a request that asked for a discovery waits for it at most this long, then
+/// goes on with the tenants known. Longer than [`DISCOVERY_INTERVAL`], so that a run held back by the interval is
+/// still waited for.
+pub const DEMAND_WAIT: Duration = Duration::from_secs(15);
+
 #[derive(Clone)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -95,6 +104,12 @@ pub struct Config {
     /// How long a request that needs tenants waits for the first discovery before it answers 503: 3 s, a field only
     /// so that tests can shorten it.
     pub first_discovery_wait: Duration,
+    /// The least time between the starts of two discoveries: [`DISCOVERY_INTERVAL`], a field only so that tests can
+    /// shorten it.
+    pub discovery_interval: Duration,
+    /// How long a request waits for the discovery it asked for: [`DEMAND_WAIT`], a field only so that tests can
+    /// shorten it.
+    pub demand_wait: Duration,
 }
 
 #[derive(Clone)]
@@ -297,6 +312,8 @@ impl Config {
             tenant_refresh: Duration::from_secs(parse_or("TENANT_REFRESH_SECS", 600)?),
             storage_refresh: Duration::from_secs(parse_or("STORAGE_REFRESH_SECS", 60)?),
             first_discovery_wait: FIRST_DISCOVERY_WAIT,
+            discovery_interval: DISCOVERY_INTERVAL,
+            demand_wait: DEMAND_WAIT,
         })
     }
 
@@ -595,6 +612,8 @@ pub(crate) mod tests {
             tenant_refresh: Duration::from_secs(600),
             storage_refresh: Duration::from_secs(60),
             first_discovery_wait: FIRST_DISCOVERY_WAIT,
+            discovery_interval: DISCOVERY_INTERVAL,
+            demand_wait: DEMAND_WAIT,
         }
     }
 

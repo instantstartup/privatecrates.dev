@@ -1,6 +1,6 @@
 //! GitHub's rate limits and outages: what we do when GitHub says wait, or fails for a moment.
 
-use crate::common::{Crate, Harness, error_code};
+use crate::common::{Crate, DiscoverAll, Harness, error_code};
 use privatecrates_testkit::ratelimit::Principal;
 
 const ASSETS: &str = "/releases/assets/";

@@ -1,6 +1,8 @@
 //! The registry's behaviour over HTTP, against a fake GitHub.
 
-use crate::common::{COMMIT, Crate, Harness, REGISTRY_TOKEN_SECRET, error_code, error_detail};
+use crate::common::{
+    COMMIT, Crate, DiscoverAll, Harness, REGISTRY_TOKEN_SECRET, error_code, error_detail,
+};
 use privatecrates_common::audience;
 use privatecrates_server::records::{IndexBlob, IndexBlobSource, IndexHead};
 use privatecrates_testkit::FakeGitHub;

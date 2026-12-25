@@ -1,6 +1,8 @@
 //! GitHub webhooks (SPEC §7): verification, and their effect on tenants, permission caches and storage snapshots.
 
-use crate::common::{Crate, Harness, READER_WEBHOOK_SECRET, STORAGE_WEBHOOK_SECRET, error_code};
+use crate::common::{
+    Crate, DiscoverAll, Harness, READER_WEBHOOK_SECRET, STORAGE_WEBHOOK_SECRET, error_code,
+};
 use serde_json::{Value, json};
 
 /// Delivers a webhook from the reader App, which sends most events.
