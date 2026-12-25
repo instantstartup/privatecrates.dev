@@ -5,8 +5,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use privatecrates_server::records::{
-    Acceptance, HolderChange, IndexBlobSource, IndexHead, Lapse, Postgres, Records, RecordsError,
-    Via,
+    Acceptance, HolderChange, IndexBlob, IndexBlobSource, IndexHead, Lapse, Postgres, Records,
+    RecordsError, Via,
 };
 use time::macros::datetime;
 
@@ -238,10 +238,12 @@ async fn lapse_marks_clears_and_frees() {
     assert_eq!(db.slug_holders().await.unwrap()[&slug("acme")].org_id, c);
 }
 
-fn head(blob: Option<&str>, source: IndexBlobSource, pending: Option<&str>) -> IndexHead {
+fn head(blob: Option<(&str, IndexBlobSource)>, pending: Option<&str>) -> IndexHead {
     IndexHead {
-        blob_sha: blob.map(str::to_owned),
-        source,
+        blob: blob.map(|(sha, source)| IndexBlob {
+            sha: sha.to_owned(),
+            source,
+        }),
         pending_sha: pending.map(str::to_owned),
     }
 }
@@ -249,37 +251,48 @@ fn head(blob: Option<&str>, source: IndexBlobSource, pending: Option<&str>) -> I
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
 async fn an_index_files_last_commit_is_kept_with_the_one_started_since() {
-    use IndexBlobSource::{Refused, Written};
+    use IndexBlobSource::Written;
     let db = database();
     db.migrate().await.unwrap();
     let org = fresh_org_id();
     let repo = org;
     assert_eq!(
         db.record_pending(org, repo, "index/a", "s1").await.unwrap(),
-        head(None, Refused, Some("s1"))
+        head(None, Some("s1"))
     );
     db.record_pending(org, repo, "index/a", "s2").await.unwrap();
-    // Replaced by the second commit started: promoting the first changes nothing.
+    // Replaced by the second commit started: settling the first changes nothing.
+    let started = Some(head(None, Some("s2")));
     assert_eq!(
         db.promote_pending(repo, "index/a", "s1").await.unwrap(),
-        Some(head(None, Refused, Some("s2")))
+        started
+    );
+    assert_eq!(
+        db.clear_pending(repo, "index/a", "s1").await.unwrap(),
+        started
     );
     for _ in 0..2 {
         assert_eq!(
             db.promote_pending(repo, "index/a", "s2").await.unwrap(),
-            Some(head(Some("s2"), Written, None))
+            Some(head(Some(("s2", Written)), None))
         );
     }
+    // A commit GitHub refused is dropped, and the last commit stays.
+    db.record_pending(org, repo, "index/a", "s9").await.unwrap();
+    assert_eq!(
+        db.clear_pending(repo, "index/a", "s9").await.unwrap(),
+        Some(head(Some(("s2", Written)), None))
+    );
     db.record_pending(org, repo, "index/a", "s3").await.unwrap();
     assert_eq!(
         db.record_committed(org, repo, "index/a", "s3")
             .await
             .unwrap(),
-        head(Some("s3"), Written, None)
+        head(Some(("s3", Written)), None)
     );
     assert_eq!(
         db.index_head(repo, "index/a").await.unwrap(),
-        Some(head(Some("s3"), Written, None))
+        Some(head(Some(("s3", Written)), None))
     );
     assert_eq!(
         db.promote_pending(repo + 1, "index/a", "s3").await.unwrap(),
@@ -296,10 +309,10 @@ async fn history_judges_only_where_nothing_was_committed_or_vouched_for() {
     let org = fresh_org_id();
     // (the write before, the verdict recorded, the row after), each case on a storage repository of its own.
     let cases = [
-        (None, Refused, head(Some("s2"), Refused, None)),
-        (Some(Refused), History, head(Some("s2"), History, None)),
-        (Some(History), Refused, head(Some("s1"), History, None)),
-        (Some(Written), History, head(Some("s1"), Written, None)),
+        (None, Refused, head(Some(("s2", Refused)), None)),
+        (Some(Refused), History, head(Some(("s2", History)), None)),
+        (Some(History), Refused, head(Some(("s1", History)), None)),
+        (Some(Written), History, head(Some(("s1", Written)), None)),
     ];
     for (repo, (before, judged, after)) in (org..).zip(cases) {
         match before {

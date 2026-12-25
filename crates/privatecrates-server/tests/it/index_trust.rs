@@ -6,7 +6,7 @@ use privatecrates_common::{
     index,
     storage::{crate_asset_name, index_path, owner_path, release_tag},
 };
-use privatecrates_server::records::{IndexBlobSource, IndexHead};
+use privatecrates_server::records::{IndexBlob, IndexBlobSource, IndexHead};
 use privatecrates_testkit::STORAGE_APP_LOGIN;
 
 const NAME: &str = "engine";
@@ -60,8 +60,10 @@ async fn head(h: &Harness, name: &str) -> Option<IndexHead> {
 /// The record of [`NAME`]'s current blob judged as `source`.
 fn judged(h: &Harness, source: IndexBlobSource) -> Option<IndexHead> {
     Some(IndexHead {
-        blob_sha: Some(current_sha(h, NAME)),
-        source,
+        blob: Some(IndexBlob {
+            sha: current_sha(h, NAME),
+            source,
+        }),
         pending_sha: None,
     })
 }
@@ -345,34 +347,36 @@ async fn an_undone_yank_is_not_served() {
 }
 
 #[tokio::test]
-async fn a_write_that_never_landed_is_not_trusted() {
-    let h = Harness::start().await;
-    let (repo, files) = story(&h, &["0.1.0"]).await;
-    let reader = h.fake.add_user("reader", "ghu_", &[(repo, false)]);
+async fn a_commit_github_refused_is_not_trusted() {
+    // What publishing 0.2.0 commits over 0.1.0's file, from a registry whose commits all succeed.
+    let made = Harness::start().await;
+    let (_, expected) = story(&made, &["0.1.0", "0.2.0"]).await;
+    // (GitHub's answer to each commit of the file, the answer to a fetch once its content is committed by hand)
+    for (status, fetched) in [(409, 409), (403, 409), (500, 200)] {
+        let h = Harness::start().await;
+        let (repo, files) = story(&h, &["0.1.0"]).await;
+        assert_eq!(files[0], expected[0]);
+        let reader = h.fake.add_user("reader", "ghu_", &[(repo, false)]);
+        h.fake.fail_every(
+            &format!("/contents/{}", index_path(STORY)),
+            status,
+            &[],
+            "{}",
+        );
+        let lost = Crate::new(STORY, "0.2.0", "acme/story-engine");
+        let token = h.publish_token("acme/story-engine", repo, "release.yml", &lost);
+        let failed = h.publish(&lost, &token).await;
+        assert!(
+            !failed.status().is_success(),
+            "{status}: {}",
+            failed.status()
+        );
+        h.fake.clear_faults();
 
-    // Every commit of 0.2.0's line conflicts, so the publish gives up.
-    h.fake
-        .fail_every(&format!("/contents/{}", index_path(STORY)), 409, &[], "{}");
-    let lost = Crate::new(STORY, "0.2.0", "acme/story-engine");
-    let token = h.publish_token("acme/story-engine", repo, "release.yml", &lost);
-    let failed = h.publish(&lost, &token).await;
-    assert!(!failed.status().is_success(), "{}", failed.status());
-    h.fake.clear_faults();
-    for version in ["0.3.0", "0.2.0"] {
-        let krate = Crate::new(STORY, version, "acme/story-engine");
-        h.publish_from_ci("acme/story-engine", repo, &krate).await;
+        // After a 5xx the commit may have been made, so it is still the registry's own.
+        commit_story(&h, &expected[1]).await;
+        assert_eq!(fetch_story(&h, &reader).await.status(), fetched, "{status}");
     }
-
-    // The content the first attempt would have committed: 0.1.0's file and 0.2.0's line.
-    let last = h.fake.file(h.org.storage_repo, &index_path(STORY)).unwrap();
-    let line = last
-        .lines()
-        .find(|l| l.contains("\"vers\":\"0.2.0\""))
-        .unwrap();
-    commit_story(&h, &format!("{}{line}\n", files[0])).await;
-    let refused = fetch_story(&h, &reader).await;
-    assert_eq!(refused.status(), 409);
-    assert_eq!(error_code(refused).await, "registry::index_not_trusted");
 }
 
 #[tokio::test]
@@ -403,14 +407,24 @@ async fn a_commit_whose_head_was_not_recorded_is_served_and_recorded() {
     assert_eq!(served.status(), 200);
     assert_eq!(served.text().await.unwrap(), yanked);
     let recorded = Some(IndexHead {
-        blob_sha: Some(sha),
-        source: IndexBlobSource::Written,
+        blob: Some(IndexBlob {
+            sha,
+            source: IndexBlobSource::Written,
+        }),
         pending_sha: None,
     });
     assert_eq!(head(&h, STORY).await, recorded);
-    // Served from memory from then on.
+
+    // Served from memory from then on, with no records call: the row is changed behind the server's back, so a fetch
+    // that read it would refuse, and one that recorded the commit again would put it in memory for the next to refuse.
+    let records = h.state.terms.records();
+    records
+        .record_committed(h.org.id, h.org.storage_repo, &path, &"0".repeat(40))
+        .await
+        .unwrap();
     h.fake.clear_calls();
-    assert_eq!(fetch_story(&h, &reader).await.status(), 200);
+    for _ in 0..2 {
+        assert_eq!(fetch_story(&h, &reader).await.status(), 200);
+    }
     assert_eq!(commits_calls(&h), 0);
-    assert_eq!(head(&h, STORY).await, recorded);
 }

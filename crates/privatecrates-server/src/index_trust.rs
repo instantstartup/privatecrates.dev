@@ -10,11 +10,13 @@ use privatecrates_common::{
     name::CrateName,
 };
 
+use moka::{Entry, ops::compute::Op};
+
 use crate::{
     AppState,
     error::ApiError,
     git_blob::git_blob_sha,
-    records::{IndexBlobSource, IndexHead},
+    records::{IndexBlobSource, IndexHead, RecordsError},
     tenant::{Tenant, index_path},
 };
 
@@ -30,8 +32,7 @@ const VERSIONS_CAPACITY: u64 = 500_000;
 
 pub(crate) struct IndexTrust {
     /// The records' row for each index file, by storage repository ID and index path, `None` where there is none.
-    /// The server's own writes of a row replace its entry in the same step; with one server running, nothing else
-    /// changes a row.
+    /// Only [`IndexTrust::put_head`] changes an entry; with one server running, nothing else changes a row.
     heads: moka::future::Cache<(u64, String), Option<IndexHead>>,
     /// The refused blobs already reported, by storage repository ID, index path and blob sha.
     reported: moka::future::Cache<(u64, String, String), ()>,
@@ -61,6 +62,24 @@ impl Default for IndexTrust {
     }
 }
 
+impl IndexTrust {
+    /// Puts the row that `records` answers in place of the path's entry, and answers it. moka runs one computation of
+    /// an entry at a time, and every records call that fills or changes an entry runs inside one, so a read never
+    /// puts back a row older than one a write put there.
+    async fn put_head(
+        &self,
+        key: (u64, String),
+        records: impl Future<Output = Result<Option<IndexHead>, RecordsError>>,
+    ) -> Result<Option<IndexHead>, ApiError> {
+        let computed = self
+            .heads
+            .entry(key)
+            .and_try_compute_with(|_| async move { records.await.map(Op::Put) })
+            .await?;
+        Ok(computed.into_entry().and_then(Entry::into_value))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Trust {
     Trusted,
@@ -80,7 +99,7 @@ impl From<IndexBlobSource> for Trust {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Serve,
-    /// The blob of a commit the server started and did not record as committed: serve it, and record it.
+    /// The blob of a commit the server started and whose outcome it did not record: serve it, and record it.
     Promote,
     Refuse,
     /// Ask the path's history, as the server has neither committed there nor seen history vouch for a blob there.
@@ -91,12 +110,15 @@ fn verdict(head: Option<&IndexHead>, current: &str) -> Verdict {
     let Some(head) = head else {
         return Verdict::Judge;
     };
-    let at_head = head.blob_sha.as_deref() == Some(current);
-    let vouched = head.source != IndexBlobSource::Refused;
+    let at_head = head.blob.as_ref().is_some_and(|blob| blob.sha == current);
+    let vouched = head
+        .blob
+        .as_ref()
+        .is_some_and(|blob| blob.source != IndexBlobSource::Refused);
     if at_head && vouched {
         return Verdict::Serve;
     }
-    // The server started this commit on a blob it trusted, and has started none since.
+    // The server started this commit on a blob it trusted, has started none since, and was not told it failed.
     if head.pending_sha.as_deref() == Some(current) {
         return Verdict::Promote;
     }
@@ -121,25 +143,27 @@ pub(crate) async fn trusted(
     let repo_id = tenant.storage_repo_id;
     let key = (repo_id, path.to_owned());
     let records = state.terms.records();
-    let read = || async {
-        let head = records.index_head(repo_id, path).await?;
-        trust.heads.insert(key.clone(), head.clone()).await;
-        Ok::<_, ApiError>(head)
+    let cached = trust
+        .heads
+        .get(&key)
+        .await
+        .map(|head| verdict(head.as_ref(), sha));
+    let decided = match cached {
+        Some(decided @ (Verdict::Serve | Verdict::Promote)) => decided,
+        // Not in memory, or it would refuse: the records may hold a later row.
+        _ => {
+            let head = trust
+                .put_head(key.clone(), records.index_head(repo_id, path))
+                .await?;
+            verdict(head.as_ref(), sha)
+        }
     };
-    let (mut head, cached) = match trust.heads.get(&key).await {
-        Some(head) => (head, true),
-        None => (read().await?, false),
-    };
-    let mut decided = verdict(head.as_ref(), sha);
-    if cached && matches!(decided, Verdict::Refuse | Verdict::Judge) {
-        head = read().await?;
-        decided = verdict(head.as_ref(), sha);
-    }
     match decided {
         Verdict::Serve => Ok(Trust::Trusted),
         Verdict::Promote => {
-            let head = records.promote_pending(repo_id, path, sha).await?;
-            trust.heads.insert(key, head).await;
+            trust
+                .put_head(key, records.promote_pending(repo_id, path, sha))
+                .await?;
             Ok(Trust::Trusted)
         }
         Verdict::Refuse => {
@@ -159,14 +183,16 @@ pub(crate) async fn trusted(
         }
         Verdict::Judge => {
             let source = judge_by_history(state, tenant, path, sha).await?;
-            let head = records
-                .record_judged(tenant.org_id, repo_id, path, sha, source)
+            let head = trust
+                .put_head(
+                    key,
+                    records.record_judged(tenant.org_id, repo_id, path, sha, source),
+                )
                 .await?;
             let trust_now = match verdict(head.as_ref(), sha) {
                 Verdict::Serve | Verdict::Promote => Trust::Trusted,
                 Verdict::Refuse | Verdict::Judge => Trust::Refused,
             };
-            trust.heads.insert(key, head).await;
             if trust_now == Trust::Refused {
                 // `judge_by_history` reported it.
                 trust
@@ -227,26 +253,44 @@ pub(crate) async fn current_trust(
 }
 
 /// Records `content` as the commit the server is about to make at the index path `path`, so that a crash before
-/// [`record_committed`] leaves it served once found there. It replaces any commit started there before, which is then
-/// served by nothing.
+/// [`record_committed`] leaves it served once found there, and answers its blob sha. It replaces any commit started
+/// there before, which is then served by nothing.
 pub(crate) async fn record_pending(
     state: &AppState,
     tenant: &Tenant,
     path: &str,
     content: &[u8],
-) -> Result<(), ApiError> {
+) -> Result<String, ApiError> {
     let sha = git_blob_sha(content);
     let repo_id = tenant.storage_repo_id;
-    let head = state
-        .terms
-        .records()
-        .record_pending(tenant.org_id, repo_id, path, &sha)
-        .await?;
+    let records = state.terms.records();
+    let pending = async {
+        records
+            .record_pending(tenant.org_id, repo_id, path, &sha)
+            .await
+            .map(Some)
+    };
     state
         .index_trust
-        .heads
-        .insert((repo_id, path.to_owned()), Some(head))
-        .await;
+        .put_head((repo_id, path.to_owned()), pending)
+        .await?;
+    Ok(sha)
+}
+
+/// Drops the commit of the blob `sha` started at the index path `path`, once GitHub's answer shows it was not made,
+/// so that nothing serves it.
+pub(crate) async fn clear_pending(
+    state: &AppState,
+    tenant: &Tenant,
+    path: &str,
+    sha: &str,
+) -> Result<(), ApiError> {
+    let repo_id = tenant.storage_repo_id;
+    let cleared = state.terms.records().clear_pending(repo_id, path, sha);
+    state
+        .index_trust
+        .put_head((repo_id, path.to_owned()), cleared)
+        .await?;
     Ok(())
 }
 
@@ -259,16 +303,17 @@ pub(crate) async fn record_committed(
     sha: &str,
 ) -> Result<(), ApiError> {
     let repo_id = tenant.storage_repo_id;
-    let head = state
-        .terms
-        .records()
-        .record_committed(tenant.org_id, repo_id, path, sha)
-        .await?;
+    let records = state.terms.records();
+    let committed = async {
+        records
+            .record_committed(tenant.org_id, repo_id, path, sha)
+            .await
+            .map(Some)
+    };
     state
         .index_trust
-        .heads
-        .insert((repo_id, path.to_owned()), Some(head))
-        .await;
+        .put_head((repo_id, path.to_owned()), committed)
+        .await?;
     Ok(())
 }
 
@@ -345,10 +390,12 @@ mod tests {
     use super::*;
     use IndexBlobSource::{History, Refused, Written};
 
-    fn head(blob: Option<&str>, source: IndexBlobSource, pending: Option<&str>) -> IndexHead {
+    fn head(blob: Option<(&str, IndexBlobSource)>, pending: Option<&str>) -> IndexHead {
         IndexHead {
-            blob_sha: blob.map(str::to_owned),
-            source,
+            blob: blob.map(|(sha, source)| crate::records::IndexBlob {
+                sha: sha.to_owned(),
+                source,
+            }),
             pending_sha: pending.map(str::to_owned),
         }
     }
@@ -358,14 +405,14 @@ mod tests {
         // (the path's row, the blob found there, the verdict)
         for (row, current, expected) in [
             (None, "a", Verdict::Judge),
-            (Some(head(Some("a"), Written, None)), "a", Verdict::Serve),
+            (Some(head(Some(("a", Written)), None)), "a", Verdict::Serve),
             (
-                Some(head(Some("a"), Written, Some("b"))),
+                Some(head(Some(("a", Written)), Some("b"))),
                 "b",
                 Verdict::Promote,
             ),
             // An earlier blob the server wrote is any other blob.
-            (Some(head(Some("a"), Written, None)), "b", Verdict::Refuse),
+            (Some(head(Some(("a", Written)), None)), "b", Verdict::Refuse),
         ] {
             assert_eq!(
                 verdict(row.as_ref(), current),
@@ -377,31 +424,33 @@ mod tests {
 
     #[test]
     fn only_the_last_write_or_the_pending_one_is_ever_served() {
-        let shas = [None, Some("a"), Some("b")];
-        for blob in shas {
-            for pending in shas {
-                for source in [Written, History, Refused] {
-                    let row = head(blob, source, pending);
-                    for current in ["a", "b", "c"] {
-                        let found = blob == Some(current);
-                        let vouched = source != Refused;
-                        let pending = pending == Some(current);
-                        let got = verdict(Some(&row), current);
-                        let served = matches!(got, Verdict::Serve | Verdict::Promote);
-                        assert_eq!(served, (found && vouched) || pending, "{row:?} {current}");
-                        // A blob the row already serves is not recorded again.
-                        assert_eq!(
-                            got == Verdict::Promote,
-                            pending && !(found && vouched),
-                            "{row:?} {current}"
-                        );
-                        // History is asked once: only for a blob new at a path never vouched for.
-                        assert_eq!(
-                            got == Verdict::Judge,
-                            !vouched && !found && !pending,
-                            "{row:?} {current}"
-                        );
-                    }
+        let blobs = std::iter::once(None).chain(
+            ["a", "b"]
+                .into_iter()
+                .flat_map(|sha| [Written, History, Refused].map(|source| Some((sha, source)))),
+        );
+        for blob in blobs {
+            for pending in [None, Some("a"), Some("b")] {
+                let row = head(blob, pending);
+                for current in ["a", "b", "c"] {
+                    let found = blob.is_some_and(|(sha, _)| sha == current);
+                    let vouched = blob.is_some_and(|(_, source)| source != Refused);
+                    let pending = pending == Some(current);
+                    let got = verdict(Some(&row), current);
+                    let served = matches!(got, Verdict::Serve | Verdict::Promote);
+                    assert_eq!(served, (found && vouched) || pending, "{row:?} {current}");
+                    // A blob the row already serves is not recorded again.
+                    assert_eq!(
+                        got == Verdict::Promote,
+                        pending && !(found && vouched),
+                        "{row:?} {current}"
+                    );
+                    // History is asked once: only for a blob new at a path never vouched for.
+                    assert_eq!(
+                        got == Verdict::Judge,
+                        !vouched && !found && !pending,
+                        "{row:?} {current}"
+                    );
                 }
             }
         }

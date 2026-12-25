@@ -100,23 +100,19 @@ fn index_head_fingerprint(repo_id: u64, path: &str) -> [u8; 32] {
 }
 
 /// What the server knows of one index file (`index_heads`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexHead {
-    /// The blob last committed or judged there; `None` when the server only ever started a commit there.
-    pub blob_sha: Option<String>,
-    /// How `blob_sha` was judged: [`IndexBlobSource::Refused`] while the server has committed nothing there.
-    pub source: IndexBlobSource,
-    /// The blob of a commit the server started there and has not yet recorded as committed.
+    /// The blob last committed or judged there; `None` while the server has only started commits there.
+    pub blob: Option<IndexBlob>,
+    /// The blob of a commit the server started there whose outcome it has not recorded.
     pub pending_sha: Option<String>,
 }
 
-impl IndexHead {
-    /// A new row's state, as the database's defaults give it.
-    const UNJUDGED: Self = Self {
-        blob_sha: None,
-        source: IndexBlobSource::Refused,
-        pending_sha: None,
-    };
+/// A blob the server committed or judged at an index path, and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexBlob {
+    pub sha: String,
+    pub source: IndexBlobSource,
 }
 
 /// An acceptance to record.
@@ -249,6 +245,15 @@ pub trait Records: Send + Sync {
         sha: &str,
     ) -> Result<Option<IndexHead>, RecordsError>;
 
+    /// Drops `sha` as the commit started at `path`, once GitHub refused it, unless another was started there since.
+    /// Answers the row as it now stands, changed or not.
+    async fn clear_pending(
+        &self,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<Option<IndexHead>, RecordsError>;
+
     /// Records how history judged the blob `sha` at `path` (never [`IndexBlobSource::Written`]): kept only where the
     /// server has neither committed there nor seen history vouch for a blob there. Answers the row as it now stands.
     async fn record_judged(
@@ -263,15 +268,20 @@ pub trait Records: Send + Sync {
 
 /// Reads an `index_heads` row returned as `blob_sha, source, pending_sha`.
 fn head_from_row(row: &sqlx::postgres::PgRow) -> Result<IndexHead, RecordsError> {
-    let source: String = row.try_get("source")?;
-    let source = IndexBlobSource::parse(&source).ok_or_else(|| {
-        RecordsError::from(sqlx::Error::Decode(
-            format!("an index file's source is {source:?}").into(),
-        ))
-    })?;
+    let blob = match row.try_get::<Option<String>, _>("blob_sha")? {
+        None => None,
+        Some(sha) => {
+            let source: String = row.try_get("source")?;
+            let source = IndexBlobSource::parse(&source).ok_or_else(|| {
+                RecordsError::from(sqlx::Error::Decode(
+                    format!("an index file's source is {source:?}").into(),
+                ))
+            })?;
+            Some(IndexBlob { sha, source })
+        }
+    };
     Ok(IndexHead {
-        blob_sha: row.try_get("blob_sha")?,
-        source,
+        blob,
         pending_sha: row.try_get("pending_sha")?,
     })
 }
@@ -513,6 +523,27 @@ impl Records for Postgres {
         }
     }
 
+    async fn clear_pending(
+        &self,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        let row = sqlx::query(
+            "update index_heads set pending_sha = null, recorded_at = now() \
+             where fingerprint = $1 and pending_sha = $2 \
+             returning blob_sha, source, pending_sha",
+        )
+        .bind(index_head_fingerprint(repo_id, path).as_slice())
+        .bind(sha)
+        .fetch_optional(&self.pool)
+        .await?;
+        match row {
+            Some(row) => head_from_row(&row).map(Some),
+            None => self.index_head(repo_id, path).await,
+        }
+    }
+
     async fn record_judged(
         &self,
         org_id: u64,
@@ -670,7 +701,7 @@ impl Records for Memory {
         let mut heads = self.index_heads.lock().await;
         let (owner, head) = heads
             .entry(key)
-            .or_insert_with(|| (org_id, IndexHead::UNJUDGED));
+            .or_insert_with(|| (org_id, IndexHead::default()));
         *owner = org_id;
         head.pending_sha = Some(sha.to_owned());
         Ok(head.clone())
@@ -683,11 +714,7 @@ impl Records for Memory {
         path: &str,
         sha: &str,
     ) -> Result<IndexHead, RecordsError> {
-        let head = IndexHead {
-            blob_sha: Some(sha.to_owned()),
-            source: IndexBlobSource::Written,
-            pending_sha: None,
-        };
+        let head = written(sha);
         let key = index_head_fingerprint(repo_id, path);
         self.index_heads
             .lock()
@@ -708,11 +735,24 @@ impl Records for Memory {
             return Ok(None);
         };
         if head.pending_sha.as_deref() == Some(sha) {
-            *head = IndexHead {
-                blob_sha: head.pending_sha.take(),
-                source: IndexBlobSource::Written,
-                pending_sha: None,
-            };
+            *head = written(sha);
+        }
+        Ok(Some(head.clone()))
+    }
+
+    async fn clear_pending(
+        &self,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        let key = index_head_fingerprint(repo_id, path);
+        let mut heads = self.index_heads.lock().await;
+        let Some((_, head)) = heads.get_mut(&key) else {
+            return Ok(None);
+        };
+        if head.pending_sha.as_deref() == Some(sha) {
+            head.pending_sha = None;
         }
         Ok(Some(head.clone()))
     }
@@ -729,12 +769,29 @@ impl Records for Memory {
         let mut heads = self.index_heads.lock().await;
         let (_, head) = heads
             .entry(key)
-            .or_insert_with(|| (org_id, IndexHead::UNJUDGED));
-        if head.source == IndexBlobSource::Refused {
-            head.blob_sha = Some(sha.to_owned());
-            head.source = source;
+            .or_insert_with(|| (org_id, IndexHead::default()));
+        let vouched = head
+            .blob
+            .as_ref()
+            .is_some_and(|blob| blob.source != IndexBlobSource::Refused);
+        if !vouched {
+            head.blob = Some(IndexBlob {
+                sha: sha.to_owned(),
+                source,
+            });
         }
         Ok(Some(head.clone()))
+    }
+}
+
+/// The row of an index file whose last commit, the server's, left the blob `sha`.
+fn written(sha: &str) -> IndexHead {
+    IndexHead {
+        blob: Some(IndexBlob {
+            sha: sha.to_owned(),
+            source: IndexBlobSource::Written,
+        }),
+        pending_sha: None,
     }
 }
 
@@ -822,21 +879,23 @@ mod tests {
             .collect()
     }
 
-    fn head(blob: Option<&str>, source: IndexBlobSource, pending: Option<&str>) -> IndexHead {
+    fn head(blob: Option<(&str, IndexBlobSource)>, pending: Option<&str>) -> IndexHead {
         IndexHead {
-            blob_sha: blob.map(str::to_owned),
-            source,
+            blob: blob.map(|(sha, source)| IndexBlob {
+                sha: sha.to_owned(),
+                source,
+            }),
             pending_sha: pending.map(str::to_owned),
         }
     }
 
     #[tokio::test]
     async fn a_commit_replaces_the_head_and_clears_the_pending_one() {
-        use IndexBlobSource::{History, Refused, Written};
+        use IndexBlobSource::{History, Written};
         let records = Memory::default();
         assert_eq!(
             records.record_pending(7, 1, "index/a", "s1").await.unwrap(),
-            head(None, Refused, Some("s1"))
+            head(None, Some("s1"))
         );
         records
             .record_committed(7, 1, "index/a", "s1")
@@ -845,7 +904,7 @@ mod tests {
         records.record_pending(7, 1, "index/a", "s2").await.unwrap();
         assert_eq!(
             records.index_head(1, "index/a").await.unwrap(),
-            Some(head(Some("s1"), Written, Some("s2")))
+            Some(head(Some(("s1", Written)), Some("s2")))
         );
         // A later commit there, whatever it holds, is the head from then on.
         records
@@ -856,36 +915,50 @@ mod tests {
             records.record_committed(7, 1, path, "s3").await.unwrap();
             assert_eq!(
                 records.index_head(1, path).await.unwrap(),
-                Some(head(Some("s3"), Written, None)),
+                Some(head(Some(("s3", Written)), None)),
                 "{path}"
             );
         }
     }
 
     #[tokio::test]
-    async fn a_pending_commit_is_promoted_only_while_it_is_the_last_one_started() {
-        use IndexBlobSource::{Refused, Written};
+    async fn a_pending_commit_is_settled_only_while_it_is_the_last_one_started() {
         let records = Memory::default();
         assert_eq!(
             records.promote_pending(1, "index/a", "s1").await.unwrap(),
             None
         );
+        assert_eq!(
+            records.clear_pending(1, "index/a", "s1").await.unwrap(),
+            None
+        );
         records.record_pending(7, 1, "index/a", "s1").await.unwrap();
         records.record_pending(7, 1, "index/a", "s2").await.unwrap();
-        // The first commit was replaced by the second: promoting it changes nothing.
+        // The first commit was replaced by the second: settling it changes nothing.
+        let started = Some(head(None, Some("s2")));
         assert_eq!(
             records.promote_pending(1, "index/a", "s1").await.unwrap(),
-            Some(head(None, Refused, Some("s2")))
-        );
-        let promoted = Some(head(Some("s2"), Written, None));
-        assert_eq!(
-            records.promote_pending(1, "index/a", "s2").await.unwrap(),
-            promoted
+            started
         );
         assert_eq!(
-            records.promote_pending(1, "index/a", "s2").await.unwrap(),
-            promoted
+            records.clear_pending(1, "index/a", "s1").await.unwrap(),
+            started
         );
+        let promoted = Some(head(Some(("s2", IndexBlobSource::Written)), None));
+        for _ in 0..2 {
+            assert_eq!(
+                records.promote_pending(1, "index/a", "s2").await.unwrap(),
+                promoted
+            );
+        }
+        // A commit GitHub refused is dropped, and the last commit stays.
+        records.record_pending(7, 1, "index/a", "s3").await.unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                records.clear_pending(1, "index/a", "s3").await.unwrap(),
+                promoted
+            );
+        }
     }
 
     #[tokio::test]
@@ -893,27 +966,27 @@ mod tests {
         use IndexBlobSource::{History, Refused, Written};
         // (the row before, the verdict recorded, the row after)
         for (before, judged, after) in [
-            (None, Refused, head(Some("s2"), Refused, None)),
-            (None, History, head(Some("s2"), History, None)),
+            (None, Refused, head(Some(("s2", Refused)), None)),
+            (None, History, head(Some(("s2", History)), None)),
             (
-                Some(head(Some("s1"), Refused, Some("p"))),
+                Some(head(Some(("s1", Refused)), Some("p"))),
                 History,
-                head(Some("s2"), History, Some("p")),
+                head(Some(("s2", History)), Some("p")),
             ),
             (
-                Some(head(None, Refused, Some("p"))),
+                Some(head(None, Some("p"))),
                 Refused,
-                head(Some("s2"), Refused, Some("p")),
+                head(Some(("s2", Refused)), Some("p")),
             ),
             (
-                Some(head(Some("s1"), History, None)),
+                Some(head(Some(("s1", History)), None)),
                 Refused,
-                head(Some("s1"), History, None),
+                head(Some(("s1", History)), None),
             ),
             (
-                Some(head(Some("s1"), Written, Some("p"))),
+                Some(head(Some(("s1", Written)), Some("p"))),
                 History,
-                head(Some("s1"), Written, Some("p")),
+                head(Some(("s1", Written)), Some("p")),
             ),
         ] {
             let records = Memory::default();
@@ -987,7 +1060,7 @@ mod tests {
         assert_eq!(records.index_head(10, "index/a").await.unwrap(), None);
         assert_eq!(
             records.index_head(20, "index/a").await.unwrap(),
-            Some(head(Some("s1"), IndexBlobSource::Written, None))
+            Some(head(Some(("s1", IndexBlobSource::Written)), None))
         );
     }
 

@@ -849,9 +849,10 @@ Threats this design has to survive, and how:
   The service keeps, per index file, the git blob sha it last committed there (`index_heads`, §10.1), and it serves
   an index file, answers a download from it, lists it in search, takes it as a dependency, and publishes or yanks on
   top of it only while the file holds that blob. Any other blob is refused, an earlier one the service committed
-  included. The new blob's sha is recorded as pending before each commit and as the last commit once GitHub accepts
-  it; a pending blob found in the file is the service's own commit, interrupted before it was recorded, so it is
-  served and recorded then, and the next commit started replaces it. At a path the service has not committed to
+  included. The new blob's sha is recorded as pending before each commit, as the last commit once GitHub accepts it,
+  and as nothing once GitHub's answer shows the commit was not made. A pending blob found in the file is the
+  service's own commit whose outcome it did not learn (it stopped, or GitHub's answer was lost), so it is served and
+  recorded then, and the next commit started replaces it. At a path the service has not committed to
   since it began keeping this record, the blob found is judged once, the first time it is read: it is vouched for
   when the newest commit that touched the file is the storage App's, verified by GitHub, and holds that very blob;
   otherwise it is refused. A refused index file answers

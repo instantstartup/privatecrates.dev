@@ -363,6 +363,15 @@ impl Records for Watched<'_> {
         Err(unreachable())
     }
 
+    async fn clear_pending(
+        &self,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<IndexHead>, RecordsError> {
+        Err(unreachable())
+    }
+
     async fn record_pending(
         &self,
         _: u64,
@@ -442,6 +451,15 @@ impl Records for Unreachable {
     }
 
     async fn record_lapse(&self, _: &Lapse, _: OffsetDateTime) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn clear_pending(
+        &self,
+        _: u64,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<IndexHead>, RecordsError> {
         Err(unreachable())
     }
 
