@@ -23,7 +23,7 @@
 		"short": "which organisation holds each registry name",
 		"title": "Registry names",
 		"detail": "When an organisation’s settings ask for a registry name no other organisation holds, we record its GitHub account ID as the name’s holder, and since when, so that no other organisation is served under that name.",
-		"personal": "the GitHub ID of the account holding a registry name, a person’s own for a personal account",
+		"personal": "the GitHub ID of the account holding a registry name (a person’s own ID for a personal account)",
 		"kept": "for as long as the organisation holds the name, including after it stops using PrivateCrates; when it moves to another name, the record moves with it and the old name is free"
 	}
 ]

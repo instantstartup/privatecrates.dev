@@ -11,11 +11,17 @@
 	import {
 		CONTACT_EMAIL,
 		durableRecords,
+		personalRecords,
 		personalSummary,
 		SECURITY_EMAIL,
 		storedSummary,
 		subprocessors
 	} from '$lib/trust';
+
+	// One item each in the personal-data row, which parts its items by semicolons.
+	const personalHeld = personalRecords
+		.map((record) => `${record.personal}, in the processor’s records`)
+		.join('; ');
 
 	const toc: TocItem[] = [
 		['parties', '1. Parties'],
@@ -107,8 +113,8 @@
 							<td>
 								GitHub logins, names and avatars (shown at sign-in, not stored); organisation membership and
 								roles; the GitHub login of each publisher, written into the customer’s repository; the billing
-								email address, held by Stripe; {personalSummary}, in the processor’s records; GitHub tokens,
-								in transit only; client IP addresses, in the hosting provider’s HTTP request logs.
+								email address, held by Stripe; {personalHeld}; GitHub tokens, in transit only; client IP
+								addresses, in the hosting provider’s HTTP request logs.
 							</td>
 						</tr>
 						<tr>
