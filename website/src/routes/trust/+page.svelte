@@ -8,7 +8,8 @@
 	import Lighthouse from '$lib/illustrations/Lighthouse.svelte';
 	import { durableRecords, SECURITY_EMAIL, STATUS_URL, storedSummary, subprocessors } from '$lib/trust';
 
-	const description = `What PrivateCrates holds (${storedSummary}), where it runs, who else touches your data, our security controls, certifications, incident response and vulnerability disclosure.`;
+	const description =
+		'What PrivateCrates holds, where it runs, who else touches your data, our security controls, certifications, incident response and vulnerability disclosure.';
 
 	/**
 	 * docs/preview.md §4, in order: [item, why, once billing is on]. The third, when given, is what is left of the item in
@@ -195,7 +196,7 @@
 							</td>
 						</tr>
 						<tr>
-							<th scope="row">Our durable records ({storedSummary})</th>
+							<th scope="row"><a href="#what-we-hold">Our durable records</a></th>
 							<td>
 								A Postgres database at Railway, in the same project and region as the service, with Railway’s
 								backups.
@@ -422,8 +423,8 @@
 					{/if}
 				</li>
 				<li>
-					<strong>Limiting the damage:</strong> the only durable data is {storedSummary}, which hold no
-					secrets. Your verifier reports any write we could not have made honestly. Rotating the token signing
+					<strong>Limiting the damage:</strong> the only durable data is {storedSummary}. None of it is
+					secret. Your verifier reports any write we could not have made honestly. Rotating the token signing
 					key revokes every outstanding CI token at once.
 				</li>
 			</ul>
