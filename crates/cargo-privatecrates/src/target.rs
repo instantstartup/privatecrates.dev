@@ -1,10 +1,6 @@
 //! Where PrivateCrates is: the apex (the website and account API) and each organisation's registry host.
 
-use std::{
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    str::FromStr,
-    time::Duration,
-};
+use std::{str::FromStr, time::Duration};
 
 use reqwest::blocking::Client;
 
@@ -89,29 +85,18 @@ impl Domain {
     }
 }
 
-/// An HTTP client for `base`. Names under `localhost` always mean this machine (RFC 6761), as they do for Cargo, so
-/// a local server works even where the system resolver does not know them.
+/// An HTTP client for `base`, reaching a local server on this machine directly
+/// ([`privatecrates_auth::trusted::pin_loopback`]).
 pub fn http(base: &str) -> Result<Client, Error> {
-    let mut builder = Client::builder()
+    let builder = Client::builder()
         .user_agent(concat!("cargo-privatecrates/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(30));
-    if let Some(host) = url::Url::parse(base)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
-        && (host == "localhost" || host.ends_with(".localhost"))
-    {
-        builder = builder.resolve_to_addrs(
-            &host,
-            &[
-                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-                SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
-            ],
-        );
-    }
-    builder.build().map_err(|error| Error::Unreachable {
-        url: base.to_owned(),
-        error,
-    })
+    privatecrates_auth::trusted::pin_loopback(builder, base)
+        .build()
+        .map_err(|error| Error::Unreachable {
+            url: base.to_owned(),
+            error,
+        })
 }
 
 #[cfg(test)]
