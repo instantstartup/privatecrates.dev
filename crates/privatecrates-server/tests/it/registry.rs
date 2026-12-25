@@ -1148,7 +1148,7 @@ async fn workflow_publish_refuses_a_dependency_its_actor_cannot_read() {
             &audience::publish(&h.base(), &krate.name, &krate.version, &krate.cksum()),
             &claims,
         );
-        h.publish(&krate, &token).await
+        h.publish(krate, &token).await
     };
 
     let outsider = h.fake.add_user("outsider", "ghu_", &[(other, true)]);
