@@ -28,13 +28,19 @@ struct Claims {
 /// Why a provenance does not show what [`Expected`] asks.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProvenanceError {
-    /// Its key ID is in no key set the caller gave: it can be neither shown valid nor shown forged.
-    #[error(
-        "was signed by key {kid}, which GitHub no longer publishes, so it can't be checked any more"
-    )]
-    KeyNotPublished { kid: String },
+    #[error(transparent)]
+    KeyNotPublished(#[from] KeyNotPublished),
     #[error("{0}")]
     Invalid(String),
+}
+
+/// A provenance whose key ID is in no key set the caller gave: it can be neither shown valid nor shown forged.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "it was signed by key {kid}, which GitHub no longer publishes, so it can't be checked any more"
+)]
+pub struct KeyNotPublished {
+    pub kid: String,
 }
 
 impl From<String> for ProvenanceError {
@@ -54,7 +60,7 @@ pub fn check(jwt: &[u8], jwks: &JwkSet, expected: &Expected<'_>) -> Result<(), P
     let header = jsonwebtoken::decode_header(jwt).map_err(|e| e.to_string())?;
     let kid = header.kid.ok_or("no key ID")?;
     let Some(jwk) = jwks.find(&kid) else {
-        return Err(ProvenanceError::KeyNotPublished { kid });
+        return Err(KeyNotPublished { kid }.into());
     };
     let key = DecodingKey::from_jwk(jwk).map_err(|e| e.to_string())?;
     let audience = audience::publish(

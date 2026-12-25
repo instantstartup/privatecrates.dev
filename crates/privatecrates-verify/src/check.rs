@@ -50,10 +50,7 @@ pub enum Provenance {
     /// Signed by GitHub for the owning repository, an allowed workflow and trigger, and the required environment.
     Valid,
     Invalid(String),
-    /// Signed by a key in no key set the caller gave, so it can't be checked.
-    KeyNotPublished {
-        kid: String,
-    },
+    KeyNotPublished(provenance::KeyNotPublished),
     /// None, and the crate allowed manual publishing.
     Manual,
     /// None, although it was required: the crate's first version always needs it.
@@ -81,7 +78,7 @@ impl VersionCheck {
     pub fn has_provenance(&self) -> bool {
         matches!(
             self.provenance,
-            Provenance::Valid | Provenance::Invalid(_) | Provenance::KeyNotPublished { .. }
+            Provenance::Valid | Provenance::Invalid(_) | Provenance::KeyNotPublished(_)
         )
     }
 
@@ -105,8 +102,8 @@ impl VersionCheck {
         match &self.provenance {
             Provenance::Valid | Provenance::Unchecked => {}
             Provenance::Invalid(reason) => issues.push(Issue::ProvenanceInvalid(reason.clone())),
-            Provenance::KeyNotPublished { kid } => {
-                issues.push(Issue::ProvenanceKeyNotPublished { kid: kid.clone() })
+            Provenance::KeyNotPublished(err) => {
+                issues.push(Issue::ProvenanceKeyNotPublished(err.clone()))
             }
             Provenance::Manual => issues.push(Issue::ManualPublish),
             Provenance::Missing { first } => {
@@ -147,10 +144,7 @@ pub enum Issue {
     /// The verifier's replay of the history did not reach the version.
     NotInHistory,
     ProvenanceInvalid(String),
-    /// The provenance was signed by a key GitHub no longer publishes, so it can't be checked.
-    ProvenanceKeyNotPublished {
-        kid: String,
-    },
+    ProvenanceKeyNotPublished(provenance::KeyNotPublished),
     /// No provenance, although it was required; the crate's first version always needs it.
     ProvenanceMissing {
         first: bool,
@@ -177,10 +171,9 @@ impl Issue {
             Self::CrateMissing => "the .crate file or its digest is missing".into(),
             Self::NotInHistory => "the version is not in the replayed history".into(),
             Self::ProvenanceInvalid(reason) => format!("its provenance is invalid: {reason}"),
-            Self::ProvenanceKeyNotPublished { kid } => format!(
-                "its provenance {}; a version is checked while its key is published, so run the verifier on every \
-                 publish",
-                provenance::ProvenanceError::KeyNotPublished { kid: kid.clone() }
+            Self::ProvenanceKeyNotPublished(err) => format!(
+                "its provenance can't be checked: {err}; a version is checked while its key is published, so run \
+                 the verifier on every publish"
             ),
             Self::ProvenanceMissing { first: true } => {
                 "the first version of a crate must have provenance, and this one has none".into()
@@ -237,8 +230,8 @@ pub fn check_version(
             };
             match provenance::check(jwt, jwks, &expected) {
                 Ok(()) => Provenance::Valid,
-                Err(provenance::ProvenanceError::KeyNotPublished { kid }) => {
-                    Provenance::KeyNotPublished { kid }
+                Err(provenance::ProvenanceError::KeyNotPublished(err)) => {
+                    Provenance::KeyNotPublished(err)
                 }
                 Err(provenance::ProvenanceError::Invalid(reason)) => Provenance::Invalid(reason),
             }
