@@ -699,10 +699,14 @@ named:
   - `Status page (test, type-check, dry-run deploy)`
   - `Docker image builds`
   - `Workflow files (actionlint)`
+  - `Dependencies (RustSec advisories, licences, sources, notices)`
 
-  The dependency job is left out, as a new advisory can turn it red with no change. A second ruleset, "main
-  updaters" (id 30435068), lets only maintainers and admins update `main`. The promotion above passes both: it is a
-  fast-forward to a `dev` commit whose checks already passed on `dev`.
+  The dependency check is required too, so a commit is promoted only if no advisory was known against its
+  dependencies when its checks ran. An advisory with no fixed release is handled by a reviewed change to `deny.toml`
+  naming it and why. The CI job `Repository rules (main requires every CI job)` fails when `main` does not require
+  one of `ci.yml`'s jobs that runs on every event (one with no job-level `if`); it is not itself required. A second
+  ruleset, "main updaters" (id 30435068), lets only maintainers and admins update `main`. The promotion above passes
+  both: it is a fast-forward to a `dev` commit whose checks already passed on `dev`.
 
 Railway deploys production once CI has passed on the commit (Wait for CI). Then run §9 against
 `https://privatecrates.dev`.

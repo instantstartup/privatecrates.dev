@@ -322,6 +322,36 @@ jobs:
           cat err.txt
           grep -Eq 'Missing|not set' err.txt
 
+  # Not itself required on main. Runs daily too, so a ruleset edited by hand shows red within a day.
+  rules:
+    name: Repository rules (main requires every CI job)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A job with a job-level `if` runs only on some events, so main cannot require it.
+      - name: Every job that runs on every event is a check main requires
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          required=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" \
+            --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' | sort -u)
+          expected=$(yq -r '.jobs | to_entries[] | select(.key != "rules" and (.value | has("if") | not)) | .value.name' \
+            .github/workflows/ci.yml | sort -u)
+          missing=0
+          while IFS= read -r name; do
+            if [ -n "$name" ] && ! grep -qxF -- "$name" <<< "$required"; then
+              echo "::error::main does not require the check \"$name\"; add it to the ruleset \"main\" (docs/deploy.md §10)"
+              missing=1
+            fi
+          done <<< "$expected"
+          exit "$missing"
+
   image:
     name: Server image (build, push, attest)
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
