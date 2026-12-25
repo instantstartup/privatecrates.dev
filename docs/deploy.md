@@ -804,7 +804,9 @@ After any rotation, run §9's sign-in and webhook checks on each site.
 `privatecrates-auth`) are released by
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) when a tag `vX.Y.Z` is pushed: binaries for Linux
 (x86_64, aarch64), macOS (aarch64, x86_64) and Windows (x86_64) with GitHub build-provenance attestations, a GitHub
-release with the archives and `SHA256SUMS` (where `cargo binstall` finds them), then crates.io.
+release with the archives and `SHA256SUMS` (where `cargo binstall` finds them), then crates.io. The build jobs hold
+a read-only token; a separate job, which builds and runs nothing, holds the attestation token and attests the archives
+and bare binaries they upload.
 
 One-time setup:
 
