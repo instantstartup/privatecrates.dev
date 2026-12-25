@@ -104,10 +104,12 @@ async fn identify_person(
 ) -> Result<Identified, ApiError> {
     let resolver = resolver(state, tenant);
     let person = resolver.person(credential).await?;
+    // Who the person is comes first, so a credential GitHub doesn't know is refused as one, whatever the registry
+    // holds.
+    let user_id = resolver.person_id(&person).await?;
     if !resolver.can_use_registry(&person.caller).await? {
         return Err(ApiError::NoAccess);
     }
-    let user_id = resolver.person_id(&person).await?;
     Ok(Identified::User {
         caller: person.caller,
         user_id,
