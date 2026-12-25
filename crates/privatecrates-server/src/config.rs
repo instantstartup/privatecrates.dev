@@ -308,22 +308,31 @@ impl Config {
     /// The tenant slug for a `Host` header, if it is a subdomain of the base domain. Reserved names are never
     /// tenants.
     pub fn slug_for_host<'a>(&self, host: &'a str) -> Option<&'a str> {
-        let slug = host.strip_suffix(&self.base_domain)?.strip_suffix('.')?;
-        // Only names a registry could have: anything else never becomes a stand-in registry, and so never reaches
-        // the HTML of its /login page.
-        (crate::tenant::slug_is_valid(slug) && !is_reserved(slug)).then_some(slug)
+        slug_for_host(&self.base_domain, host)
     }
 
     /// Classifies a lowercase `Host` header.
     pub fn host_kind<'a>(&self, host: &'a str) -> HostKind<'a> {
-        if host == self.base_domain {
-            HostKind::Apex
-        } else if host.strip_prefix("www.") == Some(&self.base_domain) {
-            HostKind::Www
-        } else {
-            self.slug_for_host(host)
-                .map_or(HostKind::Unknown, HostKind::Tenant)
-        }
+        host_kind(&self.base_domain, host)
+    }
+}
+
+/// [`Config::slug_for_host`], for code that holds the base domain alone.
+fn slug_for_host<'a>(base_domain: &str, host: &'a str) -> Option<&'a str> {
+    let slug = host.strip_suffix(base_domain)?.strip_suffix('.')?;
+    // Only names a registry could have: anything else never becomes a stand-in registry, and so never reaches the
+    // HTML of its /login page.
+    (crate::tenant::slug_is_valid(slug) && !is_reserved(slug)).then_some(slug)
+}
+
+/// [`Config::host_kind`], for code that holds the base domain alone.
+pub(crate) fn host_kind<'a>(base_domain: &str, host: &'a str) -> HostKind<'a> {
+    if host == base_domain {
+        HostKind::Apex
+    } else if host.strip_prefix("www.") == Some(base_domain) {
+        HostKind::Www
+    } else {
+        slug_for_host(base_domain, host).map_or(HostKind::Unknown, HostKind::Tenant)
     }
 }
 
