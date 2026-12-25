@@ -2,7 +2,10 @@
 //! so it must see the storage repository alone; when it sees none or several, the step says so and how to fix it.
 
 use super::{STORAGE_REPO_NAME, Step, with_state};
-use crate::github::{Organization, Repo, RepositorySelection};
+use crate::{
+    github::{InstallationRepos, Organization, Repo},
+    tenant::{TenantError, storage_repo},
+};
 
 /// The most repositories whose root is read to find one holding `privatecrates.toml`, one GitHub call each, on
 /// every view of the checklist. An App that sees more is matched by repository name alone.
@@ -28,13 +31,9 @@ impl StorageApp {
 }
 
 impl StorageSeen {
-    /// The storage repository, when the installation was given one selected repository. One repository under "All
-    /// repositories" is not enough: every repository created later would be covered too.
+    /// The storage repository, when the installation was given one selected repository, as discovery decides it.
     pub(super) fn repo(&self) -> Option<&Repo> {
-        match (self.selection, self.repos.as_slice()) {
-            (RepositorySelection::Selected, [repo]) => Some(repo),
-            _ => None,
-        }
+        storage_repo(&self.listing).ok()
     }
 
     /// Whether the App sees the storage repository alone.
@@ -46,8 +45,7 @@ impl StorageSeen {
 /// What the storage App's installation can see.
 pub(super) struct StorageSeen {
     pub(super) installation_id: u64,
-    pub(super) selection: RepositorySelection,
-    pub(super) repos: Vec<Repo>,
+    pub(super) listing: InstallationRepos,
     /// When it is not ready, the only one among them that looks like the storage repository (see [`lookalike`]).
     pub(super) lookalike: Option<Repo>,
 }
@@ -97,26 +95,26 @@ pub(super) fn storage_app_step(
         Some(repo) => format!("{fix} only {}.", repo.full_name),
         None => format!("{fix} only the storage repository."),
     };
-    let (warning, detail) = match (seen.selection, seen.repos.len()) {
-        (RepositorySelection::All, _) => (
+    let (warning, detail) = match storage_repo(&seen.listing) {
+        Err(TenantError::StorageAllRepositories) => (
             "The storage App is installed on all repositories. It has write access, so it must see the storage \
              repository alone."
                 .to_owned(),
             only(),
         ),
-        (RepositorySelection::Selected, 1) => {
-            return Step::new("storage_app", true, "").action(install);
-        }
-        (RepositorySelection::Selected, 0) => (
+        Ok(_) => return Step::new("storage_app", true, "").action(install),
+        Err(TenantError::StorageRepositories { count: 0 }) => (
             "The storage App is installed but can see no repository. It needs the storage repository, and only that \
              one."
                 .to_owned(),
             format!("{fix} the storage repository."),
         ),
-        (RepositorySelection::Selected, n) => (
+        // Several selected repositories: `storage_repo` refuses a listing for no other reason.
+        Err(_) => (
             format!(
-                "The storage App can see {n} repositories. It has write access, so it must see the storage repository \
-                 alone."
+                "The storage App can see {} repositories. It has write access, so it must see the storage repository \
+                 alone.",
+                seen.listing.repos.len()
             ),
             only(),
         ),
@@ -165,7 +163,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::github::Account;
+    use crate::github::{Account, RepositorySelection};
 
     const GITHUB: &str = "https://github.example";
     const LINKS: Links<'static> = Links {
@@ -203,8 +201,10 @@ mod tests {
     ) -> StorageApp {
         StorageApp::Installed(StorageSeen {
             installation_id: 42,
-            selection,
-            repos: (0..).zip(names).map(|(id, name)| repo(id, name)).collect(),
+            listing: InstallationRepos {
+                selection,
+                repos: (0..).zip(names).map(|(id, name)| repo(id, name)).collect(),
+            },
             lookalike: lookalike.map(|name| repo(99, name)),
         })
     }

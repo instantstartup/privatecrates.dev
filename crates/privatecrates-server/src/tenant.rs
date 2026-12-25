@@ -854,12 +854,13 @@ impl Tenants {
 
 /// The storage repository a storage App installation was given: the one repository its admin selected. An installation
 /// on all repositories is refused whatever their number, as it also covers every repository created later.
-pub(crate) fn storage_repo(listing: InstallationRepos) -> Result<Repo, TenantError> {
-    match listing.selection {
-        RepositorySelection::All => Err(TenantError::StorageAllRepositories),
-        RepositorySelection::Selected => <[Repo; 1]>::try_from(listing.repos)
-            .map(|[repo]| repo)
-            .map_err(|r| TenantError::StorageRepositories { count: r.len() }),
+pub(crate) fn storage_repo(listing: &InstallationRepos) -> Result<&Repo, TenantError> {
+    match (listing.selection, listing.repos.as_slice()) {
+        (RepositorySelection::All, _) => Err(TenantError::StorageAllRepositories),
+        (RepositorySelection::Selected, [repo]) => Ok(repo),
+        (RepositorySelection::Selected, repos) => {
+            Err(TenantError::StorageRepositories { count: repos.len() })
+        }
     }
 }
 
@@ -874,7 +875,8 @@ async fn load(
     let token = gh
         .installation_token(AppKind::Storage, storage_installation)
         .await?;
-    let repo = storage_repo(gh.installation_repositories(&token).await?)?;
+    let listing = gh.installation_repositories(&token).await?;
+    let repo = storage_repo(&listing)?;
     let tenant = Tenant {
         slug: String::new(),
         org_login: org.login.clone(),
@@ -966,7 +968,8 @@ pub(crate) mod tests {
                         permissions: None,
                     })
                     .collect();
-                let got = storage_repo(InstallationRepos { selection, repos });
+                let listing = InstallationRepos { selection, repos };
+                let got = storage_repo(&listing);
                 match (selection, count, got) {
                     (Selected, 1, Ok(repo)) => assert_eq!(repo.id, 0),
                     (All, _, Err(TenantError::StorageAllRepositories)) => {}
