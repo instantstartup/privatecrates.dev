@@ -1135,7 +1135,7 @@ async fn workflow_publish_refuses_a_dependency_its_actor_cannot_read() {
     let h = Harness::start().await;
     let (owning, other) = owning_and_other(&h).await;
     let krate = Crate::new("website", "0.1.0", "acme/website").dep("story_engine", "^0.1", None);
-    let publish = async |(login, id): (&str, u64)| {
+    let publish = async |krate: &Crate, (login, id): (&str, u64)| {
         let claims = FakeGitHub::actions_claims_for(
             &h.org,
             "acme/website",
@@ -1152,16 +1152,97 @@ async fn workflow_publish_refuses_a_dependency_its_actor_cannot_read() {
     };
 
     let outsider = h.fake.add_user("outsider", "ghu_", &[(other, true)]);
-    let response = publish(("outsider", h.fake.user_id(&outsider))).await;
-    assert_eq!(response.status(), 400);
-    assert_eq!(error_code(response).await, "publish::dependency_not_found");
+    let unreadable = publish(&krate, ("outsider", h.fake.user_id(&outsider))).await;
+    assert_eq!(unreadable.status(), 400);
+    let unreadable: Value = unreadable.json().await.unwrap();
+    assert_eq!(
+        unreadable["errors"][0]["code"],
+        "publish::workflow_dependency_not_found"
+    );
+    // A crate that does not exist gets the same answer, so the refusal never says which it is.
+    let absent = Crate::new("website", "0.1.0", "acme/website").dep("no_such_crate", "^0.1", None);
+    let absent = publish(&absent, ("outsider", h.fake.user_id(&outsider))).await;
+    assert_eq!(absent.status(), 400);
+    let absent: Value = absent.json().await.unwrap();
+    assert_eq!(
+        absent,
+        serde_json::from_str::<Value>(
+            &unreadable
+                .to_string()
+                .replace("story_engine", "no_such_crate")
+        )
+        .unwrap()
+    );
 
     let reader = h.fake.add_user("reader", "ghu_", &[(other, true)]);
     h.fake.set_repo_role(&reader, owning, "read");
     assert_eq!(
-        publish(("reader", h.fake.user_id(&reader))).await.status(),
+        publish(&krate, ("reader", h.fake.user_id(&reader)))
+            .await
+            .status(),
         200
     );
+}
+
+/// A bot holds no repository role, so under same-access a run it starts reads only its own repository's crates.
+#[tokio::test]
+async fn a_bot_started_run_reads_only_its_own_repositorys_crates() {
+    let h = Harness::start().await;
+    let (owning, other) = owning_and_other(&h).await;
+    let bot = ("renovate[bot]".to_owned(), 29139614);
+    let elsewhere = ci_token(&h, "acme/website", other, &bot).await;
+    assert_eq!(reads(&h, &elsewhere).await, (404, 404));
+    let own = ci_token(&h, "acme/story-engine", owning, &bot).await;
+    assert_eq!(reads(&h, &own).await, (200, 302));
+}
+
+/// A bot listed in `publish_bots` publishes, but not with a dependency from a repository it cannot read.
+#[tokio::test]
+async fn a_listed_bots_publish_refuses_a_dependency_from_another_repository() {
+    let h = Harness::start().await;
+    let (_, other) = owning_and_other(&h).await;
+    h.publish_from_ci(
+        "acme/website",
+        other,
+        &Crate::new("website", "0.1.0", "acme/website"),
+    )
+    .await;
+    h.fake.write_file(
+        h.org.storage_repo,
+        "owners/website.toml",
+        &format!(
+            "repository_id = {other}\nrepository = \"acme/website\"\npublish_workflows = [\"release.yml\"]\n\
+             publish_bots = [\"release-please[bot]\"]\n"
+        ),
+    );
+    h.refresh().await;
+    let bot = ("release-please[bot]", 41898282);
+    let publish = async |krate: &Crate| {
+        let claims = FakeGitHub::actions_claims_for(
+            &h.org,
+            "acme/website",
+            other,
+            "release.yml",
+            bot,
+            "push",
+        );
+        let token = h.fake.oidc_token(
+            &audience::publish(&h.base(), &krate.name, &krate.version, &krate.cksum()),
+            &claims,
+        );
+        h.publish(krate, &token).await
+    };
+
+    let dependent =
+        Crate::new("website", "0.2.0", "acme/website").dep("story_engine", "^0.1", None);
+    let response = publish(&dependent).await;
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        error_code(response).await,
+        "publish::workflow_dependency_not_found"
+    );
+    let alone = Crate::new("website", "0.2.0", "acme/website");
+    assert_eq!(publish(&alone).await.status(), 200);
 }
 
 /// A workflow's reads ask GitHub about its actor once per repository and cache period, not once per request.

@@ -373,6 +373,16 @@ pub enum ApiError {
     DependencyNotFound { name: String },
 
     #[error(
+        "the dependency {name} is not in this registry, or this workflow run cannot read it: a run reads its own \
+         repository's crates and those of repositories the person who started it can read, and a run a bot starts, \
+         such as Dependabot's or Renovate's, reads only its own repository's crates. Publish {name} here first, have \
+         someone who can read its repository start the run, or set ci_read = \"organisation\" in privatecrates.toml"
+    )]
+    #[diagnostic(code(publish::workflow_dependency_not_found))]
+    #[http_status(400)]
+    WorkflowDependencyNotFound { name: String },
+
+    #[error(
         "the dependency {name} is from another registry ({registry}); only this registry and crates.io are \
          allowed. Publish {name} to this registry, or depend on it from crates.io"
     )]

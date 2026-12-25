@@ -556,7 +556,10 @@ the tenant, `repository_id` and the run's `actor` and `actor_id`. The service ve
   own repository, or when the run's actor can read the owning repository: any permission but `none`. The service asks
   `GET /repositories/{id}/collaborators/{actor}/permission` with the reader App's installation token, by the owners
   file's `repository_id`, checks the answer is about `actor_id`, and caches it for a minute. A token that names no
-  actor reads only its own repository's crates. A workflow's publish checks its dependencies by the same rule.
+  actor reads only its own repository's crates. A bot (Dependabot, Renovate, `release-please[bot]`) holds no
+  repository role, so a run a bot starts reads only its own repository's crates; set `ci_read = "organisation"` for
+  such runs to read the others. A workflow's publish checks its dependencies by the same rule, and refuses a
+  dependency that is missing or that it cannot read with one answer, `publish::workflow_dependency_not_found`.
 - With `ci_read = "organisation"`, an opt-in, any workflow in the organisation reads every crate in the tenant.
 - A run started by `pull_request_target` gets no token (`auth::oidc_event_refused`), under either setting: it runs
   with the repository's OIDC token, yet may run code from outside the repository.

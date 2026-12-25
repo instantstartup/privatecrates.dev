@@ -438,6 +438,7 @@ applies, by design:
 | `publish::first_publish_repository` | … must come from the repository in its `package.repository` … | what to do |
 | `publish::published_concurrently` | {name} {version} was published concurrently | what to do |
 | `publish::dependency_not_found` | the dependency {name} is not in this registry | what to do (publish it first) |
+| `publish::workflow_dependency_not_found` | the dependency {name} is not in this registry, or this workflow run cannot read it | what decided it (the run's actor; a bot reads only its own repository's crates), what to do (`ci_read = "organisation"`) |
 | `publish::dependency_registry` | the dependency … is from another registry | what to do |
 | `billing::subscription_inactive` | the subscription … is not active. An organisation admin can renew it at … | when and why it ended; an organisation whose trial never started now gets `billing::trial_not_started` |
 | `billing::not_configured` | billing is not set up on this server | what to do (an operator's problem) |

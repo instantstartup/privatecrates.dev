@@ -655,8 +655,14 @@ async fn check_dependencies(
                 });
             }
             None => {
-                let missing = || ApiError::DependencyNotFound {
-                    name: dep.name.clone(),
+                // One answer whether the crate is missing or unreadable, so a refusal never tells them apart.
+                let missing = || match publisher {
+                    Publisher::Workflow { .. } => ApiError::WorkflowDependencyNotFound {
+                        name: dep.name.clone(),
+                    },
+                    Publisher::User { .. } => ApiError::DependencyNotFound {
+                        name: dep.name.clone(),
+                    },
                 };
                 let owner = tenant.owner(&dep.name).ok_or_else(missing)?;
                 if tenant.file_sha(&index_path(&dep.name)).is_none() {
