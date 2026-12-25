@@ -122,6 +122,22 @@ pub enum ApiError {
     OidcRepositoryMissing,
 
     #[error(
+        "the OIDC token has no valid actor_id; use a token GitHub Actions issued to a job in a repository of the \
+         organisation that uses this registry"
+    )]
+    #[diagnostic(code(auth::oidc_actor_missing))]
+    #[http_status(403)]
+    OidcActorMissing,
+
+    #[error(
+        "a workflow run by {event} may run code from outside its repository, so it gets no registry token; run it \
+         on pull_request or push"
+    )]
+    #[diagnostic(code(auth::oidc_event_refused))]
+    #[http_status(403)]
+    OidcEventRefused { event: String },
+
+    #[error(
         "{action} needs push access to {repository}; ask an administrator of {repository} for Write access"
     )]
     #[diagnostic(code(auth::push_required))]

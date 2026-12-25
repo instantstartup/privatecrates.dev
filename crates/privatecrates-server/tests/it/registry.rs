@@ -959,6 +959,34 @@ async fn ci_reads_with_an_exchanged_token() {
     assert_eq!(response.status(), 401);
 }
 
+/// Exchanges an Actions OIDC token with these claims for a registry token.
+async fn exchange(h: &Harness, claims: &Value) -> reqwest::Response {
+    let oidc = h.fake.oidc_token(&audience::read(&h.base()), claims);
+    h.client
+        .post(h.url("/api/v1/oidc/exchange"))
+        .header("Authorization", format!("Bearer {oidc}"))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn oidc_exchange_refuses_pull_request_target() {
+    let h = Harness::start().await;
+    let consumer = h.repo("website");
+    let mut claims = h
+        .fake
+        .actions_claims(&h.org, "acme/website", consumer, "ci.yml");
+    claims["event_name"] = "pull_request_target".into();
+    let response = exchange(&h, &claims).await;
+    assert_eq!(response.status(), 403);
+    let detail = error_detail(response).await;
+    assert!(detail.contains("pull_request_target"), "{detail}");
+
+    claims["event_name"] = "pull_request".into();
+    assert_eq!(exchange(&h, &claims).await.status(), 200);
+}
+
 #[tokio::test]
 async fn other_github_tokens_are_checked_per_repository() {
     let h = Harness::start().await;
