@@ -43,7 +43,8 @@ if [[ $head != "$GITHUB_SHA" ]]; then
 fi
 
 # gql QUERY: posts QUERY with the variables JSON read from stdin, and prints the response's `data`. Fails, printing
-# Railway's error messages and never the variables, on an HTTP status other than 200 or a non-empty `errors`.
+# Railway's error messages and never the variables, on an HTTP status other than 200 or a non-empty `errors`. Its
+# diagnostics go to stderr: its callers read stdout as JSON.
 gql() {
   local response status
   response=$(mktemp)
@@ -53,8 +54,8 @@ gql() {
       -H @<(printf 'Project-Access-Token: %s\n' "$RAILWAY_TOKEN") \
       -H 'Content-Type: application/json' --data-binary @-)
   if [[ $status != 200 ]] || ! jq -e '(.errors // []) == [] and .data != null' "$response" >/dev/null; then
-    echo "::error::Railway refused the request (HTTP $status)"
-    jq -r '(.errors // [])[] | "::error::Railway: " + .message' "$response" || true
+    echo "::error::Railway refused the request (HTTP $status)" >&2
+    jq -r '(.errors // [])[] | "::error::Railway: " + .message' "$response" >&2 || true
     exit 1
   fi
   jq -c .data "$response"
@@ -65,7 +66,7 @@ ids=$(jq -n -c '{serviceId: env.RAILWAY_SERVICE_ID, environmentId: env.RAILWAY_E
 # The image, its pull credential and the deploy settings, in one update, so no deployment runs without them. The
 # secrets reach jq through its environment and gql through a pipe, never an argument list.
 settings='healthcheckPath, healthcheckTimeout, restartPolicyType, restartPolicyMaxRetries, drainingSeconds'
-if ! jq -e ".deploy | [$settings] | all(. != null)" "$root/railway.json" >/dev/null; then
+if ! jq -e ".deploy | {$settings} | all(.[]; . != null)" "$root/railway.json" >/dev/null; then
   echo "::error::railway.json's deploy lacks one of $settings"
   exit 1
 fi
