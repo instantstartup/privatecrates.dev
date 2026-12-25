@@ -16,7 +16,7 @@ use crate::{
     AppState,
     error::ApiError,
     git_blob::git_blob_sha,
-    records::{IndexBlobSource, IndexHead, RecordsError},
+    records::{IndexBlobSource, IndexHead, Records, RecordsError},
     tenant::{Tenant, index_path},
 };
 
@@ -77,6 +77,78 @@ impl IndexTrust {
             .and_try_compute_with(|_| async move { records.await.map(Op::Put) })
             .await?;
         Ok(computed.into_entry().and_then(Entry::into_value))
+    }
+
+    /// Whether the blob `sha` at the index path `path` of storage repository `repo_id` may be served, as
+    /// [`trusted`] says; `judge` asks the path's history, and runs only for a blob never judged.
+    async fn decide(
+        &self,
+        records: &dyn Records,
+        org_id: u64,
+        repo_id: u64,
+        path: &str,
+        sha: &str,
+        judge: impl Future<Output = Result<IndexBlobSource, ApiError>>,
+    ) -> Result<Trust, ApiError> {
+        let key = (repo_id, path.to_owned());
+        let cached = self
+            .heads
+            .get(&key)
+            .await
+            .map(|head| verdict(head.as_ref(), sha));
+        let decided = match cached {
+            Some(decided @ (Verdict::Serve | Verdict::Promote)) => decided,
+            // Not in memory, or it would refuse: the records may hold a later row.
+            _ => {
+                let head = self
+                    .put_head(key.clone(), records.index_head(repo_id, path))
+                    .await?;
+                verdict(head.as_ref(), sha)
+            }
+        };
+        // The row the records answer decides: one in memory may hold a commit they have since dropped.
+        let settled = match decided {
+            Verdict::Serve => return Ok(Trust::Trusted),
+            Verdict::Refuse => None,
+            Verdict::Promote => {
+                self.put_head(key, records.promote_pending(repo_id, path, sha))
+                    .await?
+            }
+            Verdict::Judge => {
+                let source = judge.await?;
+                let head = self
+                    .put_head(
+                        key,
+                        records.record_judged(org_id, repo_id, path, sha, source),
+                    )
+                    .await?;
+                if source == IndexBlobSource::Refused {
+                    // `judge_by_history` reported it.
+                    self.reported
+                        .insert((repo_id, path.to_owned(), sha.to_owned()), ())
+                        .await;
+                }
+                head
+            }
+        };
+        if let Some(head) = settled
+            && matches!(verdict(Some(&head), sha), Verdict::Serve | Verdict::Promote)
+        {
+            return Ok(Trust::Trusted);
+        }
+        let reported = self
+            .reported
+            .entry((repo_id, path.to_owned(), sha.to_owned()))
+            .or_insert(())
+            .await;
+        if reported.is_fresh() {
+            // The path is left out: it names a crate.
+            log::warn!(
+                org_id = org_id;
+                "an index file is not as the registry last wrote it, so it is not served"
+            );
+        }
+        Ok(Trust::Refused)
     }
 }
 
@@ -139,70 +211,17 @@ pub(crate) async fn trusted(
     path: &str,
     sha: &str,
 ) -> Result<Trust, ApiError> {
-    let trust = &state.index_trust;
-    let repo_id = tenant.storage_repo_id;
-    let key = (repo_id, path.to_owned());
-    let records = state.terms.records();
-    let cached = trust
-        .heads
-        .get(&key)
+    state
+        .index_trust
+        .decide(
+            state.terms.records(),
+            tenant.org_id,
+            tenant.storage_repo_id,
+            path,
+            sha,
+            judge_by_history(state, tenant, path, sha),
+        )
         .await
-        .map(|head| verdict(head.as_ref(), sha));
-    let decided = match cached {
-        Some(decided @ (Verdict::Serve | Verdict::Promote)) => decided,
-        // Not in memory, or it would refuse: the records may hold a later row.
-        _ => {
-            let head = trust
-                .put_head(key.clone(), records.index_head(repo_id, path))
-                .await?;
-            verdict(head.as_ref(), sha)
-        }
-    };
-    match decided {
-        Verdict::Serve => Ok(Trust::Trusted),
-        Verdict::Promote => {
-            trust
-                .put_head(key, records.promote_pending(repo_id, path, sha))
-                .await?;
-            Ok(Trust::Trusted)
-        }
-        Verdict::Refuse => {
-            let reported = trust
-                .reported
-                .entry((repo_id, path.to_owned(), sha.to_owned()))
-                .or_insert(())
-                .await;
-            if reported.is_fresh() {
-                // The path is left out: it names a crate.
-                log::warn!(
-                    org_id = tenant.org_id;
-                    "an index file is not as the registry last wrote it, so it is not served"
-                );
-            }
-            Ok(Trust::Refused)
-        }
-        Verdict::Judge => {
-            let source = judge_by_history(state, tenant, path, sha).await?;
-            let head = trust
-                .put_head(
-                    key,
-                    records.record_judged(tenant.org_id, repo_id, path, sha, source),
-                )
-                .await?;
-            let trust_now = match verdict(head.as_ref(), sha) {
-                Verdict::Serve | Verdict::Promote => Trust::Trusted,
-                Verdict::Refuse | Verdict::Judge => Trust::Refused,
-            };
-            if trust_now == Trust::Refused {
-                // `judge_by_history` reported it.
-                trust
-                    .reported
-                    .insert((repo_id, path.to_owned(), sha.to_owned()), ())
-                    .await;
-            }
-            Ok(trust_now)
-        }
-    }
 }
 
 /// `name`'s index file, for a publish or yank to build on: refused with [`ApiError::IndexNotTrusted`] when it may not
@@ -420,6 +439,38 @@ mod tests {
                 "{row:?} {current}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_pending_commit_the_records_dropped_is_not_served() {
+        let records = crate::records::Memory::default();
+        records
+            .record_committed(7, 1, "index/a", "a")
+            .await
+            .unwrap();
+        let trust = IndexTrust::default();
+        // Memory still holds the commit of "b" as started; the records have dropped it.
+        trust
+            .heads
+            .insert(
+                (1, "index/a".to_owned()),
+                Some(head(Some(("a", Written)), Some("b"))),
+            )
+            .await;
+        let never_judged = async {
+            Err::<IndexBlobSource, _>(ApiError::internal("a blob the records know of was judged"))
+        };
+        assert_eq!(
+            trust
+                .decide(&records, 7, 1, "index/a", "b", never_judged)
+                .await
+                .unwrap(),
+            Trust::Refused
+        );
+        assert_eq!(
+            records.index_head(1, "index/a").await.unwrap(),
+            Some(head(Some(("a", Written)), None))
+        );
     }
 
     #[test]
