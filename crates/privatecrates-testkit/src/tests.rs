@@ -381,3 +381,25 @@ async fn an_installation_finds_its_own_repositories_among_two_thousand_organisat
         [org.storage_repo, engine]
     );
 }
+
+#[tokio::test]
+async fn a_transferred_repository_leaves_the_old_installation_and_keeps_its_collaborators() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    let elsewhere = fake.add_org("elsewhere", "elsewhere");
+    let engine = fake.add_repo(&org, "engine");
+    let pat = fake.add_user("dana", "ghp_", &[(engine, true)]);
+    let old = installation_token(&fake, crate::READER_APP_ID, org.reader_installation).await;
+    let new = installation_token(&fake, crate::READER_APP_ID, elsewhere.reader_installation).await;
+
+    fake.transfer_repo(engine, &elsewhere);
+    assert_eq!(repository_ids(&fake, &old).await, [org.storage_repo]);
+    assert_eq!(
+        repository_ids(&fake, &new).await,
+        [elsewhere.storage_repo, engine]
+    );
+    let repo = get_json(&fake, &format!("/repositories/{engine}"), &pat).await;
+    assert_eq!(repo["full_name"], "elsewhere/engine");
+    assert_eq!(repo["owner"]["id"], elsewhere.id);
+    assert_eq!(repo["permissions"]["push"], true);
+}

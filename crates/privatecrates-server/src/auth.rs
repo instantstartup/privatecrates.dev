@@ -124,7 +124,8 @@ pub struct PermissionCache {
     logins: moka::future::Cache<[u8; 32], Cached<(u64, String)>>,
     /// (token hash, reader installation) → whether the user is an owner of the organisation (SPEC §6.2).
     org_admins: moka::future::Cache<UserKey, Cached<bool>>,
-    /// Reader installation → the repositories in it, to tell when an owning repository was deleted (SPEC §6.2).
+    /// Reader installation → the repositories in it: an owning repository counts only while it is among them, so
+    /// not deleted, moved to another account or left out of the installation (SPEC §6.2).
     live_repos: moka::future::Cache<u64, Arc<HashSet<u64>>>,
     /// Whether the actor of a workflow run can create releases in a repository (SPEC §6.4).
     actors: moka::future::Cache<ActorKey, bool>,
@@ -483,40 +484,49 @@ impl Resolver<'_> {
     }
 
     pub async fn can_read(&self, caller: &Caller, repository_id: u64) -> Result<bool, ApiError> {
-        let readable = match caller {
-            Caller::User { access, .. } => access.repos.contains_key(&repository_id),
-            Caller::GitHubToken { token, hash } => self
-                .repo_access(token, *hash, repository_id)
-                .await?
-                .is_some(),
-            Caller::Ci {
-                repository_id: calling,
-                actor,
-            } => {
-                let policy = self.tenant.settings.ci_read;
-                let actor_reads = match actor {
-                    Some((login, actor_id))
-                        if self.reads_by_actor(caller) && *calling != repository_id =>
-                    {
-                        Some(self.actor_can_read(repository_id, login, *actor_id).await?)
-                    }
-                    _ => None,
-                };
-                return Ok(ci_may_read(policy, *calling, repository_id, actor_reads));
-            }
-        };
-        if readable {
-            return Ok(true);
+        if let Caller::Ci {
+            repository_id: calling,
+            actor,
+        } = caller
+        {
+            let policy = self.tenant.settings.ci_read;
+            let actor_reads = match actor {
+                Some((login, actor_id))
+                    if self.reads_by_actor(caller) && *calling != repository_id =>
+                {
+                    Some(self.actor_can_read(repository_id, login, *actor_id).await?)
+                }
+                _ => None,
+            };
+            return Ok(ci_may_read(policy, *calling, repository_id, actor_reads));
         }
-        // SPEC §6.2: while a crate's owning repository is deleted, organisation owners can still read the crate.
-        if self.repository_exists(repository_id).await? {
-            return Ok(false);
+        // SPEC §6.2: while a crate's owning repository does not count, organisation owners alone can read the crate,
+        // whatever access anyone has to the repository where it is now.
+        if !self.repository_exists(repository_id).await? {
+            return self.is_org_admin(caller).await;
         }
-        self.is_org_admin(caller).await
+        Ok(self.own_access(caller, repository_id).await?.is_some())
     }
 
-    /// Whether a repository still exists in the tenant, as the reader App's installation sees it. One lookup per
-    /// tenant per cache period, with our installation token.
+    /// A person's own access to a repository: `None` if they cannot read it, otherwise whether they can push. A CI
+    /// caller has none. Callers ask [`Self::repository_exists`] first.
+    async fn own_access(
+        &self,
+        caller: &Caller,
+        repository_id: u64,
+    ) -> Result<Option<bool>, ApiError> {
+        match caller {
+            Caller::User { access, .. } => Ok(access.repos.get(&repository_id).copied()),
+            Caller::GitHubToken { token, hash } => {
+                self.repo_access(token, *hash, repository_id).await
+            }
+            Caller::Ci { .. } => Ok(None),
+        }
+    }
+
+    /// Whether a repository counts as the tenant's: it is among those the reader App's installation sees, so not
+    /// deleted, moved to another account or left out of the installation. One lookup per tenant per cache period,
+    /// with our installation token.
     async fn repository_exists(&self, repository_id: u64) -> Result<bool, ApiError> {
         if self.tenant.is_phantom {
             return Ok(true);
@@ -571,14 +581,12 @@ impl Resolver<'_> {
 
     /// Whether the caller can push to a repository. GitHub's `push` permission is Write, Maintain or Admin (a custom
     /// role, the role it is based on): the same people who can create releases, as publishing needs (SPEC §6.4).
+    /// Nobody can push to a repository that does not count as the tenant's (SPEC §6.2).
     pub async fn can_push(&self, caller: &Caller, repository_id: u64) -> Result<bool, ApiError> {
-        match caller {
-            Caller::User { access, .. } => Ok(access.repos.get(&repository_id) == Some(&true)),
-            Caller::GitHubToken { token, hash } => {
-                Ok(self.repo_access(token, *hash, repository_id).await? == Some(true))
-            }
-            Caller::Ci { .. } => Ok(false),
+        if !self.repository_exists(repository_id).await? {
+            return Ok(false);
         }
+        Ok(self.own_access(caller, repository_id).await? == Some(true))
     }
 
     /// Whether the actor of a workflow run can currently create releases in a repository (`owner/name`): Write,

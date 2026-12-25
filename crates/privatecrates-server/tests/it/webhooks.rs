@@ -259,6 +259,100 @@ async fn a_deleted_owning_repository_leaves_the_crate_to_organisation_owners() {
     );
 }
 
+#[tokio::test]
+async fn a_repository_moved_out_of_the_organisation_counts_as_deleted() {
+    let h = Harness::start().await;
+    let (repo, path) = published(&h).await;
+    h.fake.write_file(
+        h.org.storage_repo,
+        "owners/story_engine.toml",
+        &format!(
+            "repository_id = {repo}\nrepository = \"acme/story-engine\"\npublish_workflows = [\"release.yml\"]\nallow_manual_publish = true\n"
+        ),
+    );
+    // A second crate, owned by a repository that stays, keeps its people's registry access: what refuses
+    // them below is the moved repository's own rule.
+    let other = h.repo("other");
+    h.fake.write_file(
+        h.org.storage_repo,
+        "owners/other_crate.toml",
+        &format!("repository_id = {other}\nrepository = \"acme/other\"\n"),
+    );
+    h.refresh().await;
+    // The same person with each kind of token: both can push to the repository wherever it is.
+    let pat = h
+        .fake
+        .add_user("dana", "ghp_", &[(repo, true), (other, true)]);
+    let app_user = h
+        .fake
+        .add_user("dana", "ghu_", &[(repo, true), (other, true)]);
+    // An organisation owner who can push to the repository too, wherever it is.
+    let owner = h.fake.add_user("olivia", "ghp_", &[(repo, true)]);
+    h.fake.add_member(&owner, &h.org, "admin");
+    let callers = [
+        ("another GitHub token", &pat),
+        ("an App user token", &app_user),
+    ];
+    for (kind, token) in callers {
+        assert_eq!(h.get(path, Some(token)).await.status(), 200, "{kind}");
+    }
+
+    let elsewhere = h.fake.add_org("elsewhere", "elsewhere");
+    h.fake.transfer_repo(repo, &elsewhere);
+    let transferred = json!({
+        "action": "transferred",
+        "repository": { "id": repo, "full_name": "elsewhere/story-engine" },
+        "installation": { "id": h.org.reader_installation },
+    });
+    assert_eq!(
+        webhook(&h, "repository", "d-1", &transferred)
+            .await
+            .status(),
+        204
+    );
+
+    let next = Crate::new("story_engine", "0.2.0", "acme/story-engine");
+    let yank = |token: &str| {
+        h.client
+            .delete(h.url("/api/v1/crates/story_engine/0.1.0/yank"))
+            .header("Authorization", token)
+            .send()
+    };
+    for (kind, token) in callers {
+        assert_eq!(h.get(path, Some(token)).await.status(), 404, "{kind}");
+        assert_eq!(
+            h.get("/api/v1/crates/story_engine/0.1.0/download", Some(token))
+                .await
+                .status(),
+            404,
+            "{kind}"
+        );
+        assert_eq!(yank(token).await.unwrap().status(), 404, "{kind}");
+        assert_eq!(h.publish(&next, token).await.status(), 404, "{kind}");
+    }
+    // The owner still reads the crate, but nobody pushes to a repository that does not count.
+    assert_eq!(yank(&owner).await.unwrap().status(), 403);
+    assert_eq!(h.publish(&next, &owner).await.status(), 403);
+    let index = h
+        .fake
+        .file(h.org.storage_repo, "index/st/or/story_engine")
+        .unwrap();
+    assert!(!index.contains("\"yanked\":true"), "{index}");
+    assert!(!index.contains("0.2.0"), "{index}");
+
+    assert_eq!(h.get(path, Some(&owner)).await.status(), 200);
+    // The reader installation's repositories are listed once per cache period, not once per request.
+    h.fake.clear_calls();
+    assert_eq!(h.get(path, Some(&owner)).await.status(), 200);
+    let calls = h.fake.calls();
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.contains("/installation/repositories")),
+        "{calls:?}"
+    );
+}
+
 /// Delivers a push to a branch of the storage repository.
 async fn push(h: &Harness, delivery: &str, branch: &str) -> reqwest::StatusCode {
     push_changing(h, delivery, branch, &[]).await

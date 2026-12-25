@@ -288,8 +288,8 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
             }
         }
         // Team access, repository renames, transfers, deletions and visibility changes can change what anyone in
-        // the tenant can read. Owners files are not rewritten: their `repository_id` is authoritative, and a
-        // deleted owning repository is handled when reading (SPEC §6.2).
+        // the tenant can read. Owners files are not rewritten: their `repository_id` is authoritative, and an
+        // owning repository deleted or moved out is handled when reading (SPEC §6.2).
         "team" | "repository" => {
             if let Some(tenant) = payload()?.tenant(state)? {
                 state
