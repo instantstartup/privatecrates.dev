@@ -202,7 +202,8 @@ async fn a_github_failure_while_judging_is_the_answer_and_judged_again_next_time
     );
     h.refresh().await;
 
-    h.fake.fail_next("/commits", 502, &[], "{}");
+    // A 500 is not retried inside the request, as a 502 would be.
+    h.fake.fail_next("/commits", 500, &[], "{}");
     let failed = fetch(&h, &reader).await;
     assert!(failed.status().is_server_error(), "{}", failed.status());
     assert_eq!(verdict(&h).await, None);
