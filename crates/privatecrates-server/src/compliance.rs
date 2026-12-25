@@ -750,11 +750,6 @@ async fn check(
     let mut verified_before = false;
     let mut fingerprint = None;
     if let Some(release) = &release {
-        let too_large = |asset: &remote::Asset, max_bytes| Checked::TooLarge {
-            asset: asset.name.clone(),
-            max_bytes,
-            provenance_asset: release.provenance_asset(&v.name, &v.version).is_some(),
-        };
         if let Some(asset) = release.provenance_asset(&v.name, &v.version) {
             let owners_blob = tenant.file_sha(&owner_path(&v.name));
             let fp =
@@ -764,12 +759,9 @@ async fn check(
                 false
             });
             if !verified_before {
-                provenance = match asset_bytes(state, tenant, token, asset.id).await {
+                provenance = match asset_bytes(state, tenant, token, release, v, asset).await? {
                     Ok(bytes) => Some(bytes),
-                    Err(GitHubError::TooLarge { max_bytes }) => {
-                        return Ok(too_large(asset, max_bytes));
-                    }
-                    Err(e) => return Err(e.into()),
+                    Err(unchecked) => return Ok(unchecked),
                 };
                 fingerprint = Some(fp);
             }
@@ -778,12 +770,9 @@ async fn check(
             .crate_asset(&v.name, &v.version)
             .filter(|a| a.digest.is_none())
         {
-            crate_bytes = match asset_bytes(state, tenant, token, asset.id).await {
+            crate_bytes = match asset_bytes(state, tenant, token, release, v, asset).await? {
                 Ok(bytes) => Some(bytes),
-                Err(GitHubError::TooLarge { max_bytes }) => {
-                    return Ok(too_large(asset, max_bytes));
-                }
-                Err(e) => return Err(e.into()),
+                Err(unchecked) => return Ok(unchecked),
             };
         }
     }
@@ -822,19 +811,30 @@ async fn check(
     Ok(Checked::Version(result))
 }
 
+/// A file of `v`'s release, or, when it is larger than the server reads, the version's outcome: not checked.
 async fn asset_bytes(
     state: &AppState,
     tenant: &Tenant,
     token: &str,
-    asset_id: u64,
-) -> Result<Bytes, GitHubError> {
+    release: &remote::Release,
+    v: &Version,
+    asset: &remote::Asset,
+) -> Result<Result<Bytes, Checked>, ApiError> {
     let url = state
         .gh
-        .asset_download_url(token, &tenant.storage_repo, asset_id)
+        .asset_download_url(token, &tenant.storage_repo, asset.id)
         .await?;
     // The provenance file is far smaller than a `.crate`, so this one cap bounds both.
     let max_bytes = u64::try_from(state.config.max_crate_bytes).unwrap_or(u64::MAX);
-    state.gh.download(&url, max_bytes).await
+    match state.gh.download(&url, max_bytes).await {
+        Ok(bytes) => Ok(Ok(bytes)),
+        Err(GitHubError::TooLarge { max_bytes }) => Ok(Err(Checked::TooLarge {
+            asset: asset.name.clone(),
+            max_bytes,
+            provenance_asset: release.provenance_asset(&v.name, &v.version).is_some(),
+        })),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Whether a workflow in the storage repository runs the verifier.
