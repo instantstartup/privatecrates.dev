@@ -294,9 +294,10 @@ push never cancels an older push's run. Only pull-request, manual and scheduled 
 pending one of those is replaced when a newer one overtakes it. On `main`, the repository's required status checks
 accept only a passing check (success, neutral, or a skipped job), so a cancelled or missing check refuses the update.
 
-Each push to `dev`, once every other job of `ci.yml` has passed, builds the server image, pushes it to
-`ghcr.io/instantstartup/privatecrates.dev` tagged with the commit's sha, and attests its build provenance in the
-registry. Verify one with
+Each push to `dev`, once every job of `ci.yml` that `main` requires has passed, builds the server image, pushes it
+to `ghcr.io/instantstartup/privatecrates.dev` tagged with the commit's sha, and attests its build provenance in the
+registry. It does not wait for `Repository rules (main requires every CI job)` (§10), so a ruleset edited by hand
+does not hold the image back. Verify one with
 `gh attestation verify oci://ghcr.io/instantstartup/privatecrates.dev@<digest> --repo instantstartup/privatecrates.dev`;
 the job's summary names the digest. Railway still builds the service from the branch, not from this image. The job is
 part of the commit's check suite, so Wait for CI holds the `dev` deploy until it finishes and skips the commit if it
