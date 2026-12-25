@@ -942,24 +942,32 @@ async fn an_onboarding_read_loads_its_own_organisation_and_no_other() {
     );
 }
 
+/// The settings step's warning for settings in `repo` that parse but made no registry under `slug`, whatever the
+/// reason; the unit test of `settings_problem` pins its words.
+fn couldnt_be_set_up(slug: &str, repo: &str) -> String {
+    format!(
+        "The registry name {slug} in privatecrates.toml couldn't be set up for this organisation. Choose another \
+         registry name with a pull request to {repo}, or write to contact@privatecrates.dev to keep this one."
+    )
+}
+
 #[tokio::test]
 async fn onboarding_says_why_existing_settings_make_no_registry() {
     for (content, warning) in [
         (
             "slug = \"globex\"\nunknown = 1\n",
-            "privatecrates.toml is invalid at line 2. Fix it with a pull request to globex/crates-store.",
+            "privatecrates.toml is invalid at line 2. Fix it with a pull request to globex/crates-store.".to_owned(),
         ),
         (
             "slug = \"www\"\n",
             "privatecrates.toml is invalid: the slug is reserved. Fix it with a pull request to \
-             globex/crates-store.",
+             globex/crates-store."
+                .to_owned(),
         ),
         // The harness's own organisation serves `acme`.
         (
             "slug = \"acme\"\n",
-            "The registry name acme in privatecrates.toml couldn't be set up for this organisation. Choose another \
-             registry name with a pull request to globex/crates-store, or write to contact@privatecrates.dev to \
-             keep this one.",
+            couldnt_be_set_up("acme", "globex/crates-store"),
         ),
     ] {
         let h = Harness::start().await;
@@ -977,7 +985,7 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
         let step = &doc["steps"][4];
         assert_eq!(step["id"], "settings", "{content}");
         assert_eq!(step["status"], "todo", "{content}");
-        assert_eq!(step["warning"], warning, "{content}");
+        assert_eq!(step["warning"], warning.as_str(), "{content}");
         // It says so again on the next load, and the registry already serving the name keeps it.
         let doc: Value = h
             .api_get("/api/orgs/globex/onboarding", &session)
@@ -985,7 +993,7 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
             .json()
             .await
             .unwrap();
-        assert_eq!(doc["steps"][4]["warning"], warning, "{content}");
+        assert_eq!(doc["steps"][4]["warning"], warning.as_str(), "{content}");
         let acme = h.state.tenants.get("acme").unwrap().unwrap();
         assert_eq!(acme.org_id, h.org.id, "{content}");
     }
@@ -1009,9 +1017,7 @@ async fn onboarding_names_settings_that_made_no_registry() {
     let token = h.fake.add_user("alice", "ghu_", &[]);
     h.fake.add_member(&token, &initech, "admin");
     let session = h.sign_in(&token).await;
-    let taken = "The registry name shared in privatecrates.toml couldn't be set up for this organisation. Choose \
-                 another registry name with a pull request to initech/crates-store, or write to \
-                 contact@privatecrates.dev to keep this one.";
+    let taken = couldnt_be_set_up("shared", "initech/crates-store");
     // Once globex is gone the name stays recorded as its: served to nobody, and still taken.
     for served in [Some(globex.id), None] {
         if served.is_none() {
@@ -1028,7 +1034,7 @@ async fn onboarding_names_settings_that_made_no_registry() {
             let step = &doc["steps"][4];
             assert_eq!(step["id"], "settings");
             assert_eq!(step["status"], "todo");
-            assert_eq!(step["warning"], taken);
+            assert_eq!(step["warning"], taken.as_str());
         }
         let tenant = h.state.tenants.get("shared").unwrap();
         assert_eq!(tenant.map(|t| t.org_id), served);
@@ -1138,12 +1144,7 @@ async fn settings_naming_a_held_name_are_written_and_serve_nothing() {
         assert!(h.state.tenants.by_org(org.id).unwrap().is_none(), "{slug}");
         assert_eq!(
             doc["steps"][4]["warning"],
-            format!(
-                "The registry name {slug} in privatecrates.toml couldn't be set up for this organisation. Choose \
-                 another registry name with a pull request to {}/crates-store, or write to \
-                 contact@privatecrates.dev to keep this one.",
-                org.login
-            )
+            couldnt_be_set_up(slug, &format!("{}/crates-store", org.login)).as_str()
         );
     }
 }
