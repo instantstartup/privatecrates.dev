@@ -709,8 +709,8 @@ pub enum ApiError {
     NotSetUp { org: String },
 
     #[error(
-        "the storage App must be installed on exactly one repository of {org}, the storage repository, before \
-         the registry can be set up; install it on that repository alone"
+        "the storage App must be installed on the storage repository of {org} alone (Only select \
+         repositories), before the registry can be set up"
     )]
     #[diagnostic(code(account::storage_not_ready))]
     #[http_status(409)]

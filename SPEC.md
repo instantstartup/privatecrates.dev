@@ -65,8 +65,9 @@ The set of tenants is derived at start-up and kept current by webhooks (§7). Th
 which organisation holds each slug (§10.1):
 - `GET /app/installations` for each App gives the organisations that have installed it; a tenant needs both, neither
   suspended;
-- the storage App is installed on exactly one repository in the organisation, which is therefore the storage
-  repository (an installation on more than one repository is a configuration error, reported and not served);
+- the storage App is installed on selected repositories, exactly one in the organisation, which is therefore the
+  storage repository (an installation on more than one repository, or on all repositories even when there is only
+  one, is a configuration error, reported and not served);
 - `privatecrates.toml` in that repository gives the slug.
 
 A name, once served, stays with its organisation: no other organisation whose settings name it is served under it,
@@ -75,9 +76,9 @@ installed the storage App first, and an organisation gives up its name only by n
 A name whose holder has had neither App installed for 6 years is freed; once it has stopped using PrivateCrates, a
 holder may ask support to free its name sooner (`docs/deploy.md` §6.4).
 An organisation whose storage repository GitHub can't read for a moment keeps serving what it last served; one whose
-`privatecrates.toml` is missing or invalid, or whose storage App covers other than one repository, is not served until
-it fixes that, and its name stays held for it meanwhile. The verifier (§10.3), when the admin runs it, reports a
-`privatecrates.toml` that would stop the registry being served.
+`privatecrates.toml` is missing or invalid, or whose storage App covers other than one selected repository, is not
+served until it fixes that, and its name stays held for it meanwhile. The verifier (§10.3), when the admin runs it,
+reports a `privatecrates.toml` that would stop the registry being served.
 
 ### 2.2 Pricing and billing
 

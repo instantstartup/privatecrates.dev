@@ -642,8 +642,8 @@ async fn onboarding_storage_app_sees_wrong_repositories() {
         json!({
             "id": "storage_app",
             "status": "todo",
-            "warning": "The storage App can see 3 repositories. It has write access, so it must see the storage \
-                        repository alone.",
+            "warning": "The storage App is installed on all repositories. It has write access, so it must see the \
+                        storage repository alone.",
             "detail": "Open the installation's settings, choose Repository access → Only select repositories, and \
                        select only globex/crates-store.",
             "action_url": settings,
@@ -655,6 +655,62 @@ async fn onboarding_storage_app_sees_wrong_repositories() {
     let step = storage_app().await;
     assert_eq!(step["status"], "done");
     assert_eq!(step.get("warning"), None);
+}
+
+#[tokio::test]
+async fn all_repositories_is_not_a_storage_installation() {
+    let h = Harness::start().await;
+    // Its one repository is the storage repository, yet "All repositories" would cover every one created later.
+    let globex = h.fake.add_org_without_apps("globex");
+    h.fake.install_app(&globex, READER_APP_ID);
+    h.fake.install_app(&globex, STORAGE_APP_ID);
+    h.fake
+        .set_storage_selection(&globex, StorageSelection::AllRepositories);
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &globex, "admin");
+    let session = h.sign_in(&token).await;
+    let doc: Value = h
+        .api_get("/api/orgs/globex/onboarding", &session)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        doc["steps"][2],
+        json!({
+            "id": "storage_app",
+            "status": "todo",
+            "warning": "The storage App is installed on all repositories. It has write access, so it must see the \
+                        storage repository alone.",
+            "detail": "Open the installation's settings, choose Repository access → Only select repositories, and \
+                       select only globex/crates-store.",
+            "action_url": format!(
+                "{}/organizations/globex/settings/installations/{}",
+                h.fake.url, globex.storage_installation
+            ),
+        })
+    );
+    let response = h
+        .api_post("/api/orgs/globex/settings", &session)
+        .body(json!({ "slug": "globex", "accept_terms": TERMS_VERSION }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409);
+    assert_eq!(error_code(response).await, "account::storage_not_ready");
+
+    // A served organisation whose installation turns to all repositories is served again once it is narrowed.
+    let initech = h.fake.add_org("initech", "initech");
+    h.state.discover().await.unwrap();
+    assert!(h.state.tenants.get("initech").unwrap().is_some());
+    h.fake
+        .set_storage_selection(&initech, StorageSelection::AllRepositories);
+    h.state.discover().await.unwrap();
+    assert!(h.state.tenants.get("initech").unwrap().is_none());
+    h.fake
+        .set_storage_selection(&initech, StorageSelection::StorageRepo);
+    h.state.discover().await.unwrap();
+    assert!(h.state.tenants.get("initech").unwrap().is_some());
 }
 
 #[tokio::test]

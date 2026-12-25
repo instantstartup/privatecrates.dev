@@ -2,7 +2,7 @@
 //! so it must see the storage repository alone; when it sees none or several, the step says so and how to fix it.
 
 use super::{STORAGE_REPO_NAME, Step, with_state};
-use crate::github::{Organization, Repo};
+use crate::github::{Organization, Repo, RepositorySelection};
 
 /// The most repositories whose root is read to find one holding `privatecrates.toml`, one GitHub call each, on
 /// every view of the checklist. An App that sees more is matched by repository name alone.
@@ -17,21 +17,30 @@ pub(super) enum StorageApp {
 }
 
 impl StorageApp {
-    /// Whether the App sees exactly one repository, the storage repository.
+    /// Whether the App sees the storage repository alone.
     pub(super) fn ready(&self) -> bool {
         match self {
             Self::Registered => true,
             Self::NotInstalled => false,
-            Self::Installed(seen) => seen.repos.len() == 1,
+            Self::Installed(seen) => seen.ready(),
         }
+    }
+}
+
+impl StorageSeen {
+    /// Whether the installation was given one selected repository. One repository under "All repositories" is not
+    /// enough: every repository created later would be covered too.
+    pub(super) fn ready(&self) -> bool {
+        self.selection == RepositorySelection::Selected && self.repos.len() == 1
     }
 }
 
 /// What the storage App's installation can see.
 pub(super) struct StorageSeen {
     pub(super) installation_id: u64,
+    pub(super) selection: RepositorySelection,
     pub(super) repos: Vec<Repo>,
-    /// When it sees several, the only one among them that looks like the storage repository (see [`lookalike`]).
+    /// When it is not ready, the only one among them that looks like the storage repository (see [`lookalike`]).
     pub(super) lookalike: Option<Repo>,
 }
 
@@ -76,23 +85,32 @@ pub(super) fn storage_app_step(
         StorageApp::Installed(seen) => seen,
     };
     let fix = "Open the installation's settings, choose Repository access → Only select repositories, and select";
-    let (warning, detail) = match seen.repos.len() {
-        1 => return Step::new("storage_app", true, "").action(install),
-        0 => (
+    let only = || match &seen.lookalike {
+        Some(repo) => format!("{fix} only {}.", repo.full_name),
+        None => format!("{fix} only the storage repository."),
+    };
+    let (warning, detail) = match (seen.selection, seen.repos.len()) {
+        (RepositorySelection::All, _) => (
+            "The storage App is installed on all repositories. It has write access, so it must see the storage \
+             repository alone."
+                .to_owned(),
+            only(),
+        ),
+        (RepositorySelection::Selected, 1) => {
+            return Step::new("storage_app", true, "").action(install);
+        }
+        (RepositorySelection::Selected, 0) => (
             "The storage App is installed but can see no repository. It needs the storage repository, and only that \
              one."
                 .to_owned(),
             format!("{fix} the storage repository."),
         ),
-        n => (
+        (RepositorySelection::Selected, n) => (
             format!(
                 "The storage App can see {n} repositories. It has write access, so it must see the storage repository \
                  alone."
             ),
-            match &seen.lookalike {
-                Some(repo) => format!("{fix} only {}.", repo.full_name),
-                None => format!("{fix} only the storage repository."),
-            },
+            only(),
         ),
     };
     let id = seen.installation_id;
@@ -170,9 +188,14 @@ mod tests {
         }
     }
 
-    fn installed(names: &[&str], lookalike: Option<&str>) -> StorageApp {
+    fn installed(
+        selection: RepositorySelection,
+        names: &[&str],
+        lookalike: Option<&str>,
+    ) -> StorageApp {
         StorageApp::Installed(StorageSeen {
             installation_id: 42,
+            selection,
             repos: (0..).zip(names).map(|(id, name)| repo(id, name)).collect(),
             lookalike: lookalike.map(|name| repo(99, name)),
         })
@@ -190,10 +213,15 @@ mod tests {
     const NONE_DETAIL: &str = "Open the installation's settings, choose Repository access → Only select repositories, \
                                and select the storage repository.";
     const MANY_WARNING: &str = "The storage App can see 3 repositories. It has write access, so it must see the storage repository alone.";
+    const ALL_WARNING: &str = "The storage App is installed on all repositories. It has write access, so it must see the storage repository alone.";
 
     #[test]
     fn the_step_names_what_the_app_sees_and_the_fix() {
+        use RepositorySelection::{All, Selected};
         let suggested = repo(5, "crates-store");
+        let all_of_one = installed(All, &["crates-store"], Some("crates-store"));
+        assert!(!all_of_one.ready());
+        assert!(installed(Selected, &["crates-store"], None).ready());
         let cases = [
             (
                 "not installed",
@@ -214,7 +242,7 @@ mod tests {
             ),
             (
                 "no repository",
-                step(false, &installed(&[], None), None),
+                step(false, &installed(Selected, &[], None), None),
                 json!({
                     "id": "storage_app", "status": "todo", "warning": NONE_WARNING, "detail": NONE_DETAIL,
                     "action_url": SETTINGS,
@@ -222,7 +250,7 @@ mod tests {
             ),
             (
                 "no repository, personal account",
-                step(true, &installed(&[], None), None),
+                step(true, &installed(Selected, &[], None), None),
                 json!({
                     "id": "storage_app", "status": "todo", "warning": NONE_WARNING, "detail": NONE_DETAIL,
                     "action_url": "https://github.example/settings/installations/42",
@@ -230,8 +258,18 @@ mod tests {
             ),
             (
                 "one repository",
-                step(false, &installed(&["crates-store"], None), None),
+                step(false, &installed(Selected, &["crates-store"], None), None),
                 json!({ "id": "storage_app", "status": "done", "action_url": INSTALL_ACME }),
+            ),
+            (
+                "all repositories, the storage repository the only one",
+                step(false, &all_of_one, None),
+                json!({
+                    "id": "storage_app", "status": "todo", "warning": ALL_WARNING,
+                    "detail": "Open the installation's settings, choose Repository access → Only select repositories, \
+                               and select only acme/crates-store.",
+                    "action_url": SETTINGS,
+                }),
             ),
             (
                 "registered",
@@ -240,7 +278,7 @@ mod tests {
             ),
             (
                 "three repositories",
-                step(false, &installed(&["a", "b", "c"], None), None),
+                step(false, &installed(Selected, &["a", "b", "c"], None), None),
                 json!({
                     "id": "storage_app", "status": "todo", "warning": MANY_WARNING,
                     "detail": "Open the installation's settings, choose Repository access → Only select repositories, \
@@ -252,7 +290,7 @@ mod tests {
                 "three repositories, one like the storage repository",
                 step(
                     false,
-                    &installed(&["a", "crates-store", "c"], Some("crates-store")),
+                    &installed(Selected, &["a", "crates-store", "c"], Some("crates-store")),
                     None,
                 ),
                 json!({
