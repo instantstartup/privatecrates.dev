@@ -116,8 +116,10 @@
 <Callout tone="warn" title="Run it promptly">
 	<p>
 		GitHub rotates the keys that sign OIDC tokens, and old keys eventually disappear. Provenance has to be
-		checked while the key is still published, which is why the workflow runs on every publish. A version the
-		verifier could not check in time is reported.
+		checked while the key is still published, which is why the workflow runs on every publish. The verifier
+		remembers every key it has fetched in its state file, so a version whose key it has seen is still checked after
+		GitHub retires the key; a version signed by a key it never saw is reported as signed by a key GitHub no longer
+		publishes.
 	</p>
 </Callout>
 
