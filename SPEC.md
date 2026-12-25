@@ -182,7 +182,7 @@ other way is the same check as a plain-shell step (`privatecrates_common::instal
 Other GitHub tokens (`gh auth token`, classic and fine-grained personal access tokens) are still accepted through
 `cargo:token-from-stdout` for compatibility, but documentation steers towards the credential provider, because those
 tokens are usually far broader than we need. Such a token can use the registry once a crate owned by one of its
-repositories exists (§4.1); a repository's first publish goes through the credential provider.
+repositories exists (§4.1); until then, a first publish goes through the credential provider or CI.
 
 ### 3.2 CI on GitHub Actions
 

@@ -216,7 +216,7 @@
 	Tokens from <code>gh auth token</code>, and classic or fine-grained personal access tokens, also work
 	through Cargo’s <code>cargo:token-from-stdout</code> provider. We recommend the credential provider instead, because
 	those tokens are usually far broader than the registry needs. Such a token works once a crate owned by one of
-	its repositories exists; a repository’s first publish goes through the credential provider.
+	its repositories exists; until then, a first publish goes through the credential provider or CI.
 </p>
 
 <h2 id="limits">GitHub’s limits</h2>
