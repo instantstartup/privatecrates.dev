@@ -173,7 +173,9 @@ On a developer's machine, the first time a token is needed the provider runs Git
 App** (§6.1): it prints a code, the developer approves it in the browser, and the provider stores the refresh token
 in the operating system's keyring. On GitHub, the resulting user access token (`ghu_…`) can do only what the reader
 App is allowed to do, which is read repository metadata; the registry accepts it as the developer's credential
-(§6.1). It expires after 8 hours and is refreshed silently.
+(§6.1). It expires after 8 hours and is refreshed silently. The prompt beside the code tells the developer to enter
+only a code their own terminal printed just now, because a code signs in whoever started the flow, with the access of
+whoever approves it.
 `cargo login --registry acme` runs the device flow on demand; `cargo logout --registry acme` deletes the stored
 tokens.
 The provider, in CI or on a developer's machine, and `cargo privatecrates` answer only for registries under
