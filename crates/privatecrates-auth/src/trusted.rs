@@ -2,6 +2,8 @@
 
 use reqwest::Url;
 
+use crate::Error;
+
 /// The domains PrivateCrates serves registries under.
 pub const DOMAINS: &[&str] = &["privatecrates.dev", "dev.privatecrates.dev"];
 
@@ -42,6 +44,13 @@ pub fn registry(base: &str) -> Option<Trust> {
         && url.fragment().is_none()
         && url.domain().is_some_and(served_host);
     served.then_some(Trust::Served)
+}
+
+/// [`registry`], or the error to show for a registry it does not trust: call it before any request to the registry.
+pub fn require(base: &str) -> Result<Trust, Error> {
+    registry(base).ok_or_else(|| Error::UntrustedRegistry {
+        base: base.to_owned(),
+    })
 }
 
 /// A domain of [`DOMAINS`], or one non-empty label under one.

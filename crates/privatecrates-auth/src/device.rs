@@ -64,7 +64,7 @@ pub fn apex_of(registry: &str) -> Option<String> {
 /// A usable access token from the store, refreshed with GitHub if it has expired, without signing in. `None` when
 /// the user must sign in again.
 pub fn current(http: &Client, base: &str, store: &Store) -> Result<Option<Stored>, Error> {
-    trust(base)?;
+    trusted::require(base)?;
     let now = now();
     let Some(stored) = store.load(base)? else {
         return Ok(None);
@@ -228,15 +228,8 @@ fn grant(http: &Client, info: &AuthInfo, params: &[(&str, &str)]) -> Result<Opti
     }
 }
 
-/// How far the registry is trusted; refused before any request for one PrivateCrates does not serve.
-fn trust(base: &str) -> Result<Trust, Error> {
-    trusted::registry(base).ok_or_else(|| Error::UntrustedRegistry {
-        base: base.to_owned(),
-    })
-}
-
 fn auth_info(http: &Client, base: &str) -> Result<AuthInfo, Error> {
-    let trust = trust(base)?;
+    let trust = trusted::require(base)?;
     let mut info: AuthInfo = http
         .get(format!("{base}/api/v1/auth"))
         .send()
