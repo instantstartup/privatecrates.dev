@@ -13,7 +13,8 @@ use clap::{CommandFactory, Parser, error::ErrorKind as UsageError};
 use privatecrates_common::storage::SETTINGS_PATH;
 use privatecrates_verify::{
     Finding, Options, Severity, State, VerifyError, git::Git, has_errors,
-    lockfile::verify_lockfiles, remote::GitHub, settings::check_settings, verify,
+    lockfile::verify_lockfiles, remote::GitHub, settings::check_settings, state_path::state_path,
+    verify,
 };
 
 #[derive(Parser)]
@@ -38,13 +39,10 @@ struct Args {
     /// `--token` or network.
     #[arg(long, value_name = "PATH", conflicts_with = "settings_only")]
     lockfile: Vec<PathBuf>,
-    /// Where to keep what has been verified, so later runs check only what is new.
-    #[arg(
-        long,
-        default_value = ".privatecrates-verify.json",
-        conflicts_with = "settings_only"
-    )]
-    state: PathBuf,
+    /// Where to keep what has been verified, so later runs check only what is new. Defaults to
+    /// `$RUNNER_TEMP/privatecrates-verify.json` in GitHub Actions, and to none elsewhere. Refused inside `--clone`.
+    #[arg(long, conflicts_with = "settings_only")]
+    state: Option<PathBuf>,
     /// The login of the registry's storage App bot.
     #[arg(
         long,
@@ -119,7 +117,34 @@ fn main() -> ExitCode {
                 )
                 .exit();
         };
-        match verify_history(args, registry, repo, token) {
+        let cwd = match std::env::current_dir() {
+            Ok(cwd) => cwd,
+            Err(e) => {
+                eprintln!("error: could not read the current directory: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        let runner_temp = std::env::var_os("RUNNER_TEMP")
+            .filter(|t| !t.is_empty())
+            .map(PathBuf::from);
+        let state = match state_path(
+            args.state.as_deref(),
+            runner_temp.as_deref(),
+            &args.clone,
+            &cwd,
+        ) {
+            Ok(state) => state,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        if state.is_none() {
+            eprintln!(
+                "no --state given and not in GitHub Actions: checking every version, saving nothing"
+            );
+        }
+        match verify_history(args, state.as_deref(), registry, repo, token) {
             Ok(findings) => findings,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -144,15 +169,17 @@ fn read_settings(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Verifies the whole history, from the state file's last commit on, and saves the new state.
+/// Verifies the whole history, from the state file's last commit on, and saves the new state there; with no state
+/// file, from the start, saving nothing.
 fn verify_history(
     args: Args,
+    state_path: Option<&Path>,
     registry: String,
     repo: String,
     token: String,
 ) -> Result<Vec<Finding>, VerifyError> {
-    let state: State = std::fs::read_to_string(&args.state)
-        .ok()
+    let state: State = state_path
+        .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     let remote = GitHub {
@@ -169,11 +196,13 @@ fn verify_history(
         oidc_issuer: args.oidc_issuer,
     };
     let report = verify(&Git::new(&args.clone), &remote, &options, &state)?;
-    if let Err(e) = std::fs::write(
-        &args.state,
-        serde_json::to_string_pretty(&report.state).expect("state serialises"),
-    ) {
-        eprintln!("warning: could not save {}: {e}", args.state.display());
+    if let Some(path) = state_path
+        && let Err(e) = std::fs::write(
+            path,
+            serde_json::to_string_pretty(&report.state).expect("state serialises"),
+        )
+    {
+        eprintln!("warning: could not save {}: {e}", path.display());
     }
     Ok(report.findings)
 }

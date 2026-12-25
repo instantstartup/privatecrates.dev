@@ -11,6 +11,7 @@ pub mod lockfile;
 pub mod provenance;
 pub mod remote;
 pub mod settings;
+pub mod state_path;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -79,6 +80,16 @@ pub enum VerifyError {
     Git(#[from] git::GitError),
     #[error(transparent)]
     Remote(#[from] remote::RemoteError),
+    #[error(
+        "the state file {} is inside the checkout {}, where a commit could change it; keep it outside, e.g. in \
+         $RUNNER_TEMP (the default in GitHub Actions)",
+        state.display(),
+        clone.display()
+    )]
+    StateInClone {
+        state: std::path::PathBuf,
+        clone: std::path::PathBuf,
+    },
 }
 
 /// One file changed by one commit.

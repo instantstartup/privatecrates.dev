@@ -171,7 +171,7 @@ jobs:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }
       - uses: actions/cache@v4
-        with: { path: .privatecrates-verify.json, key: "verify-\${{ github.run_id }}", restore-keys: verify- }
+        with: { path: "\${{ runner.temp }}/privatecrates-verify.json", key: "verify-\${{ github.run_id }}", restore-keys: verify- }
 ${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --registry ${registryUrl}
         env: { GITHUB_TOKEN: "\${{ github.token }}" }
   settings:
