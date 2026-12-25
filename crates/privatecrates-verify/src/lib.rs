@@ -7,6 +7,7 @@
 
 pub mod check;
 pub mod git;
+pub mod lockfile;
 pub mod provenance;
 pub mod remote;
 pub mod settings;

@@ -250,6 +250,62 @@ fn a_clean_history_verifies() {
 }
 
 #[test]
+fn a_build_s_lockfile_is_checked_against_the_storage_checkout() {
+    let (repo, _) = published();
+    let builds = tempfile::tempdir().unwrap();
+    let source = privatecrates_common::audience::index_url(BASE);
+    let package = |version: &str, krate: &[u8]| {
+        format!(
+            "\n[[package]]\nname = \"story_engine\"\nversion = \"{version}\"\nsource = \"{source}\"\nchecksum = \"{}\"\n",
+            sha256_hex(krate)
+        )
+    };
+    let clean = format!(
+        "version = 4\n{}{}",
+        package("0.1.0", b"one"),
+        package("0.2.0", b"two")
+    );
+    let served = format!("{clean}{}", package("0.3.0", b"three"));
+    let (clean_path, served_path) = (
+        builds.path().join("clean.lock"),
+        builds.path().join("served.lock"),
+    );
+    std::fs::write(&clean_path, clean).unwrap();
+    std::fs::write(&served_path, served).unwrap();
+
+    let check = |lockfiles: &[std::path::PathBuf]| {
+        lockfile::verify_lockfiles(repo.dir.path(), lockfiles, BASE)
+    };
+    assert!(check(std::slice::from_ref(&clean_path)).unwrap().is_empty());
+    let findings = check(&[clean_path, served_path.clone()]).unwrap();
+    let errors: Vec<_> = findings
+        .iter()
+        .map(|f| (f.severity, f.subject.as_str()))
+        .collect();
+    assert_eq!(
+        errors,
+        [(Severity::Error, "story_engine 0.3.0")],
+        "{findings:?}"
+    );
+    assert!(
+        findings[0]
+            .message
+            .contains(&served_path.display().to_string())
+    );
+
+    let absent = builds.path().join("absent.lock");
+    let err = check(std::slice::from_ref(&absent)).unwrap_err();
+    assert!(matches!(err, lockfile::LockfileError::Read { .. }));
+    let message = err.to_string();
+    let prefix = format!("could not read {}: ", absent.display());
+    assert!(
+        message.starts_with(&prefix) && message.len() > prefix.len(),
+        "{message}"
+    );
+    assert!(std::error::Error::source(&err).is_none());
+}
+
+#[test]
 fn later_runs_check_only_what_is_new() {
     let (repo, mem) = published();
     let first = run(&repo, &mem, &State::default());
