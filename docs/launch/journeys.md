@@ -444,6 +444,7 @@ applies, by design:
 | `billing::subscription_inactive` | the subscription … is not active. An organisation admin can renew it at … | when and why it ended; an organisation whose trial never started now gets `billing::trial_not_started` |
 | `billing::not_configured` | billing is not set up on this server | what to do (an operator's problem) |
 | `billing::stripe_failed`, `github::request_failed` | a request to Stripe / GitHub failed; please try again | where to look if it keeps failing (the status page); GitHub down is now its own code, `github::unavailable`, which says when to try again |
+| `github::too_large` (added since) | a file in the organisation's storage repository is larger than the {max_bytes} bytes PrivateCrates reads, so this can't be answered; trying again won't help | nothing: it names what to do (an administrator of the organisation removes or shrinks the file); a 422, so Cargo and browsers do not retry it |
 | `account::cross_site_request` | this request must come from the PrivateCrates website | what to do |
 | `account::org_not_found` | you are not a member of a GitHub organisation called {org} | the other cause (the reader App not installed or not approved), what to do |
 | `request::body_too_large` | the request body is larger than the limit of {limit} bytes | what to do |

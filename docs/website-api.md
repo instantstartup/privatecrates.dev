@@ -366,6 +366,8 @@ discarded by a `push` webhook for the storage repository. `Cache-Control: no-sto
   - `provenance_key_not_published`: the provenance was signed by a key GitHub no longer publishes, so it can't be
     checked; it is not shown to be valid;
   - `manual_publish`: published manually, without provenance, as the crate allows; worth a look, not a failure;
+  - `asset_too_large`: a release file is larger than the server reads, so the version was not checked (its
+    `detail` names the file and the bound);
   - `index_invalid`: an index file, or a line of it, cannot be read (`version` is `null`).
 
   A version that passed (anything but `manual_publish` counts against it) is not checked again: releases are
