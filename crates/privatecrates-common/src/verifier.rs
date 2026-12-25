@@ -51,7 +51,7 @@ jobs:
       - env: {{ GH_TOKEN: "${{{{ github.token }}}}", GH_REPO: "${{{{ github.repository }}}}", RUN: "${{{{ github.server_url }}}}/${{{{ github.repository }}}}/actions/runs/${{{{ github.run_id }}}}" }}
         run: |
           title="privatecrates-verify found problems"
-          open=$(gh issue list --state open --author app/github-actions --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          open=$(gh issue list --author app/github-actions --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ -n "$open" ]; then gh issue comment "$open" --body "Failed again: $RUN"
           else gh issue create --title "$title" --body "The registry check failed: $RUN. Close this issue once the findings are dealt with."; fi
   settings:
@@ -107,7 +107,7 @@ mod tests {
         ] {
             assert!(report.contains(needed), "{needed}");
         }
-        assert!(!report.contains("actions/"));
+        assert!(!report.contains("uses:"));
         assert!(!report.contains("checkout"));
     }
 
