@@ -385,12 +385,14 @@ async fn onboarding_checklist() {
             ("reader_app".to_owned(), "todo".to_owned()),
             ("storage_repo".into(), "todo".into()),
             ("storage_app".into(), "todo".into()),
+            ("storage_access".into(), "unchecked".into()),
             ("settings".into(), "blocked".into()),
             ("plan".into(), "done".into()),
             ("immutable_releases".into(), "unchecked".into()),
         ]
     );
-    assert_eq!(doc["steps"][4]["detail"], "Free during the preview.");
+    assert_eq!(doc["steps"][5]["detail"], "Free during the preview.");
+    assert_eq!(doc["storage_readers"], Value::Null);
     assert_eq!(
         doc["terms"],
         json!({ "version": TERMS_VERSION, "url": h.apex("/legal/terms"), "accepted": false })
@@ -417,9 +419,9 @@ async fn onboarding_checklist() {
             .contains("globex/crates-store")
     );
     // Neither App can read the setting, and no repository is known yet: no link.
-    assert_eq!(doc["steps"][5].get("action_url"), None);
+    assert_eq!(doc["steps"][6].get("action_url"), None);
     assert!(
-        doc["steps"][5]["detail"]
+        doc["steps"][6]["detail"]
             .as_str()
             .unwrap()
             .contains("the storage repository's Settings")
@@ -438,10 +440,18 @@ async fn onboarding_checklist() {
     let doc = onboarding().await;
     assert_eq!(
         statuses(&doc),
-        ["done", "done", "todo", "blocked", "done", "unchecked"]
+        [
+            "done",
+            "done",
+            "todo",
+            "unchecked",
+            "blocked",
+            "done",
+            "unchecked"
+        ]
     );
     assert_eq!(
-        doc["steps"][5]["action_url"],
+        doc["steps"][6]["action_url"],
         format!("{}/globex/crates-store/settings", h.fake.url)
     );
     assert_eq!(
@@ -452,20 +462,61 @@ async fn onboarding_checklist() {
         )
     );
     h.fake.install_app(&globex, STORAGE_APP_ID);
+    let doc = onboarding().await;
     assert_eq!(
-        statuses(&onboarding().await),
-        ["done", "done", "done", "todo", "done", "unchecked"]
+        statuses(&doc),
+        ["done", "done", "done", "done", "todo", "done", "unchecked"]
+    );
+    assert_eq!(
+        doc["steps"][3]["action_url"],
+        format!("{}/globex/crates-store/settings/access", h.fake.url)
     );
 
-    // A member sees the same checklist, with what is left blocked. A step PrivateCrates can't check asks nothing.
+    // Someone who is not an admin can read the storage repository: the admin is warned, and nothing is held back.
+    h.fake
+        .add_user("carol", "ghu_", &[(globex.storage_repo, false)]);
+    let doc = onboarding().await;
+    assert_eq!(
+        statuses(&doc),
+        [
+            "done",
+            "done",
+            "done",
+            "unchecked",
+            "todo",
+            "done",
+            "unchecked"
+        ]
+    );
+    assert_eq!(
+        doc["steps"][3]["warning"],
+        "1 account that is not an admin can read globex/crates-store, which holds every crate's files."
+    );
+    assert_eq!(
+        doc["storage_readers"],
+        json!({ "non_admins": 1, "truncated": false })
+    );
+
+    // A member sees the same checklist, with what is left blocked. A step PrivateCrates can't check asks nothing,
+    // and only admins are told who can read the storage repository.
     let response = h.api_get("/api/orgs/globex/onboarding", &member).await;
     let doc: Value = response.json().await.unwrap();
     assert_eq!(
         statuses(&doc),
-        ["done", "done", "done", "blocked", "done", "unchecked"]
+        [
+            "done",
+            "done",
+            "done",
+            "unchecked",
+            "blocked",
+            "done",
+            "unchecked"
+        ]
     );
-    assert!(doc["steps"][3]["detail"].as_str().unwrap().contains("ask"));
-    assert!(!doc["steps"][5]["detail"].as_str().unwrap().contains("ask"));
+    assert_eq!(doc["steps"][3].get("warning"), None);
+    assert_eq!(doc["storage_readers"], Value::Null);
+    assert!(doc["steps"][4]["detail"].as_str().unwrap().contains("ask"));
+    assert!(!doc["steps"][6]["detail"].as_str().unwrap().contains("ask"));
 
     // Not a member.
     let response = h.api_get("/api/orgs/acme/onboarding", &admin).await;
@@ -488,8 +539,8 @@ async fn onboarding_ticks_immutable_releases_after_the_first_publish() {
             .json()
             .await
             .unwrap();
-        assert_eq!(doc["steps"][5]["id"], "immutable_releases");
-        doc["steps"][5].clone()
+        assert_eq!(doc["steps"][6]["id"], "immutable_releases");
+        doc["steps"][6].clone()
     };
 
     let step = immutable().await;
@@ -703,7 +754,7 @@ async fn settings_create_the_registry() {
     let doc: Value = response.json().await.unwrap();
     assert_eq!(
         statuses(&doc),
-        ["done", "done", "done", "done", "done", "unchecked"]
+        ["done", "done", "done", "done", "done", "done", "unchecked"]
     );
     let file = h
         .fake
@@ -785,7 +836,7 @@ async fn settings_are_never_overwritten() {
         .json()
         .await
         .unwrap();
-    assert_eq!(statuses(&doc)[3], "done");
+    assert_eq!(statuses(&doc)[4], "done");
     assert_eq!(doc["suggested_slug"], "initech");
 }
 
@@ -820,7 +871,7 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
         let response = h.api_get("/api/orgs/globex/onboarding", &session).await;
         assert_eq!(response.status(), 200, "{content}");
         let doc: Value = response.json().await.unwrap();
-        let step = &doc["steps"][3];
+        let step = &doc["steps"][4];
         assert_eq!(step["id"], "settings", "{content}");
         assert_eq!(step["status"], "todo", "{content}");
         assert_eq!(step["warning"], warning, "{content}");
@@ -831,7 +882,7 @@ async fn onboarding_says_why_existing_settings_make_no_registry() {
             .json()
             .await
             .unwrap();
-        assert_eq!(doc["steps"][3]["warning"], warning, "{content}");
+        assert_eq!(doc["steps"][4]["warning"], warning, "{content}");
         let acme = h.state.tenants.get("acme").unwrap().unwrap();
         assert_eq!(acme.org_id, h.org.id, "{content}");
     }
@@ -870,7 +921,7 @@ async fn onboarding_names_settings_that_made_no_registry() {
                 .json()
                 .await
                 .unwrap();
-            let step = &doc["steps"][3];
+            let step = &doc["steps"][4];
             assert_eq!(step["id"], "settings");
             assert_eq!(step["status"], "todo");
             assert_eq!(step["warning"], taken);
@@ -968,7 +1019,7 @@ async fn onboarding_serves_existing_settings_with_a_free_name() {
         .json()
         .await
         .unwrap();
-    let step = &doc["steps"][3];
+    let step = &doc["steps"][4];
     assert_eq!(step["id"], "settings");
     assert_eq!(step["status"], "done");
     assert_eq!(step.get("warning"), None);
@@ -1133,7 +1184,7 @@ async fn tools_use_a_bearer_token_without_the_csrf_check() {
     let doc: Value = response.json().await.unwrap();
     assert_eq!(
         statuses(&doc),
-        ["done", "done", "done", "done", "done", "unchecked"]
+        ["done", "done", "done", "done", "done", "done", "unchecked"]
     );
     // Accepted through a tool.
     assert_eq!(acceptance(&h, globex.id).await.unwrap().via, "cli");
