@@ -6,7 +6,7 @@ and pasted. Values in `<angle brackets>` are yours to fill in.
 
 | | dev | production |
 |---|---|---|
-| Deploys from | `dev` branch | `main` branch |
+| Deploys from | the image CI builds from `dev`, by digest | `main` branch |
 | Apex (website, account API, webhooks) | `https://dev.privatecrates.dev` | `https://privatecrates.dev` (+ `www.` redirect) |
 | Tenant registries | `https://{slug}.dev.privatecrates.dev` | `https://{slug}.privatecrates.dev` |
 | GitHub Apps | PrivateCrates Dev Reader / Dev Storage | PrivateCrates Reader / Storage |
@@ -34,10 +34,11 @@ Contents:
 
 ## 1. Decisions
 
-**Dev deploys from the `dev` branch and production from `main`, not from tags.** Railway's GitHub integration
-deploys the latest commit of one branch per environment; it has no tag trigger [R3]. Work lands on `dev` first;
-promoting is a fast-forward of `main` to a commit on `dev` that already runs in dev (§10), and with Railway's *Wait
-for CI* the deploy starts only once CI has passed on that commit [R3]. Tags (`vX.Y.Z`) are used only to release the open-source client tools (§13).
+**Dev deploys from the `dev` branch and production from `main`, not from tags.** CI deploys each push to `dev` as
+the image it built and attested (§6.1). For production, Railway's GitHub integration deploys the latest commit of
+`main`; it has no tag trigger [R3]. Work lands on `dev` first; promoting is a fast-forward of `main` to a commit on
+`dev` that already runs in dev (§10), and with Railway's *Wait for CI* the deploy starts only once CI has passed on that
+commit [R3]. Tags (`vX.Y.Z`) are used only to release the open-source client tools (§13).
 
 **Exactly one replica per environment.** The server keeps tenants, permission caches and subscription state in
 memory and updates them from webhooks; a second replica would miss the webhooks the first received. Do not raise
@@ -280,8 +281,8 @@ top):
 
 | Setting | dev | production |
 |---|---|---|
-| Settings → Source → Branch | `dev` | `main` |
-| Settings → Source → Wait for CI | on | on |
+| Settings → Source | the image, set by CI (below) | branch `main` |
+| Settings → Source → Wait for CI | (none: an image) | on |
 | Settings → Deploy → Replicas | 1 | 1 |
 | Settings → Deploy → Serverless (App Sleeping) | off | off |
 | Settings → Region | `us-east4` | `europe-west4` (Netherlands) |
@@ -299,16 +300,32 @@ to `ghcr.io/instantstartup/privatecrates.dev` tagged with the commit's sha, and 
 registry. It does not wait for `Repository rules (main requires every CI job)` (§10), so a ruleset edited by hand
 does not hold the image back. Verify one with
 `gh attestation verify oci://ghcr.io/instantstartup/privatecrates.dev@<digest> --repo instantstartup/privatecrates.dev`;
-the job's summary names the digest. Railway still builds the service from the branch, not from this image. The job is
-part of the commit's check suite, so Wait for CI holds the `dev` deploy until it finishes and skips the commit if it
-fails.
+the job's summary names the digest.
 
-The build and deploy settings come from [`railway.json`](../railway.json) in the repository and override the
-dashboard [R2]: Dockerfile builder, health check `GET /healthz` (up to 120 s; it answers 200 `ok` once the first tenant
-discovery has succeeded, and 503 before that; 120 s covers the start-up of about 1,500 organisations with 2x margin
-at 150 ms a GitHub call, computed in [scaling.md §3](scaling.md#3-what-is-met-first)), restart on failure (up to 10
-times), 30 s draining, and watch patterns so that changes to docs alone do not redeploy. Railway sets `PORT` and routes
-the domains to it; the image defaults to 8080.
+The job `Deploy dev (image by digest)` then deploys that image, by its digest, to dev: it runs
+[`deploy/railway/deploy-image.sh`](../deploy/railway/deploy-image.sh), which calls Railway's public API [R9] to set
+the service's source to the image, its registry credential and `railway.json`'s deploy settings in one update, starts
+a deployment and fails unless it reaches `SUCCESS`. Deploys run one at a time, and a run whose commit is no longer the
+head of `dev` deploys nothing (its summary says so): the newer commit's run deploys that one, so a run that finishes
+late never replaces a newer deployment. A failed deploy is not retried, and nothing falls back to a build from the
+repository: the job is red, and Railway keeps running the previous deployment.
+
+The image package is private. Railway pulls it with a classic GitHub token with `read:packages` alone, kept in the
+GitHub environment `dev` (variable `GHCR_PULL_USER`, the token's account, and secret `GHCR_PULL_TOKEN`), beside
+`RAILWAY_TOKEN` (a Railway project token for dev) and the variables `RAILWAY_SERVICE_ID` and
+`RAILWAY_ENVIRONMENT_ID`. The job sends the credential with every deploy, so nothing is typed into Railway. When the
+token expires or is revoked, the next deploy fails red, with Railway's deploy log naming the refused pull; the running
+container keeps running, but anything that must pull the image again (a restart onto a new host, a redeploy) fails
+too. To replace the token, create a new classic token with `read:packages` alone on the same account and set it as
+`GHCR_PULL_TOKEN` in both GitHub environments, `dev` and `production` (§12); the next push to `dev` deploys with it.
+
+For production, the build and deploy settings come from [`railway.json`](../railway.json) in the repository and
+override the dashboard [R2]: Dockerfile builder, health check `GET /healthz` (up to 120 s; it answers 200 `ok` once the
+first tenant discovery has succeeded, and 503 before that; 120 s covers the start-up of about 1,500 organisations with
+2x margin at 150 ms a GitHub call, computed in [scaling.md §3](scaling.md#3-what-is-met-first)), restart on failure (up
+to 10 times), 30 s draining, and watch patterns so that changes to docs alone do not redeploy. Railway reads no file
+from the repository for an image, so dev's deploy job sends the deploy settings (health check, restart, draining), read
+from that file. Railway sets `PORT` and routes the domains to it; the image defaults to 8080.
 
 Duplicating production gives dev its own Postgres, with its own data. In a project whose environments already exist,
 run `railway add --database postgres` in each (`railway link` to the environment first). Put each environment's
@@ -795,6 +812,7 @@ has succeeded, a later failure leaves `/healthz` at `ok` and the last known tena
 | `READER_APP_CLIENT_SECRET` | App settings → *Generate a new client secret*; set; deploy; delete the old one | none if the new secret is set and deployed before the old one is deleted; deleting or revoking the one in use at GitHub breaks sign-in at once (registries, discovery and `/healthz` carry on) |
 | `STRIPE_WEBHOOK_SECRET` | Dashboard → webhook → *Roll secret* (Stripe keeps the old one valid for a period you choose) | none |
 | `STRIPE_SECRET_KEY` | Dashboard → API keys → *Roll key* | none if set before the old key expires |
+| `GHCR_PULL_TOKEN` (GitHub environments `dev` and `production`) | new classic token with `read:packages` alone, on `GHCR_PULL_USER`'s account; set it in both environments; push to `dev`, or re-run its last deploy job; then delete the old token | none if set before the old token expires (§6.1) |
 
 After any rotation, run §9's sign-in and webhook checks on each site.
 
@@ -1107,6 +1125,9 @@ Consulted in September 2026, except [S8], consulted in December 2026.
   incremental billing): <https://docs.railway.com/volumes/backups>
 - [R8] Railway, *Back Up and Restore Postgres* (volume backups, point-in-time recovery, `pg_dump`, restore drills):
   <https://docs.railway.com/guides/postgres-backups-restores>
+- [R9] Railway, *Public API* (project tokens, errors) and *Manage Services* (`serviceInstanceUpdate`,
+  `serviceInstanceDeployV2`): <https://docs.railway.com/integrations/api>,
+  <https://docs.railway.com/integrations/api/manage-services>
 - [G1] GitHub, *Registering a GitHub App from a manifest*:
   <https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest>
 - [G2] GitHub REST, *Create a GitHub App from a manifest*:
