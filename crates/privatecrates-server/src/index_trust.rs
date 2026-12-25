@@ -359,29 +359,13 @@ mod tests {
         for (row, current, expected) in [
             (None, "a", Verdict::Judge),
             (Some(head(Some("a"), Written, None)), "a", Verdict::Serve),
-            (Some(head(Some("a"), History, None)), "a", Verdict::Serve),
-            (Some(head(Some("a"), Refused, None)), "a", Verdict::Refuse),
             (
                 Some(head(Some("a"), Written, Some("b"))),
                 "b",
                 Verdict::Promote,
             ),
-            (Some(head(None, Refused, Some("b"))), "b", Verdict::Promote),
-            (
-                Some(head(Some("a"), Refused, Some("b"))),
-                "b",
-                Verdict::Promote,
-            ),
-            (Some(head(Some("a"), Refused, None)), "b", Verdict::Judge),
-            (Some(head(None, Refused, Some("b"))), "c", Verdict::Judge),
-            // An earlier blob the server wrote, or a commit it started and then replaced, is any other blob.
+            // An earlier blob the server wrote is any other blob.
             (Some(head(Some("a"), Written, None)), "b", Verdict::Refuse),
-            (
-                Some(head(Some("a"), Written, Some("b"))),
-                "c",
-                Verdict::Refuse,
-            ),
-            (Some(head(Some("a"), History, None)), "b", Verdict::Refuse),
         ] {
             assert_eq!(
                 verdict(row.as_ref(), current),
@@ -399,17 +383,24 @@ mod tests {
                 for source in [Written, History, Refused] {
                     let row = head(blob, source, pending);
                     for current in ["a", "b", "c"] {
-                        let at_head = blob == Some(current) && source != Refused;
+                        let found = blob == Some(current);
+                        let vouched = source != Refused;
                         let pending = pending == Some(current);
-                        let served = matches!(
-                            verdict(Some(&row), current),
-                            Verdict::Serve | Verdict::Promote
+                        let got = verdict(Some(&row), current);
+                        let served = matches!(got, Verdict::Serve | Verdict::Promote);
+                        assert_eq!(served, (found && vouched) || pending, "{row:?} {current}");
+                        // A blob the row already serves is not recorded again.
+                        assert_eq!(
+                            got == Verdict::Promote,
+                            pending && !(found && vouched),
+                            "{row:?} {current}"
                         );
-                        assert_eq!(served, at_head || pending, "{row:?} {current}");
-                        // History is asked only where nothing was committed or vouched for.
-                        if verdict(Some(&row), current) == Verdict::Judge {
-                            assert_eq!(source, Refused, "{row:?} {current}");
-                        }
+                        // History is asked once: only for a blob new at a path never vouched for.
+                        assert_eq!(
+                            got == Verdict::Judge,
+                            !vouched && !found && !pending,
+                            "{row:?} {current}"
+                        );
                     }
                 }
             }
