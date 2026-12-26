@@ -25,9 +25,10 @@ use tokio::sync::{Mutex, watch};
 use crate::github::{
     AppKind, Conditional, GitHub, GitHubError, InstallationRepos, Repo, RepositorySelection,
 };
-use crate::records::{Records, RecordsError};
+use crate::records::{Records, RecordsError, StoredRepo};
 
 mod slugs;
+use privatecrates_common::storage::INDEX_DIR;
 pub use privatecrates_common::storage::{
     OWNERS_DIR, Owner, SETTINGS_PATH, index_path, owner_name, owner_path,
 };
@@ -103,6 +104,13 @@ pub enum TenantError {
     )]
     #[diagnostic(code(tenant::storage_all_repositories))]
     StorageAllRepositories,
+    /// Names the repositories by ID: a repository's name holds its organisation's.
+    #[error(
+        "the storage App now selects repository {selected}, not repository {recorded}, which holds this registry's \
+         crates"
+    )]
+    #[diagnostic(code(tenant::storage_moved))]
+    StorageMoved { recorded: u64, selected: u64 },
     #[error("privatecrates.toml is missing from the storage repository")]
     #[diagnostic(code(tenant::no_settings))]
     NoSettings,
@@ -168,6 +176,7 @@ impl TenantError {
             Self::GitHub { .. } | Self::Refresh { .. } => true,
             Self::StorageRepositories { .. }
             | Self::StorageAllRepositories
+            | Self::StorageMoved { .. }
             | Self::NoSettings
             | Self::Invalid { .. }
             | Self::NotUtf8 { .. }
@@ -714,8 +723,9 @@ impl Tenants {
     }
 
     /// Finds the tenants and which one serves each slug, recording the holders that change before any is served: those
-    /// that stopped or started using PrivateCrates, the names freed 6 years after their holders stopped, then the
-    /// names that change hands. A crash between the two writes leaves the first, and the next discovery does the rest.
+    /// that stopped or started using PrivateCrates, the names freed 6 years after their holders stopped, the storage
+    /// repositories that newly hold crates or were renamed, then the names that change hands. A crash between the
+    /// writes leaves those before it, and the next discovery does the rest.
     async fn assign(
         &self,
         gh: &GitHub,
@@ -725,7 +735,8 @@ impl Tenants {
         scope: &Scope,
     ) -> Result<Assigned, DiscoveryError> {
         let holders = records.slug_holders().await?;
-        let (claimants, present) = self.find(gh, blobs, scope).await?;
+        let recorded = records.storage_repositories().await?;
+        let (claimants, present) = self.find(gh, blobs, scope, &recorded).await?;
         let lapse = slugs::lapse(&holders, &present, now);
         if !lapse.is_empty() {
             records.record_lapse(&lapse, now).await?;
@@ -735,6 +746,17 @@ impl Tenants {
         }
         let holders = slugs::kept(holders, &lapse.freed);
         let assigned = slugs::assign_slugs(&holders, claimants);
+        for tenant in assigned.served.values() {
+            if needs_recording(recorded.get(&tenant.org_id), tenant) {
+                records
+                    .record_storage_repository(
+                        tenant.org_id,
+                        tenant.storage_repo_id,
+                        &tenant.storage_repo,
+                    )
+                    .await?;
+            }
+        }
         if !assigned.changes.is_empty() {
             records.set_slug_holders(&assigned.changes).await?;
         }
@@ -769,12 +791,13 @@ impl Tenants {
     /// when it has installed both Apps, the storage App on exactly one repository with a valid settings file; one
     /// whose load fails stays the tenant it was at the last discovery, if it was one. Also answers the accounts that
     /// have installed either App, suspended or not: those still using PrivateCrates. Only tenants `scope` names, or
-    /// whose installations changed, are loaded.
+    /// whose installations changed, are loaded, each against its `recorded` storage repository.
     async fn find(
         &self,
         gh: &GitHub,
         blobs: &BlobCache,
         scope: &Scope,
+        recorded: &HashMap<u64, StoredRepo>,
     ) -> Result<(Vec<Claimant>, HashSet<u64>), GitHubError> {
         let reader_installations = gh.installations(AppKind::Reader).await?;
         let storage_installations = gh.installations(AppKind::Storage).await?;
@@ -824,6 +847,7 @@ impl Tenants {
                     reader,
                     storage.id,
                     &storage.account,
+                    recorded.get(&storage.account.id),
                     existing.clone(),
                 )
                 .await;
@@ -890,12 +914,33 @@ pub(crate) fn storage_repo(listing: &InstallationRepos) -> Result<&Repo, Storage
     }
 }
 
+/// The recorded storage repository, holding the organisation's crates, when the storage App now sees `current` in its
+/// place. A renamed repository keeps its ID, so it has not moved.
+pub(crate) fn storage_moved<'a>(
+    recorded: Option<&'a StoredRepo>,
+    current: &Repo,
+) -> Option<&'a StoredRepo> {
+    recorded.filter(|stored| stored.repo_id != current.id)
+}
+
+/// Whether discovery records `tenant`'s storage repository: it holds crates, and is not recorded, or recorded under
+/// another name.
+fn needs_recording(recorded: Option<&StoredRepo>, tenant: &Tenant) -> bool {
+    tenant.has_path(INDEX_DIR)
+        && recorded.is_none_or(|stored| {
+            stored.repo_id == tenant.storage_repo_id && stored.full_name != tenant.storage_repo
+        })
+}
+
+/// Loads the organisation's tenant from its storage App's one repository, refused when that is not `recorded`, the
+/// repository holding its crates.
 async fn load(
     gh: &GitHub,
     blobs: &BlobCache,
     reader_installation: u64,
     storage_installation: u64,
     org: &crate::github::Account,
+    recorded: Option<&StoredRepo>,
     existing: Option<Arc<Tenant>>,
 ) -> Result<Arc<Tenant>, TenantError> {
     let token = gh
@@ -903,6 +948,12 @@ async fn load(
         .await?;
     let listing = gh.installation_repositories(&token).await?;
     let repo = storage_repo(&listing)?;
+    if let Some(stored) = storage_moved(recorded, repo) {
+        return Err(TenantError::StorageMoved {
+            recorded: stored.repo_id,
+            selected: repo.id,
+        });
+    }
     let tenant = Tenant {
         slug: String::new(),
         org_login: org.login.clone(),
@@ -1006,6 +1057,61 @@ pub(crate) mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn storage_moved_only_when_the_recorded_id_differs() {
+        let current = Repo {
+            id: 200,
+            name: "crates-store".into(),
+            full_name: "acme/crates-store".into(),
+            owner: crate::github::Account {
+                login: "acme".into(),
+                id: 100,
+                kind: None,
+            },
+            default_branch: "main".into(),
+            permissions: None,
+        };
+        let stored = |repo_id, name: &str| StoredRepo {
+            repo_id,
+            full_name: name.into(),
+        };
+        let renamed = stored(200, "acme/old-store");
+        let other = stored(201, "acme/crates-store");
+        assert_eq!(storage_moved(None, &current), None);
+        assert_eq!(storage_moved(Some(&renamed), &current), None);
+        assert_eq!(storage_moved(Some(&other), &current), Some(&other));
+    }
+
+    #[test]
+    fn a_served_repository_is_recorded_once_it_holds_crates_and_again_when_renamed() {
+        let stored = |repo_id, name: &str| StoredRepo {
+            repo_id,
+            full_name: name.into(),
+        };
+        // (holds an index file, the row, recorded)
+        for (published, row, want) in [
+            (false, None, false),
+            (true, None, true),
+            (true, Some(stored(200, "acme/crates-store")), false),
+            (true, Some(stored(200, "acme/old-store")), true),
+            (true, Some(stored(201, "acme/crates-store")), false),
+        ] {
+            let t = tenant("acme");
+            if published {
+                t.snapshot
+                    .write()
+                    .unwrap()
+                    .files
+                    .insert(index_path("serde"), "s1".into());
+            }
+            assert_eq!(
+                needs_recording(row.as_ref(), &t),
+                want,
+                "{published} {row:?}"
+            );
         }
     }
 
