@@ -10,6 +10,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+moka = { version = "0.12.16", features = ["future"] }
 tokio = { version = "1.53.3", features = ["sync", "time"] }
 
 [dev-dependencies]
