@@ -197,6 +197,55 @@ async fn signing_out_everywhere_ends_every_device_and_nobody_elses() {
 }
 
 #[tokio::test]
+async fn signing_out_ends_this_session_and_no_other() {
+    let h = Harness::start().await;
+    h.repo("story-engine");
+    let repos = h.fake.org_repos(&h.org);
+    let read: Vec<(u64, bool)> = repos.iter().map(|&id| (id, false)).collect();
+    let cli = h.fake.add_user("alice", "ghu_", &read);
+    h.fake.add_member(&cli, &h.org, "member");
+    let browser_a = h.sign_in(&h.fake.another_token(&cli)).await;
+    let browser_b = h.sign_in(&h.fake.another_token(&cli)).await;
+    let copied = browser_a.clone();
+
+    let response = h.api_post("/auth/logout", &browser_a).send().await.unwrap();
+    assert_eq!(response.status(), 204);
+    assert_eq!(
+        cookie(&response, "__Host-pc_session").unwrap(),
+        "__Host-pc_session="
+    );
+
+    // GitHub no longer accepts the copy's token, so it is signed out.
+    let doc: Value = h
+        .api_get("/api/session", &copied)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(doc["user"], Value::Null);
+    let doc: Value = h
+        .api_get("/api/session", &browser_b)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(doc["user"]["login"], "alice");
+    assert_eq!(h.get("/index/config.json", Some(&cli)).await.status(), 200);
+    let revoke_token = format!(
+        "DELETE /applications/{}/token",
+        privatecrates_testkit::READER_CLIENT_ID
+    );
+    let calls = h.fake.calls();
+    assert_eq!(calls.iter().filter(|c| **c == revoke_token).count(), 1);
+    assert!(!calls.iter().any(|c| c.ends_with("/grant")), "{calls:?}");
+
+    // Signed out already: nothing to end.
+    let response = h.api_post("/auth/logout", "").send().await.unwrap();
+    assert_eq!(response.status(), 204);
+    assert_eq!(h.fake.calls().len(), calls.len());
+}
+
+#[tokio::test]
 async fn the_session_cookie_is_sealed() {
     let h = Harness::start().await;
     let token = h.fake.add_user("alice", "ghu_", &[]);

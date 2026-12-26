@@ -135,14 +135,19 @@ impl Session {
                 bearer: true,
             }));
         }
-        Ok(cookies(headers, SESSION_COOKIE).find_map(|value| {
-            let plaintext = state.sealer.open(SESSION_COOKIE, value)?;
+        Ok(Self::from_cookie(&state.sealer, headers))
+    }
+
+    /// The session the request's session cookie holds, ignoring any `Authorization` header. `None` without one.
+    fn from_cookie(sealer: &Sealer, headers: &HeaderMap) -> Option<Self> {
+        cookies(headers, SESSION_COOKIE).find_map(|value| {
+            let plaintext = sealer.open(SESSION_COOKIE, value)?;
             let cookie: SessionCookie = serde_json::from_slice(&plaintext).ok()?;
             (cookie.expires_at > now_secs()).then_some(Self {
                 token: cookie.token,
                 bearer: false,
             })
-        }))
+        })
     }
 }
 
@@ -313,12 +318,31 @@ pub async fn callback(
     Ok(response)
 }
 
-pub async fn logout() -> Response {
-    (
+/// `POST /auth/logout`: ends this browser's session. GitHub revokes the session's token, so a copy of the cookie stops
+/// working too; the user's other sessions and tools keep theirs. A bearer token is the tool's own to end, so a request
+/// carrying one only clears the cookie. When GitHub cannot be asked, the error is answered and the cookie kept, so the
+/// user can try again.
+pub async fn logout(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    if !headers.contains_key(header::AUTHORIZATION)
+        && let Some(session) = Session::from_cookie(&state.sealer, &headers)
+    {
+        state
+            .gh
+            .revoke_token(
+                &state.config.reader_client_id,
+                &state.config.reader_client_secret,
+                &session.token,
+            )
+            .await?;
+    }
+    Ok((
         StatusCode::NO_CONTENT,
         [(header::SET_COOKIE, clear_session_cookie())],
     )
-        .into_response()
+        .into_response())
 }
 
 /// `POST /auth/logout-everywhere`: signs the user out of PrivateCrates on every device, for a lost or stolen laptop.
