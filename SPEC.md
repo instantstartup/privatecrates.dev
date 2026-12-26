@@ -295,11 +295,11 @@ cacheable and valid for this operation only.
 The service accepts the publish only if the audience matches the uploaded bytes, the token's `repository_id` is the
 crate's owning repository, its workflow (and environment and ref, if configured) is allowed in
 `owners/{name}.toml` (§5), the run was triggered by `push`, `release` or `workflow_dispatch`, and the person who
-started it can create releases in the owning repository (§6.4). A workflow of another repository is told which repository owns the crate
-(`publish::not_owning_repository`) only when the run's actor can read that repository; otherwise the answer is not
-found, as for a crate it cannot read. The token is stored with the release as its provenance (§10.3). Because it names one immutable version and
-checksum, it cannot be replayed for anything else. Publishing a whole workspace works the same way: Cargo asks for
-one token per crate.
+started it can create releases in the owning repository (§6.4). A workflow of another repository is told which
+repository owns the crate (`publish::not_owning_repository`) only when the run's actor can read that repository;
+otherwise the answer is not found, as for a crate it cannot read. The token is stored with the release as its
+provenance (§10.3). Because it names one immutable version and checksum, it cannot be replayed for anything else.
+Publishing a whole workspace works the same way: Cargo asks for one token per crate.
 
 **From a developer's machine:** the same command, but by default it is refused with an error that explains why and
 includes the workflow above, ready to paste:
