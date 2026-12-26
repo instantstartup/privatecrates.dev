@@ -1170,7 +1170,9 @@ as version `0.0.<run number>`, then resolves exactly that version from the index
 resolves and downloads the newest `0.0.x`, publishing nothing. A failed run is red in the Actions tab, and GitHub
 e-mails a failed scheduled run to the account that last changed the workflow's `cron` line on `main`. The schedule runs
 from `main` only, and GitHub turns it off after 60 days with no activity in the repository, as for §14.7. The daily
-reads fail until one hand run has published a release. Releases are immutable, so each hand run keeps one for good.
+reads fail until one hand run has published a release. Releases are immutable, so each hand run keeps one for good,
+and re-running a hand run whose publish step passed fails on the version it already published: start a new run
+instead.
 
 ## 15. Sources
 
