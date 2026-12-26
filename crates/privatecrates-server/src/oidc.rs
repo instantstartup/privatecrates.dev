@@ -241,14 +241,15 @@ impl Oidc {
 pub struct RegistryTokens {
     encoding: EncodingKey,
     decoding: DecodingKey,
+    issuer: String,
 }
 
 pub const REGISTRY_TOKEN_PREFIX: &str = "pcr_";
 const REGISTRY_TOKEN_TTL: u64 = 60 * 60;
-const REGISTRY_TOKEN_ISSUER: &str = "privatecrates";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RegistryClaims {
+    /// The URL of the server that issued the token; only that server accepts it.
     iss: String,
     /// The tenant slug.
     aud: String,
@@ -278,10 +279,12 @@ impl RegistryClaims {
 }
 
 impl RegistryTokens {
-    pub fn new(secret: &[u8]) -> Result<Self, jsonwebtoken::errors::Error> {
+    /// Tokens signed with `secret`, naming `issuer`, this server's URL, as the server that issued them.
+    pub fn new(secret: &[u8], issuer: String) -> Result<Self, jsonwebtoken::errors::Error> {
         Ok(Self {
             encoding: EncodingKey::from_secret(secret)?,
             decoding: DecodingKey::from_secret(secret)?,
+            issuer,
         })
     }
 
@@ -296,7 +299,7 @@ impl RegistryTokens {
         let now = now_secs();
         let exp = now + REGISTRY_TOKEN_TTL;
         let claims = RegistryClaims {
-            iss: REGISTRY_TOKEN_ISSUER.into(),
+            iss: self.issuer.clone(),
             aud: slug.into(),
             sub: repository_id.to_string(),
             org_id,
@@ -315,7 +318,7 @@ impl RegistryTokens {
     pub fn verify(&self, token: &str, slug: &str) -> Option<RegistryClaims> {
         let jwt = token.strip_prefix(REGISTRY_TOKEN_PREFIX)?;
         let mut validation = Validation::new(Algorithm::HS256);
-        validation.set_issuer(&[REGISTRY_TOKEN_ISSUER]);
+        validation.set_issuer(&[&self.issuer]);
         validation.set_audience(&[slug]);
         validation.leeway = 0;
         jsonwebtoken::decode::<RegistryClaims>(jwt, &self.decoding, &validation)
@@ -408,7 +411,7 @@ mod tests {
 
     #[test]
     fn registry_tokens_are_bound_to_their_tenant() {
-        let tokens = RegistryTokens::new(&[1; 32]).unwrap();
+        let tokens = RegistryTokens::new(&[1; 32], "https://privatecrates.dev".into()).unwrap();
         let (token, _) = tokens.issue("acme", 100, 5, ("alice", 7));
         assert!(token.starts_with("pcr_"));
         let claims = tokens.verify(&token, "acme").unwrap();
@@ -417,7 +420,7 @@ mod tests {
         assert_eq!(claims.actor(), Some(("alice", 7)));
         assert!(tokens.verify(&token, "other").is_none());
         assert!(
-            RegistryTokens::new(&[2; 32])
+            RegistryTokens::new(&[2; 32], "https://privatecrates.dev".into())
                 .unwrap()
                 .verify(&token, "acme")
                 .is_none()
@@ -426,11 +429,20 @@ mod tests {
     }
 
     #[test]
+    fn a_registry_token_from_another_server_is_refused() {
+        let ours = RegistryTokens::new(&[1; 32], "https://privatecrates.dev".into()).unwrap();
+        let theirs = RegistryTokens::new(&[1; 32], "https://dev.privatecrates.dev".into()).unwrap();
+        let (token, _) = ours.issue("acme", 100, 5, ("alice", 7));
+        assert!(ours.verify(&token, "acme").is_some());
+        assert!(theirs.verify(&token, "acme").is_none());
+    }
+
+    #[test]
     fn a_registry_token_without_an_actor_verifies_and_names_none() {
-        let tokens = RegistryTokens::new(&[1; 32]).unwrap();
+        let tokens = RegistryTokens::new(&[1; 32], "https://privatecrates.dev".into()).unwrap();
         let now = now_secs();
         let claims = serde_json::json!({
-            "iss": REGISTRY_TOKEN_ISSUER,
+            "iss": "https://privatecrates.dev",
             "aud": "acme",
             "sub": "5",
             "org_id": 100,

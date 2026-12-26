@@ -604,8 +604,9 @@ Every Actions OIDC token is checked for:
 - its audience, which depends on the use (below).
 
 **Reading.** `POST /api/v1/oidc/exchange` accepts a token whose audience is the tenant's base URL. It returns a
-read-only registry token (`pcr_…`): a JWT signed by the service (key in a KMS, §10.2), valid for one hour, carrying
-the tenant, `repository_id` and the run's `actor` and `actor_id`. The service verifies it without storing it.
+read-only registry token (`pcr_…`): a JWT signed by the service (key in a KMS, §10.2), valid for one hour, naming
+the server that issued it (`iss`, the service's URL; another deployment refuses it) and carrying the tenant,
+`repository_id` and the run's `actor` and `actor_id`. The service verifies it without storing it.
 - With `ci_read = "same-access"` (the default), it reads a crate when the crate's owning repository is the workflow's
   own repository, or when the run's actor can read the owning repository: any permission but `none`. The service asks
   `GET /repositories/{id}/collaborators/{actor}/permission` with the reader App's installation token, by the owners
