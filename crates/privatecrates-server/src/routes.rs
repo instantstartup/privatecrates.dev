@@ -477,12 +477,15 @@ pub async fn oidc_exchange(
         .repository_id()
         .ok_or(ApiError::OidcRepositoryMissing)?;
     let actor_id = claims.actor_id().ok_or(ApiError::OidcActorMissing)?;
-    let (token, expires_at) = state.registry_tokens.issue(
-        &tenant.slug,
-        tenant.org_id,
-        repository_id,
-        (&claims.actor, actor_id),
-    );
+    let (token, expires_at) = state
+        .registry_tokens
+        .issue(
+            &tenant.slug,
+            tenant.org_id,
+            repository_id,
+            (&claims.actor, actor_id),
+        )
+        .await?;
     // A credential: never cached, and so never compressed (request_limits).
     Ok((
         [(header::CACHE_CONTROL, "no-store")],

@@ -284,7 +284,7 @@ impl App {
             AppSigner::Local(key) => jsonwebtoken::encode(&header, &claims, key)?,
             AppSigner::Kms(kms, version) => {
                 let base64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-                let input = format!("{}.{}", base64_json(&header)?, base64_json(&claims)?);
+                let input = crate::kms::jwt_signing_input(&header, &claims)?;
                 let digest: [u8; 32] = Sha256::digest(input.as_bytes()).into();
                 let signature = kms.asymmetric_sign(version, digest, now).await?;
                 format!("{input}.{}", base64.encode(signature))
@@ -293,13 +293,6 @@ impl App {
         *last = Some((jwt.clone(), claims.exp));
         Ok(jwt)
     }
-}
-
-/// `value`'s JSON, base64url-encoded as a JWT's header and claims are: the same serialization
-/// `jsonwebtoken::encode` signs, so both signers sign one set of claims.
-fn base64_json(value: &impl Serialize) -> Result<String, GitHubError> {
-    let json = serde_json::to_vec(value).map_err(jsonwebtoken::errors::Error::from)?;
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json))
 }
 
 /// Whether an App JWT expiring at `exp` is still sent at `now` (Unix seconds): a minute's margin, so none lapses on

@@ -63,8 +63,8 @@ pub struct Config {
     pub storage_app_slug: String,
     pub reader_app: AppConfig,
     pub storage_app: AppConfig,
-    /// Secret for signing read-only registry tokens (`pcr_…`).
-    pub registry_token_secret: Vec<u8>,
+    /// The EC P-256 key that signs read-only registry tokens (`pcr_…`), ES256.
+    pub registry_token_key: SigningKey,
     /// Secrets for verifying GitHub webhooks, one per App: each App has its own. Empty if webhooks are off.
     pub webhook_secrets: Vec<Vec<u8>>,
     /// Where the key for the website's session cookie and sign-in state comes from.
@@ -164,10 +164,14 @@ const STORAGE_APP_KEY: SigningKeyVars = SigningKeyVars {
     pem: "STORAGE_APP_PRIVATE_KEY",
     kms: "STORAGE_APP_KMS_KEY",
 };
+const REGISTRY_TOKEN_KEY: SigningKeyVars = SigningKeyVars {
+    pem: "REGISTRY_TOKEN_PRIVATE_KEY",
+    kms: "REGISTRY_TOKEN_KMS_KEY",
+};
 
 const KMS_API: &str = "https://cloudkms.googleapis.com";
 
-/// The values of `KMS_CREDENTIALS` and `KMS_API_URL`, read only for an App whose key is in KMS.
+/// The values of `KMS_CREDENTIALS` and `KMS_API_URL`, read only for a key in KMS.
 struct KmsVars {
     credentials: Option<String>,
     api: Option<String>,
@@ -257,6 +261,12 @@ impl Config {
             optional(STORAGE_APP_KEY.kms),
             &kms,
         )?;
+        let registry_token_key = signing_key(
+            REGISTRY_TOKEN_KEY,
+            optional(REGISTRY_TOKEN_KEY.pem),
+            optional(REGISTRY_TOKEN_KEY.kms),
+            &kms,
+        )?;
         let session_key = session_key(
             optional("SESSION_SECRET"),
             optional("SESSION_KEY_WRAPPED"),
@@ -281,7 +291,7 @@ impl Config {
                 id: parse_required("STORAGE_APP_ID")?,
                 key: storage_key,
             },
-            registry_token_secret: secret("REGISTRY_TOKEN_SECRET")?,
+            registry_token_key,
             // Comma-separated, e.g. `WEBHOOK_SECRET=reader-secret,storage-secret`: a delivery signed with any of
             // them is accepted. The secrets themselves cannot contain commas.
             webhook_secrets: optional("WEBHOOK_SECRET")
@@ -506,10 +516,6 @@ fn kms_credentials(value: &str) -> Result<KmsCredentials, ConfigError> {
     })
 }
 
-fn secret(name: &'static str) -> Result<Vec<u8>, ConfigError> {
-    long_enough(name, required(name)?)
-}
-
 /// `name`'s value, if it is at least 32 bytes.
 fn long_enough(name: &'static str, value: String) -> Result<Vec<u8>, ConfigError> {
     let value = value.into_bytes();
@@ -593,7 +599,7 @@ pub(crate) mod tests {
                 id: 2,
                 key: SigningKey::Pem(vec![]),
             },
-            registry_token_secret: vec![7; 32],
+            registry_token_key: SigningKey::Pem(vec![]),
             webhook_secrets: Vec::new(),
             session_key: SessionKey::Secret(vec![8; 32]),
             website_dir: None,
@@ -792,21 +798,44 @@ pub(crate) mod tests {
             Ok(SigningKey::Kms { version, kms })
                 if version.as_str() == name && kms.api.as_str() == "https://cloudkms.googleapis.com/"
         ));
-        for (pem, kms_key, shown) in [
+        for (vars, pem, kms_key, shown) in [
             (
+                READER_APP_KEY,
                 some("pem"),
                 some(name),
                 "READER_APP_KMS_KEY is invalid: set READER_APP_KMS_KEY or READER_APP_PRIVATE_KEY, not both",
             ),
-            (None, None, "READER_APP_KMS_KEY is not set"),
+            (READER_APP_KEY, None, None, "READER_APP_KMS_KEY is not set"),
             (
+                READER_APP_KEY,
                 None,
                 some("projects/p"),
                 "READER_APP_KMS_KEY is invalid: expected \
                  projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N",
             ),
+            (
+                REGISTRY_TOKEN_KEY,
+                some("pem"),
+                some(name),
+                "REGISTRY_TOKEN_KMS_KEY is invalid: set REGISTRY_TOKEN_KMS_KEY or REGISTRY_TOKEN_PRIVATE_KEY, not \
+                 both",
+            ),
+            // Whatever REGISTRY_TOKEN_SECRET holds, it is read no more.
+            (
+                REGISTRY_TOKEN_KEY,
+                None,
+                None,
+                "REGISTRY_TOKEN_KMS_KEY is not set",
+            ),
+            (
+                REGISTRY_TOKEN_KEY,
+                None,
+                some("projects/p"),
+                "REGISTRY_TOKEN_KMS_KEY is invalid: expected \
+                 projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N",
+            ),
         ] {
-            let error = signing_key(READER_APP_KEY, pem, kms_key, &kms)
+            let error = signing_key(vars, pem, kms_key, &kms)
                 .err()
                 .expect("refused");
             assert_eq!(error.to_string(), shown);

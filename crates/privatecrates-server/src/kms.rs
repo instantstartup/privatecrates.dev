@@ -170,6 +170,20 @@ impl From<reqwest::Error> for KmsError {
     }
 }
 
+/// The part of a JWT that is signed, `{header}.{claims}`, each JSON base64url-encoded: the serialization
+/// `jsonwebtoken::encode` signs, so a key in KMS and a local key sign one set of claims alike.
+pub fn jwt_signing_input(
+    header: &Header,
+    claims: &impl Serialize,
+) -> Result<String, jsonwebtoken::errors::Error> {
+    let segment = |json: Vec<u8>| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json);
+    Ok(format!(
+        "{}.{}",
+        segment(serde_json::to_vec(header)?),
+        segment(serde_json::to_vec(claims)?)
+    ))
+}
+
 /// A key version's public half, as Cloud KMS gives it.
 #[derive(Debug, Deserialize)]
 pub struct PublicKey {

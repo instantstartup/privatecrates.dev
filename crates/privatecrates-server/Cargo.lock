@@ -2595,6 +2595,7 @@ dependencies = [
  "apollo-errors",
  "apollo-opentelemetry",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "bytes",

@@ -1,8 +1,6 @@
 //! The registry's behaviour over HTTP, against a fake GitHub.
 
-use crate::common::{
-    COMMIT, Crate, DiscoverAll, Harness, REGISTRY_TOKEN_SECRET, error_code, error_detail,
-};
+use crate::common::{COMMIT, Crate, DiscoverAll, Harness, error_code, error_detail};
 use privatecrates_common::audience;
 use privatecrates_server::records::{IndexBlob, IndexBlobSource, IndexHead};
 use privatecrates_testkit::FakeGitHub;
@@ -1143,17 +1141,6 @@ async fn ci_reads_with_an_exchanged_token() {
     assert_eq!(response.status(), 401);
 }
 
-/// Exchanges an Actions OIDC token with these claims for a registry token.
-async fn exchange(h: &Harness, claims: &Value) -> reqwest::Response {
-    let oidc = h.fake.oidc_token(&audience::read(&h.base()), claims);
-    h.client
-        .post(h.url("/api/v1/oidc/exchange"))
-        .header("Authorization", format!("Bearer {oidc}"))
-        .send()
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
 async fn oidc_exchange_refuses_pull_request_target() {
     let h = Harness::start().await;
@@ -1162,13 +1149,13 @@ async fn oidc_exchange_refuses_pull_request_target() {
         .fake
         .actions_claims(&h.org, "acme/website", consumer, "ci.yml");
     claims["event_name"] = "pull_request_target".into();
-    let response = exchange(&h, &claims).await;
+    let response = h.exchange(&claims).await;
     assert_eq!(response.status(), 403);
     let detail = error_detail(response).await;
     assert!(detail.contains("pull_request_target"), "{detail}");
 
     claims["event_name"] = "pull_request".into();
-    assert_eq!(exchange(&h, &claims).await.status(), 200);
+    assert_eq!(h.exchange(&claims).await.status(), 200);
 }
 
 /// story_engine 0.1.0, published from the repository that owns it, and another repository: (owning, other).
@@ -1208,7 +1195,7 @@ async fn ci_token(
         (login, *id),
         "push",
     );
-    let response = exchange(h, &claims).await;
+    let response = h.exchange(&claims).await;
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
     body["token"].as_str().unwrap().to_owned()
@@ -1305,9 +1292,12 @@ async fn registry_token_without_actor_reads_nothing_under_same_access() {
         "exp": now + 600,
     });
     let jwt = jsonwebtoken::encode(
-        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256),
         &claims,
-        &jsonwebtoken::EncodingKey::from_secret(REGISTRY_TOKEN_SECRET).unwrap(),
+        &jsonwebtoken::EncodingKey::from_ec_pem(
+            privatecrates_testkit::kms::registry_token_private_key().as_bytes(),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(reads(&h, &format!("pcr_{jwt}")).await, (404, 404));

@@ -110,7 +110,7 @@ manager: Railway is where they live, but it is not a backup.
 
 | Name | Generate with | Notes |
 |---|---|---|
-| `REGISTRY_TOKEN_SECRET` | `openssl rand -base64 48` | Signs read-only registry tokens (`pcr_…`). At least 32 bytes. Rotating it invalidates every outstanding `pcr_` token (CI re-exchanges within the hour). Each environment has its own value; never copy one environment's to another. |
+| `REGISTRY_TOKEN_PRIVATE_KEY` | `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256` | For local development only: the EC P-256 key, PKCS #8 PEM, that signs read-only registry tokens (`pcr_…`, ES256). A deployment names a Cloud KMS key version in `REGISTRY_TOKEN_KMS_KEY` instead (§7). Each environment has its own key; never copy one environment's to another. |
 | `SESSION_SECRET` | `openssl rand -base64 48` | Encrypts the `__Host-pc_session` cookie (AES-256-GCM): for local development, or in a deployment until `SESSION_KEY_WRAPPED` (§7) holds the key instead. Rotating it signs everyone out. |
 | `WEBHOOK_SECRET` | `openssl rand -hex 32` | Verifies GitHub webhook deliveries. It takes one or more values separated by commas (no value may contain a comma) and accepts a delivery signed with any of them. Set **both** Apps of an environment to the same value (§4.3); §12 says how to rotate it using two values. |
 
@@ -119,7 +119,6 @@ For example:
 ```sh
 umask 077; mkdir -p ~/privatecrates-secrets/dev ~/privatecrates-secrets/production
 for env in dev production; do
-  openssl rand -base64 48 | tr -d '\n' > ~/privatecrates-secrets/$env/REGISTRY_TOKEN_SECRET
   openssl rand -base64 48 | tr -d '\n' > ~/privatecrates-secrets/$env/SESSION_SECRET
   openssl rand -hex 32    | tr -d '\n' > ~/privatecrates-secrets/$env/WEBHOOK_SECRET
 done
@@ -372,7 +371,7 @@ E=dev S=privatecrates D=~/privatecrates-secrets
 railway variable set -e $E -s $S --skip-deploys BASE_DOMAIN=dev.privatecrates.dev
 # A reference to the environment's own Postgres service, resolved by Railway (single quotes: no shell expansion)
 railway variable set -e $E -s $S --skip-deploys 'DATABASE_URL=${{Postgres.DATABASE_URL}}'
-railway variable set -e $E -s $S --skip-deploys REGISTRY_TOKEN_SECRET --stdin < $D/$E/REGISTRY_TOKEN_SECRET
+railway variable set -e $E -s $S --skip-deploys REGISTRY_TOKEN_KMS_KEY=<key version name>
 railway variable set -e $E -s $S --skip-deploys SESSION_SECRET        --stdin < $D/$E/SESSION_SECRET
 railway variable set -e $E -s $S --skip-deploys WEBHOOK_SECRET        --stdin < $D/$E/WEBHOOK_SECRET
 
@@ -522,7 +521,8 @@ secrets must never be logged, committed or shared).
 |---|---|---|---|---|
 | `BASE_DOMAIN` | no | `dev.privatecrates.dev` | `privatecrates.dev` | Apex host; tenants are `{slug}.BASE_DOMAIN`. |
 | `DATABASE_URL` | **yes** | `${{Postgres.DATABASE_URL}}` | `${{Postgres.DATABASE_URL}}` | §6.3. A Railway reference to the environment's Postgres; the durable records (SPEC §10.1). Required: the server refuses to start without it (except for local development over `http`). |
-| `REGISTRY_TOKEN_SECRET` | **yes** | generated | generated | §3. Signs `pcr_` tokens; ≥ 32 bytes. |
+| `REGISTRY_TOKEN_PRIVATE_KEY` | **yes** | unset | unset | PEM, multi-line; the EC P-256 key that signs `pcr_` tokens (ES256). For local development (§3); or set `REGISTRY_TOKEN_KMS_KEY` instead, never both. |
+| `REGISTRY_TOKEN_KMS_KEY` | no | key version name | key version name | In place of `REGISTRY_TOKEN_PRIVATE_KEY`: the Cloud KMS key version, of algorithm `EC_SIGN_P256_SHA256`, that signs `pcr_` tokens, `projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N`. Its public half is fetched once at start and verifies every token; a key of another algorithm, or a failed fetch, stops the start. The server never holds the private key. |
 | `SESSION_SECRET` | **yes** | generated, until `SESSION_KEY_WRAPPED` is set, then unset | generated, until `SESSION_KEY_WRAPPED` is set, then unset | §3. Encrypts the `__Host-pc_session` cookie. Set it or `SESSION_KEY_WRAPPED`, never both. |
 | `SESSION_KEY_WRAPPED` | **yes** | wrapped key, once the KMS key exists | wrapped key, once the KMS key exists | In place of `SESSION_SECRET`: the base64 of a 32-byte key encrypted by `SESSION_KEY_KMS`; decrypted once at start, so a page view never calls KMS. A failed decrypt stops the start. |
 | `SESSION_KEY_KMS` | no | key name | key name | Required with `SESSION_KEY_WRAPPED`: the Cloud KMS symmetric key that decrypts it, `projects/…/locations/…/keyRings/…/cryptoKeys/…`. |
@@ -537,7 +537,7 @@ secrets must never be logged, committed or shared).
 | `STORAGE_APP_SLUG` | no | `privatecrates-dev-storage` | `privatecrates-storage` | Conversion `slug`; install link in onboarding. |
 | `STORAGE_APP_PRIVATE_KEY` | **yes** | conversion `pem` until `STORAGE_APP_KMS_KEY` is set, then unset | conversion `pem` until `STORAGE_APP_KMS_KEY` is set, then unset | PEM, multi-line; signs the App's JWTs. For local development; or set `STORAGE_APP_KMS_KEY` instead, never both. |
 | `STORAGE_APP_KMS_KEY` | no | key version name, once the KMS key exists | key version name, once the KMS key exists | In place of `STORAGE_APP_PRIVATE_KEY`, as `READER_APP_KMS_KEY`. |
-| `KMS_CREDENTIALS` | **yes** | service account JSON key | service account JSON key | Required when either `*_APP_KMS_KEY` or `SESSION_KEY_KMS` is set. The key of a service account granted only `roles/cloudkms.signer` on the Apps' keys and `roles/cloudkms.cryptoKeyDecrypter` on the session key: it can ask KMS to sign or decrypt with them, never read them. |
+| `KMS_CREDENTIALS` | **yes** | service account JSON key | service account JSON key | Required when any `*_KMS_KEY` or `SESSION_KEY_KMS` is set. The key of a service account granted only `roles/cloudkms.signer` on the Apps' keys and the registry-token key, `roles/cloudkms.publicKeyViewer` on the registry-token key, and `roles/cloudkms.cryptoKeyDecrypter` on the session key: it can ask KMS to sign or decrypt with them, never read them. |
 | `STRIPE_SECRET_KEY` | **yes** | `sk_test_…` / `rk_test_…` | `sk_live_…` / `rk_live_…` | Stripe API key (§5). |
 | `STRIPE_WEBHOOK_SECRET` | **yes** | `whsec_…` (test endpoint) | `whsec_…` (live endpoint) | From `stripe-setup.sh`. |
 | `STRIPE_PRICE_ID` | no | `price_…` (test) | `price_…` (live) | From `stripe-setup.sh`. |
@@ -831,7 +831,7 @@ has succeeded, a later failure leaves `/healthz` at `ok` and the last known tena
 
 | Secret | How | Effect |
 |---|---|---|
-| `REGISTRY_TOKEN_SECRET` | new value, set, deploy | outstanding `pcr_` tokens stop working; CI jobs re-exchange |
+| `REGISTRY_TOKEN_KMS_KEY` | create a new key version (`EC_SIGN_P256_SHA256`), set its name, deploy | outstanding `pcr_` tokens stop working once the deploy is live; CI jobs re-exchange |
 | `SESSION_SECRET` | new value, set, deploy | everyone is signed out of the website |
 | `SESSION_KEY_WRAPPED` | encrypt a new 32-byte key with `SESSION_KEY_KMS`, set its base64, deploy | everyone is signed out of the website |
 | `WEBHOOK_SECRET` | it takes several values separated by commas: add the new value beside the old (`old,new`), deploy; set the new value on both Apps; then remove the old value and deploy again | none |

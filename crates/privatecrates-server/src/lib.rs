@@ -69,7 +69,7 @@ use crate::{
     oidc::Oidc,
     publish_gate::PublishLimiter,
     records::{Memory, Postgres, Records, RecordsError, Terms},
-    registry_token::RegistryTokens,
+    registry_token::{RegistryTokenError, RegistryTokens},
     session::Sealer,
     tenant::{BlobCache, DiscoveryError, Scope, Tenant, Tenants},
     website::Website,
@@ -77,11 +77,13 @@ use crate::{
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum StartError {
-    #[error("REGISTRY_TOKEN_SECRET was refused as a registry-token signing key")]
+    #[error(
+        "REGISTRY_TOKEN_KMS_KEY or REGISTRY_TOKEN_PRIVATE_KEY was refused as the registry-token signing key"
+    )]
     #[diagnostic(code(start::registry_tokens))]
     RegistryTokens {
         #[from]
-        source: jsonwebtoken::errors::Error,
+        source: RegistryTokenError,
     },
     #[error("setting up GitHub failed")]
     #[diagnostic(code(start::github))]
@@ -155,7 +157,8 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Decrypts the session key first, when it is wrapped: a call to KMS failing stops the start.
+    /// Decrypts the session key first, when it is wrapped, and fetches the registry-token key's public half, when it is
+    /// in KMS: a call to KMS failing stops the start.
     pub async fn new(config: Config) -> Result<Self, StartError> {
         let records: Box<dyn Records> = match &config.database_url {
             Some(url) => Box::new(Postgres::connect_lazy(url)?),
@@ -168,6 +171,9 @@ impl AppState {
         };
         let gh = GitHub::new(&config)?;
         let sealer = session_sealer(&config.session_key, gh.http()).await?;
+        let registry_tokens =
+            RegistryTokens::connect(&config.registry_token_key, config.apex_url(), gh.http())
+                .await?;
         Ok(Self {
             gh,
             tenants: Tenants::default(),
@@ -179,7 +185,7 @@ impl AppState {
                 config.new_tokens_per_organisation,
             ),
             oidc: Oidc::new(config.oidc_issuer.clone(), config.oidc_jwks_url.clone()),
-            registry_tokens: RegistryTokens::new(&config.registry_token_secret, config.apex_url())?,
+            registry_tokens,
             crates_io: CratesIo::new(config.crates_io_api.clone()),
             asset_ids: moka::future::Cache::builder()
                 .max_capacity(1_000_000)

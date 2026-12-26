@@ -1,5 +1,5 @@
-//! Cloud KMS as a deployment uses it: the Apps' JWTs signed by it, so the server holds neither App's private key,
-//! and the session key decrypted by it at start.
+//! Cloud KMS as a deployment uses it: the Apps' JWTs and the registry tokens signed by it, so the server holds none of
+//! their private keys, and the session key decrypted by it at start.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::StatusCode;
@@ -8,12 +8,13 @@ use privatecrates_server::{
     config::{Config, KmsConfig, SessionKey, SigningKey},
     github::{AppKind, GitHubError},
     kms::{KmsCredentials, KmsError, KmsKey, KmsKeyVersion},
+    registry_token::RegistryTokenError,
     tenant::DiscoveryError,
 };
 use privatecrates_testkit::kms::FakeKms;
 use serde_json::Value;
 
-use crate::common::{DiscoverAll, Harness, error_code};
+use crate::common::{Crate, DiscoverAll, Harness, error_code};
 
 const READER_KEY: &str =
     "projects/p/locations/europe-west1/keyRings/apps/cryptoKeys/reader/cryptoKeyVersions/1";
@@ -21,6 +22,9 @@ const STORAGE_KEY: &str =
     "projects/p/locations/europe-west1/keyRings/apps/cryptoKeys/storage/cryptoKeyVersions/1";
 
 const SESSION_KEY: &str = "projects/p/locations/europe-west1/keyRings/sessions/cryptoKeys/session";
+
+const REGISTRY_TOKEN_KEY: &str =
+    "projects/p/locations/europe-west1/keyRings/tokens/cryptoKeys/registry/cryptoKeyVersions/1";
 
 /// How the server reaches the fake KMS.
 fn settings(kms: &FakeKms) -> KmsConfig {
@@ -52,6 +56,97 @@ fn signed_by(kms: &FakeKms, config: &mut Config) {
             kms: Box::new(settings.clone()),
         };
     }
+}
+
+/// The registry-token key named in the config in place of its PEM, held by the fake KMS as whatever key it registered.
+fn registry_tokens_signed_by(kms: &FakeKms, config: &mut Config) {
+    config.registry_token_key = SigningKey::Kms {
+        version: KmsKeyVersion::parse(REGISTRY_TOKEN_KEY).unwrap(),
+        kms: Box::new(settings(kms)),
+    };
+}
+
+/// The server with its registry tokens signed by an EC key in the fake KMS, and story_engine published.
+async fn with_kms_registry_tokens(kms: &FakeKms) -> Harness {
+    kms.register_ec_key(REGISTRY_TOKEN_KEY);
+    let (h, discovered) =
+        Harness::start_prepared(|_, config| registry_tokens_signed_by(kms, config)).await;
+    discovered.unwrap();
+    let repo = h.repo("story-engine");
+    h.publish_from_ci(
+        "acme/story-engine",
+        repo,
+        &Crate::new("story_engine", "0.1.0", "acme/story-engine"),
+    )
+    .await;
+    h
+}
+
+/// Each exchange is one signing by KMS; every read verifies the token with the public half fetched once at start.
+#[tokio::test]
+async fn a_kms_registry_token_is_issued_and_verified_locally() {
+    let kms = FakeKms::start().await;
+    let h = with_kms_registry_tokens(&kms).await;
+    let consumer = h.repo("website");
+    let claims = h
+        .fake
+        .actions_claims(&h.org, "acme/website", consumer, "ci.yml");
+
+    let mut tokens = Vec::new();
+    for _ in 0..2 {
+        let response = h.exchange(&claims).await;
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        tokens.push(body["token"].as_str().unwrap().to_owned());
+    }
+    let calls = || (kms.sign_calls(), kms.public_key_calls(), kms.token_calls());
+    assert_eq!(calls(), (2, 1, 1));
+    for token in &tokens {
+        for path in ["/index/config.json", "/index/st/or/story_engine"] {
+            assert_eq!(h.get(path, Some(token)).await.status(), 200, "{path}");
+        }
+    }
+    assert_eq!(calls(), (2, 1, 1), "reads call KMS for nothing");
+}
+
+/// KMS down while signing is a 503 the job's Cargo retries; the next exchange gets its token.
+#[tokio::test]
+async fn kms_failing_to_sign_a_registry_token_answers_unavailable() {
+    let kms = FakeKms::start().await;
+    let h = with_kms_registry_tokens(&kms).await;
+    let consumer = h.repo("website");
+    let claims = h
+        .fake
+        .actions_claims(&h.org, "acme/website", consumer, "ci.yml");
+
+    kms.fail_next_sign(StatusCode::SERVICE_UNAVAILABLE);
+    let response = h.exchange(&claims).await;
+    assert_eq!(response.status(), 503);
+    assert_eq!(response.headers()["retry-after"], "30");
+    assert_eq!(
+        error_code(response).await,
+        "auth::token_signing_unavailable"
+    );
+    assert_eq!(h.exchange(&claims).await.status(), 200);
+}
+
+/// A registry-token key that can't sign ES256 stops the start, before any token is issued with it.
+#[tokio::test]
+async fn a_registry_token_key_of_another_algorithm_stops_the_start() {
+    let kms = FakeKms::start().await;
+    kms.register_app_key(REGISTRY_TOKEN_KEY);
+    let h = Harness::start().await;
+    let mut config = h.state.config.clone();
+    registry_tokens_signed_by(&kms, &mut config);
+
+    match AppState::new(config).await {
+        Err(StartError::RegistryTokens {
+            source: RegistryTokenError::WrongAlgorithm { found },
+        }) => assert_eq!(found, "RSA_SIGN_PKCS1_2048_SHA256"),
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("started with an RSA registry-token key"),
+    }
+    assert_eq!(kms.public_key_calls(), 1);
 }
 
 /// Discovery runs on JWTs the fake GitHub checks against the Apps' public key, signed by KMS alone.
