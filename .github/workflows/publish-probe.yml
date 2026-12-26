@@ -19,9 +19,8 @@ env:
   CARGO_REGISTRIES_INSTANTSTARTUP_CREDENTIAL_PROVIDER: cargo-credential-privatecrates
 
 jobs:
-  publish:
-    name: Publish the probe crate
-    if: github.event_name == 'workflow_dispatch'
+  probe:
+    name: Publish the probe crate (by hand) and read it back
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -40,6 +39,7 @@ jobs:
           cargo build --locked --release -p cargo-credential-privatecrates
           echo "$GITHUB_WORKSPACE/target/release" >> "$GITHUB_PATH"
       - name: Set the version to 0.0.${{ github.run_number }}
+        if: github.event_name == 'workflow_dispatch'
         working-directory: ci/publish-probe
         env:
           VERSION: 0.0.${{ github.run_number }}
@@ -47,30 +47,9 @@ jobs:
           sed -i "s/^version = \"0\.0\.0\"$/version = \"$VERSION\"/" Cargo.toml
           grep -qx "version = \"$VERSION\"" Cargo.toml
       - name: Publish
+        if: github.event_name == 'workflow_dispatch'
         working-directory: ci/publish-probe
         run: cargo publish --registry instantstartup --allow-dirty
-
-  read:
-    name: Read the probe crate back
-    needs: publish
-    if: always() && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      id-token: write # the credential provider's OIDC exchange
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-09
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build the credential provider
-        run: |
-          cargo build --locked --release -p cargo-credential-privatecrates
-          echo "$GITHUB_WORKSPACE/target/release" >> "$GITHUB_PATH"
       - name: Make a crate that depends on the probe
         env:
           REQUIREMENT: ${{ github.event_name == 'workflow_dispatch' && format('=0.0.{0}', github.run_number) || '0.0' }}
