@@ -82,6 +82,17 @@ must be on **Pro**.
   `sk_test_` / `rk_test_`) [S8], live mode (account activated) for production.
 - **crates.io**, for the client tools (§13).
 
+**Who has access.** Two accounts can deploy or change the server, and each has two-factor sign-in on:
+
+- **GitHub**: the organisation's owner, the `instantstartup` organisation's one member, is the one collaborator on
+  `instantstartup/privatecrates.dev`, with role admin, and so the one account that can change the code that deploys.
+  The repository has no outside collaborators, pending invitations or deploy keys.
+- **Railway**: the workspace's one admin is its one member, and the project has no members beyond the workspace, so
+  that account alone can change the running service, its variables and its deployments.
+
+Anyone given access later turns two-factor sign-in on before they are added, and the change that adds them updates
+this paragraph.
+
 Local tools: `git`, `curl`, `jq`, `openssl`, `python3` (to serve the App manifest page), and the Railway CLI:
 
 ```sh
