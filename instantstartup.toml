@@ -178,6 +178,14 @@ builds = "cargo"
 run = ["cargo", "test", "--manifest-path", "crates/privatecrates-server/Cargo.toml", "--locked", "--no-run"]
 builds = "cargo"
 
+[[keel.steps.generate]]
+run = [
+  "sh", "-c",
+  "cd website && export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME=$HOME/.npm/_corepack && corepack pnpm install --frozen-lockfile --ignore-scripts --store-dir $HOME/.npm/_pnpm > /dev/null && corepack pnpm exec prettier --write src/routes/docs/publishing/+page.svelte",
+]
+builds = "nothing"
+yields = ["website/src/routes/docs/publishing/+page.svelte"]
+
 # This repository's part of each agent's prompt.
 [keel.prompts]
 worker = "docs/agents/worker.md"
