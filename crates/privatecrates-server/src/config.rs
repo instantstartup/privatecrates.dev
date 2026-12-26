@@ -577,7 +577,7 @@ fn long_enough(name: &'static str, value: String) -> Result<Vec<u8>, ConfigError
     Ok(value)
 }
 
-/// GitHub organisation logins, separated by commas or whitespace, case-insensitively.
+/// The environment variable `name`'s value, or `None` when it is unset, empty or not UTF-8.
 fn optional(name: &'static str) -> Option<String> {
     env::var(name).ok().filter(|v| !v.is_empty())
 }
