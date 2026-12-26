@@ -127,6 +127,9 @@ pub enum KmsError {
     #[error("Cloud KMS answered {status} to a decrypt request")]
     #[diagnostic(code(kms::decrypt))]
     Decrypt { status: StatusCode },
+    #[error("Cloud KMS answered {status} to a request for a key's public half")]
+    #[diagnostic(code(kms::public_key))]
+    PublicKey { status: StatusCode },
     #[error("a request to Google failed")]
     #[diagnostic(code(kms::http))]
     Http {
@@ -149,9 +152,10 @@ impl KmsError {
     /// it can be tried again later.
     pub fn is_unavailable(&self) -> bool {
         match self {
-            Self::Token { status } | Self::Sign { status } | Self::Decrypt { status } => {
-                status.is_server_error()
-            }
+            Self::Token { status }
+            | Self::Sign { status }
+            | Self::Decrypt { status }
+            | Self::PublicKey { status } => status.is_server_error(),
             Self::Http { source } => source.is_unreachable(),
             Self::Malformed { .. } | Self::Assertion { .. } => false,
         }
@@ -164,6 +168,15 @@ impl From<reqwest::Error> for KmsError {
             source: Arc::new(source.into()),
         }
     }
+}
+
+/// A key version's public half, as Cloud KMS gives it.
+#[derive(Debug, Deserialize)]
+pub struct PublicKey {
+    /// KMS's name for the key's algorithm, such as `EC_SIGN_P256_SHA256`.
+    pub algorithm: String,
+    /// The public key, a PEM-encoded SubjectPublicKeyInfo.
+    pub pem: String,
 }
 
 /// Signs and decrypts with Cloud KMS keys as one service account.
@@ -188,8 +201,8 @@ impl Kms {
         }
     }
 
-    /// Signs a SHA-256 digest with `key`, which is an RSA key with PKCS #1 v1.5 padding for an RS256 JWT: the
-    /// signature as KMS gives it. `now` is Unix seconds.
+    /// Signs a SHA-256 digest with `key`: the signature as KMS gives it, which is PKCS #1 v1.5 for an RSA key and a
+    /// DER-encoded ECDSA signature for an EC P-256 key. `now` is Unix seconds.
     pub async fn asymmetric_sign(
         &self,
         key: &KmsKeyVersion,
@@ -245,8 +258,23 @@ impl Kms {
             })
     }
 
-    /// POSTs `body` to `v1/{method}` with an access token: the answer read as `T`, `refused` the error for a status
-    /// other than success and `reason` for an answer that is not a `T`.
+    /// The public half of `key` and its algorithm. `now` is Unix seconds.
+    pub async fn get_public_key(
+        &self,
+        key: &KmsKeyVersion,
+        now: u64,
+    ) -> Result<PublicKey, KmsError> {
+        let url = self.url(&format!("{}/publicKey", key.as_str()));
+        self.send(
+            self.http.get(url),
+            now,
+            |status| KmsError::PublicKey { status },
+            "the public key answer has no pem or algorithm",
+        )
+        .await
+    }
+
+    /// POSTs `body` to `v1/{method}`, as [`Self::send`] sends.
     async fn call<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -255,18 +283,27 @@ impl Kms {
         refused: fn(StatusCode) -> KmsError,
         reason: &'static str,
     ) -> Result<T, KmsError> {
-        let token = self.access_token(now).await?;
-        let url = self
-            .api
+        let request = self.http.post(self.url(method)).json(&body);
+        self.send(request, now, refused, reason).await
+    }
+
+    fn url(&self, method: &str) -> Url {
+        self.api
             .join(&format!("v1/{method}"))
-            .expect("a checked key name is a URL path");
-        let response = self
-            .http
-            .post(url)
-            .bearer_auth(token)
-            .json(&body)
-            .send()
-            .await?;
+            .expect("a checked key name is a URL path")
+    }
+
+    /// Sends `request` with an access token: the answer read as `T`, `refused` the error for a status other than
+    /// success and `reason` for an answer that is not a `T`.
+    async fn send<T: DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+        now: u64,
+        refused: fn(StatusCode) -> KmsError,
+        reason: &'static str,
+    ) -> Result<T, KmsError> {
+        let token = self.access_token(now).await?;
+        let response = request.bearer_auth(token).send().await?;
         let status = response.status();
         if !status.is_success() {
             return Err(refused(status));
