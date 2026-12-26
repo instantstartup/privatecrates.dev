@@ -36,7 +36,7 @@ pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 /// The most of one blob answer read. It is base64 in JSON, so this is a file of about 24 MiB, far past any index or
 /// owners file.
 pub(crate) const MAX_BLOB_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
-const PER_PAGE: usize = 100;
+pub(crate) const PER_PAGE: usize = 100;
 /// How many pages of one listing are fetched at once.
 const PAGE_CONCURRENCY: usize = 4;
 /// How many calls made with our Apps' JWTs are in flight at once. They all spend the App's own allowance, whatever

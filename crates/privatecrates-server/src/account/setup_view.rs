@@ -13,15 +13,17 @@ use bytes::Bytes;
 use futures_util::future::try_join_all;
 
 use super::{
-    STORAGE_REPO_NAME, Storage, storage,
+    STORAGE_REPO_NAME, Storage,
+    installations::{CARGO_TOML, Installation, Installations},
+    storage,
     storage_access_step::StorageReaders,
     storage_step::{StorageApp, StorageSeen, lookalike, settings_checks},
 };
 use crate::{
     AppState,
     error::ApiError,
-    github::{AppKind, GitHubError, InstallationRepos, Organization, Repo, TreeEntry},
-    tenant::{SETTINGS_PATH, Tenant},
+    github::{AppKind, GitHubError, InstallationRepos, Organization, PER_PAGE, Repo, TreeEntry},
+    tenant::{SETTINGS_PATH, Tenant, storage_repo},
 };
 
 /// What GitHub holds about an account's set-up, whoever asks: the collaborator list is read with the storage App's
@@ -36,6 +38,8 @@ pub(super) struct SetupView {
     /// storage App is installed.
     pub(super) suggested_repo: Option<Repo>,
     pub(super) storage_readers: StorageReaders,
+    /// What each App's installation reaches, shown to admins only.
+    pub(super) installations: Installations,
 }
 
 /// How many generations accounts are counted in. Accounts share one by their ID's remainder, so forgetting one account
@@ -104,24 +108,41 @@ pub(super) async fn read(
     tenant: Option<&Tenant>,
 ) -> Result<SetupView, ApiError> {
     if let Some(tenant) = tenant {
-        let storage_readers = StorageReaders::read(
-            &state.gh,
-            tenant.storage_token(&state.gh).await,
-            &tenant.storage_repo,
-        )
-        .await;
+        let storage_token = tenant.storage_token(&state.gh).await;
+        let storage_readers =
+            StorageReaders::read(&state.gh, storage_token.clone(), &tenant.storage_repo).await;
+        let mut storage = Installation::new(
+            tenant.storage_installation,
+            state
+                .gh
+                .installation_repositories_page(&storage_token?, 1)
+                .await?,
+        );
+        // The registry keeps a copy of its storage repository's tree, so its root is not read from GitHub again. A
+        // repository other than the registry's is one discovery has yet to load, so nothing is known of it.
+        storage.root_cargo_toml = storage_repo(&storage.listing)
+            .is_ok_and(|repo| repo.id == tenant.storage_repo_id)
+            && tenant.file_sha(CARGO_TOML).is_some();
         return Ok(SetupView {
             reader: true,
             storage_app: StorageApp::Registered,
             existing_settings: None,
             suggested_repo: None,
             storage_readers,
+            installations: Installations {
+                reader: Some(reader_installation(state, tenant.reader_installation).await?),
+                storage: Some(storage),
+            },
         });
     }
     let reader = state
         .gh
         .account_installation(AppKind::Reader, &org.login, personal)
         .await?;
+    let reader_installed = match &reader {
+        Some(installation) => Some(reader_installation(state, installation.id).await?),
+        None => None,
+    };
     let storage = storage(state, &org.login, personal).await?;
     let storage = match storage {
         Some(Storage {
@@ -132,6 +153,21 @@ pub(super) async fn read(
             storage_seen(state, installation, &token, listing).await?,
             token,
         )),
+        None => None,
+    };
+    let storage_installed = match &storage {
+        Some((seen, token)) => Some(Installation {
+            id: seen.installation_id,
+            listing: InstallationRepos {
+                selection: seen.listing.selection,
+                repos: seen.listing.repos.iter().take(PER_PAGE).cloned().collect(),
+            },
+            total: seen.listing.repos.len(),
+            root_cargo_toml: match seen.repo() {
+                Some(repo) => root_entry(state, token, repo, CARGO_TOML).await?.is_some(),
+                None => false,
+            },
+        }),
         None => None,
     };
     // The storage repository, once the step is ready; until then nothing is read from any repository as if it were
@@ -176,7 +212,18 @@ pub(super) async fn read(
         existing_settings,
         suggested_repo,
         storage_readers,
+        installations: Installations {
+            reader: reader_installed,
+            storage: storage_installed,
+        },
     })
+}
+
+/// The first page of the reader App's installation `id`'s repositories.
+async fn reader_installation(state: &AppState, id: u64) -> Result<Installation, ApiError> {
+    let token = state.gh.installation_token(AppKind::Reader, id).await?;
+    let page = state.gh.installation_repositories_page(&token, 1).await?;
+    Ok(Installation::new(id, page))
 }
 
 /// What the storage App sees: when it is not the storage repository alone, which repository looks like it.
@@ -193,8 +240,12 @@ async fn storage_seen(
     };
     if !seen.ready() {
         let checks = settings_checks(&seen.listing.repos);
-        let found =
-            try_join_all(checks.iter().map(|repo| settings_entry(state, token, repo))).await?;
+        let found = try_join_all(
+            checks
+                .iter()
+                .map(|repo| root_entry(state, token, repo, SETTINGS_PATH)),
+        )
+        .await?;
         let with_settings: Vec<u64> = checks
             .iter()
             .zip(found)
@@ -206,12 +257,13 @@ async fn storage_seen(
     Ok(seen)
 }
 
-/// A repository's settings file, when it holds one at its root. It reads the root alone: the repository may be any of
+/// The file `name` at a repository's root, when it holds one. It reads the root alone: the repository may be any of
 /// the organisation's, however large.
-async fn settings_entry(
+async fn root_entry(
     state: &AppState,
     token: &str,
     repo: &Repo,
+    name: &str,
 ) -> Result<Option<TreeEntry>, ApiError> {
     let root = match state
         .gh
@@ -224,7 +276,7 @@ async fn settings_entry(
     };
     Ok(root
         .into_iter()
-        .find(|e| e.path == SETTINGS_PATH && e.kind == "blob"))
+        .find(|e| e.path == name && e.kind == "blob"))
 }
 
 /// The content of a repository's settings file, when it holds one at its root.
@@ -233,7 +285,7 @@ async fn settings_file(
     token: &str,
     repo: &Repo,
 ) -> Result<Option<Bytes>, ApiError> {
-    let Some(entry) = settings_entry(state, token, repo).await? else {
+    let Some(entry) = root_entry(state, token, repo, SETTINGS_PATH).await? else {
         return Ok(None);
     };
     Ok(Some(
