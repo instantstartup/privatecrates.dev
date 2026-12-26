@@ -256,14 +256,17 @@ impl Payload {
             })
     }
 
-    /// What a discovery the event calls for loads: the account the installation belongs to, or else the owner of the
-    /// repository; every organisation when the payload names neither.
-    fn discovery_scope(&self) -> Scope {
+    /// The account the event is about: the one the installation belongs to, or else the owner of the repository.
+    fn account_id(&self) -> Option<u64> {
         let installed = self.installation.as_ref().and_then(|i| i.account.as_ref());
         let owner = self.repository.as_ref().and_then(|r| r.owner.as_ref());
-        installed
-            .or(owner)
-            .map_or(Scope::All, |account| Scope::org(account.id))
+        installed.or(owner).map(|account| account.id)
+    }
+
+    /// What a discovery the event calls for loads: the event's account; every organisation when the payload names
+    /// none.
+    fn discovery_scope(&self) -> Scope {
+        self.account_id().map_or(Scope::All, Scope::org)
     }
 
     /// The tenant of the App installation that sent the event.
@@ -278,16 +281,12 @@ impl Payload {
 }
 
 async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiError> {
-    let payload = || {
-        serde_json::from_slice::<Payload>(body).map_err(|e| ApiError::WebhookPayloadInvalid {
-            reason: e.to_string(),
-        })
-    };
+    let payload = || read_payload(state, body);
     match event {
         // An App was installed, removed, suspended or given other repositories: the tenant may have appeared,
         // gone or changed, and so may what its users can see.
         "installation" | "installation_repositories" => {
-            let payload = payload()?;
+            let payload = payload().await?;
             if let Some(tenant) = payload.tenant(state)? {
                 state
                     .permissions
@@ -297,7 +296,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
             state.discover_for(payload.discovery_scope()).await?;
         }
         "organization" | "membership" | "member" | "github_app_authorization" => {
-            let payload = payload()?;
+            let payload = payload().await?;
             if let Some(user) = payload.user(event) {
                 let installation = payload.tenant(state)?.map(|t| t.reader_installation);
                 state.permissions.forget_user(user, installation).await;
@@ -310,7 +309,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
         // the tenant can read. Owners files are not rewritten: their `repository_id` is authoritative, and an
         // owning repository deleted or moved out is handled when reading (SPEC §6.2).
         "team" | "repository" => {
-            if let Some(tenant) = payload()?.tenant(state)? {
+            if let Some(tenant) = payload().await?.tenant(state)? {
                 state
                     .permissions
                     .forget_installation(tenant.reader_installation)
@@ -318,7 +317,7 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
             }
         }
         "push" => {
-            let payload = payload()?;
+            let payload = payload().await?;
             let pushed = payload.repository.as_ref().map(|r| r.id);
             let Some(tenant) = state
                 .tenants
@@ -347,6 +346,19 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
         _ => {}
     }
     Ok(())
+}
+
+/// Reads a delivery's payload. Whatever the event says changed, the set-up checklist reads its account from GitHub
+/// again.
+async fn read_payload(state: &AppState, body: &[u8]) -> Result<Payload, ApiError> {
+    let payload =
+        serde_json::from_slice::<Payload>(body).map_err(|e| ApiError::WebhookPayloadInvalid {
+            reason: e.to_string(),
+        })?;
+    if let Some(account) = payload.account_id() {
+        state.forget_setup_views(account).await;
+    }
+    Ok(payload)
 }
 
 /// Drops an organisation's cached member count as members join and leave (invitations do not count until

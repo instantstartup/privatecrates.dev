@@ -1,4 +1,5 @@
-//! What the set-up checklist learns from GitHub about an account.
+//! What the set-up checklist learns from GitHub about an account. Reading it takes up to about fifteen GitHub calls, so
+//! it is kept in [`AppState::setup_views`] and shared by every member's view of the checklist.
 
 use bytes::Bytes;
 use futures_util::future::try_join_all;

@@ -42,7 +42,7 @@ mod setup_view;
 mod storage_access_step;
 mod storage_step;
 
-use setup_view::SetupView;
+pub(crate) use setup_view::SetupView;
 use storage_access_step::{StorageReaders, storage_access_step};
 use storage_step::{Links, StorageApp, storage_app_step};
 
@@ -501,7 +501,18 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let github = config.github_web.as_str().trim_end_matches('/');
     let admin = membership.is_admin();
     let mut tenant = state.tenants.by_org(org.id)?;
-    let view = setup_view::read(state, org, membership.personal, tenant.as_deref()).await?;
+    let entry = state
+        .setup_views
+        .entry((org.id, tenant.is_some()))
+        .or_try_insert_with(async {
+            setup_view::read(state, org, membership.personal, tenant.as_deref())
+                .await
+                .map(Arc::new)
+        })
+        .await
+        .map_err(Arc::unwrap_or_clone)?;
+    let fresh = entry.is_fresh();
+    let view = entry.into_value();
     let SetupView {
         reader,
         storage_app,
@@ -516,8 +527,9 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     } else {
         &StorageReaders::NotAdmin
     };
-    // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook).
-    if tenant.is_none() && reader && existing_settings.is_some() {
+    // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook). Asked once per
+    // read of GitHub: settings that make no registry stay as they are until GitHub is read again.
+    if fresh && tenant.is_none() && reader && existing_settings.is_some() {
         state.discover_for(Scope::org(org.id)).await?;
         tenant = state.tenants.by_org(org.id)?;
     }
@@ -942,6 +954,7 @@ async fn settings(
     }
     log::info!(org_id = org.id, user_id = membership.user.id; "registry set up");
     state.discover_for(Scope::org(org.id)).await?;
+    state.forget_setup_views(org.id).await;
     // A trial runs against a registry: settings that made none leave it to `/trial` once corrected settings make one.
     if let (Some(email), Some(_)) = (&email, state.tenants.by_org(org.id)?) {
         start_trial_with_terms(&state, &membership, email).await;

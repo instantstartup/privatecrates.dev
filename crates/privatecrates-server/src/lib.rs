@@ -136,6 +136,9 @@ pub struct AppState {
     /// one at a time, while different crates publish in parallel.
     pub crate_locks: moka::future::Cache<(u64, String), Arc<tokio::sync::Mutex<()>>>,
     pub search: search::Search,
+    /// What the set-up checklist read from GitHub, by organisation and whether it has a registry: it bounds the
+    /// checklist's GitHub reads per organisation, however many members view it. See [`AppState::forget_setup_views`].
+    pub(crate) setup_views: moka::future::Cache<(u64, bool), Arc<account::SetupView>>,
     /// GitHub webhook deliveries already handled (SPEC §7).
     pub webhook_deliveries: moka::future::Cache<String, ()>,
     /// GitHub webhook deliveries refused since the server started, for `/api/status`.
@@ -196,6 +199,10 @@ impl AppState {
                 .time_to_idle(Duration::from_secs(30 * 60))
                 .build(),
             search: search::Search::default(),
+            setup_views: moka::future::Cache::builder()
+                .max_capacity(10_000)
+                .time_to_live(Duration::from_secs(30))
+                .build(),
             webhook_deliveries: webhooks::deliveries(),
             webhook_refusals: webhooks::Refusals::default(),
             sealer,
@@ -208,6 +215,13 @@ impl AppState {
             sign_in: sign_in_check::SignInCheck::default(),
             config,
         })
+    }
+
+    /// Forgets what the set-up checklist read from GitHub about `account`, with a registry or without, so that its
+    /// next view reads GitHub again.
+    pub(crate) async fn forget_setup_views(&self, account: u64) {
+        self.setup_views.invalidate(&(account, false)).await;
+        self.setup_views.invalidate(&(account, true)).await;
     }
 
     /// Asks for a discovery that loads `scope`'s organisations, and waits for it at most `Config::demand_wait`: a run

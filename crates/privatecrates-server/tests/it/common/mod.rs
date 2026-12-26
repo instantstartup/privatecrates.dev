@@ -364,6 +364,22 @@ impl Harness {
             .unwrap()
     }
 
+    /// Delivers the reader App's webhook `event` about `org`, as GitHub sends one when the account changes: an App
+    /// installed or given other repositories, a collaborator added. `delivery` is new to the server.
+    pub async fn account_webhook(&self, org: &Org, event: &str, delivery: &str) {
+        let payload = json!({
+            "action": "added",
+            "installation": {
+                "id": org.reader_installation,
+                "account": { "login": org.login, "id": org.id },
+            },
+        });
+        let response = self
+            .github_webhook(READER_WEBHOOK_SECRET, event, delivery, &payload)
+            .await;
+        assert_eq!(response.status(), 204, "{event}");
+    }
+
     /// Makes the server re-read the storage repository, as the periodic refresh or a webhook would.
     pub async fn refresh(&self) {
         self.state.refresh_storage().await;
