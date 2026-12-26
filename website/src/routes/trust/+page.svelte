@@ -311,9 +311,11 @@
 					Content-Security-Policy with no inline scripts, and refuses to be framed.
 				</li>
 				<li>
-					<strong>Session cookie</strong> <code>pc_session</code>: encrypted with AES-256-GCM,
+					<strong>Session cookie</strong> <code>__Host-pc_session</code>: encrypted with AES-256-GCM,
 					<code>HttpOnly</code>,
-					<code>Secure</code>, <code>SameSite=Lax</code>, 8 hours.
+					<code>Secure</code>, <code>SameSite=Lax</code>, 8 hours. The <code>__Host-</code> prefix keeps it to this
+					website's own host: no other host, a subdomain included, can set it. Signing out has GitHub end the
+					session's token, so a copy of the cookie stops working too.
 				</li>
 				<li>
 					<strong>Secrets</strong> (GitHub App keys, signing and session keys, Stripe keys) are generated per environment
