@@ -295,7 +295,9 @@ cacheable and valid for this operation only.
 The service accepts the publish only if the audience matches the uploaded bytes, the token's `repository_id` is the
 crate's owning repository, its workflow (and environment, if configured) is allowed in `owners/{name}.toml` (§5),
 the run was triggered by `push`, `release` or `workflow_dispatch`, and the person who started it can create releases
-in the owning repository (§6.4). The token is stored with the release as its provenance (§10.3). Because it names one immutable version and
+in the owning repository (§6.4). A workflow of another repository is told which repository owns the crate
+(`publish::not_owning_repository`) only when the run's actor can read that repository; otherwise the answer is not
+found, as for a crate it cannot read. The token is stored with the release as its provenance (§10.3). Because it names one immutable version and
 checksum, it cannot be replayed for anything else. Publishing a whole workspace works the same way: Cargo asks for
 one token per crate.
 
@@ -555,7 +557,8 @@ and transfers inside the organisation do not break it.
 
 **First publish.** There is no owners file yet, so:
 - the name may not equal an existing crate's once `-` and `_` are taken alike, as Cargo takes them
-  (`publish::name_taken`, naming the existing crate);
+  (`publish::name_taken`, naming the existing crate to a publisher who can read it; to anyone else the answer is not
+  found, as for a crate they cannot read);
 - `package.repository` in the crate's metadata must point at a repository in the tenant's organisation;
 - the bound OIDC token's `repository_id` must be that repository;
 - the service creates `owners/{name}.toml` with that repository and the token's workflow file as the only entry in

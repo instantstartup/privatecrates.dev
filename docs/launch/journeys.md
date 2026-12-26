@@ -416,7 +416,8 @@ Every other code's message now names what to do next, and the server's test
 `error::tests::every_error_names_a_next_step` refuses a new code without a next step, by the rule the client tools'
 tests also use (`privatecrates_testkit::next_step`): some clause after the first must hold an instruction, or say
 there is nothing to do. Codes added since the first walk pass it too: `publish::name_taken` (a name that differs from
-one in the registry only by `-` and `_`), `billing::trial_not_started`, `account::new_registries_paused`,
+one in the registry only by `-` and `_`, answered only to a caller who can read that crate's owning repository; anyone
+else gets `registry::not_found`), `billing::trial_not_started`, `account::new_registries_paused`,
 `server::starting` and `github::unavailable` (503 with `Retry-After`, which Cargo waits on by itself). The first walk
 found these missing one; each has it now. `auth::no_access` and `registry::not_found` still cannot say which cause
 applies, by design:
@@ -434,7 +435,7 @@ applies, by design:
 | `publish::metadata_invalid`, `publish::name_invalid`, `publish::crate_file_invalid` | the reason only | what to do |
 | `publish::crate_too_large` | the .crate file is {size} bytes; the limit is {limit} | what to do (`exclude` in `Cargo.toml`) |
 | `publish::workflow_elsewhere` | the publishing workflow must be defined in the crate's own repository | what decided it, what to do |
-| `publish::not_owning_repository` | {name} is owned by {owner}; it cannot be published from {repository} | what to do (an admin edits the owners file) |
+| `publish::not_owning_repository` | {name} is owned by {owner}; it cannot be published from {repository} | what to do (an admin edits the owners file); answered only when the run's actor can read the owning repository, `registry::not_found` otherwise |
 | `publish::environment_required` | {name} can only be published from a job in the `{environment}` GitHub environment | what to do (`environment:` on the job) |
 | `publish::first_publish_repository` | … must come from the repository in its `package.repository` … | what to do |
 | `publish::published_concurrently` | {name} {version} was published concurrently | what to do |

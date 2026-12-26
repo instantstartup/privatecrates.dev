@@ -339,6 +339,9 @@ async fn authorize(
             let new_owner = match owner {
                 Some(owner) => {
                     if owner.repository_id != repository_id {
+                        if !can_read_crate(resolver, Reader::Actor(&claims), owner).await? {
+                            return Err(ApiError::NotFound);
+                        }
                         return Err(ApiError::NotOwningRepository {
                             name: name.to_string(),
                             owner: owner.repository.clone(),
@@ -366,7 +369,7 @@ async fn authorize(
                     None
                 }
                 None => {
-                    refuse_same_crate(tenant, name)?;
+                    refuse_same_crate(resolver, tenant, Reader::Actor(&claims), name).await?;
                     // First publish (SPEC §6.2): `package.repository` must be the workflow's own repository.
                     let declared = meta.repository.as_deref().and_then(github_repository);
                     if declared.as_deref() != Some(&claims.repository.to_ascii_lowercase()) {
@@ -428,7 +431,7 @@ async fn authorize(
                 // A first publish from a developer's machine (SPEC §6.2): only where the organisation allows it, and
                 // the owning repository is the one `package.repository` names, in the organisation.
                 None => {
-                    refuse_same_crate(tenant, name)?;
+                    refuse_same_crate(resolver, tenant, Reader::Person(&caller), name).await?;
                     if !settings.any_manual_publish() {
                         return Err(ci_only());
                     }
@@ -574,14 +577,50 @@ fn github_repository(url: &str) -> Option<String> {
 }
 
 /// A first publish may not take a name Cargo takes for an existing crate's (SPEC §6.2). Checked only once the
-/// publisher is known to belong here, so that it says nothing of the registry's crates to anyone else.
-fn refuse_same_crate(tenant: &Tenant, name: &CrateName) -> Result<(), ApiError> {
-    match tenant.owner_of_same_crate(name.as_str()) {
-        Some(existing) => Err(ApiError::NameTaken {
-            name: name.to_string(),
-            existing,
-        }),
-        None => Ok(()),
+/// publisher is known to belong here; the existing crate is named only to a publisher who can read it, and anyone
+/// else is answered as for a crate they cannot read.
+async fn refuse_same_crate(
+    resolver: &Resolver<'_>,
+    tenant: &Tenant,
+    reader: Reader<'_>,
+    name: &CrateName,
+) -> Result<(), ApiError> {
+    let Some((existing, owner)) = tenant.owner_of_same_crate(name.as_str()) else {
+        return Ok(());
+    };
+    if !can_read_crate(resolver, reader, &owner).await? {
+        return Err(ApiError::NotFound);
+    }
+    Err(ApiError::NameTaken {
+        name: name.to_string(),
+        existing,
+    })
+}
+
+/// Who is publishing, for a refusal that names another crate: it is named only to someone who can read it.
+enum Reader<'a> {
+    Person(&'a Caller),
+    /// A workflow run, by its actor.
+    Actor(&'a ActionsClaims),
+}
+
+/// Whether `reader` can read the crate `owner` owns: its owning repository. A run whose token has no valid actor ID
+/// cannot; `check_actor` refuses it later with its own error.
+async fn can_read_crate(
+    resolver: &Resolver<'_>,
+    reader: Reader<'_>,
+    owner: &Owner,
+) -> Result<bool, ApiError> {
+    match reader {
+        Reader::Person(caller) => resolver.can_read(caller, owner.repository_id).await,
+        Reader::Actor(claims) => match claims.actor_id() {
+            Some(actor_id) => {
+                resolver
+                    .actor_can_read(owner.repository_id, &claims.actor, actor_id)
+                    .await
+            }
+            None => Ok(false),
+        },
     }
 }
 

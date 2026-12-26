@@ -249,16 +249,16 @@ impl Tenant {
     }
 
     /// The published crate whose name Cargo takes for `name`'s: the same once ASCII case is ignored and `-` and `_`
-    /// are taken for one another. Answers its name as its owners file has it.
-    pub fn owner_of_same_crate(&self, name: &str) -> Option<String> {
+    /// are taken for one another. Answers its name as its owners file has it, and its owner.
+    pub fn owner_of_same_crate(&self, name: &str) -> Option<(String, Owner)> {
         let folded = fold_crate_name(name);
         self.snapshot
             .read()
             .expect("snapshot lock")
             .owners
-            .keys()
-            .find(|existing| fold_crate_name(existing) == folded)
-            .cloned()
+            .iter()
+            .find(|(existing, _)| fold_crate_name(existing) == folded)
+            .map(|(existing, owner)| (existing.clone(), owner.clone()))
     }
 
     pub fn owners(&self) -> Vec<(String, Owner)> {
@@ -1306,7 +1306,11 @@ pub(crate) mod tests {
             ("foo-barbaz", None),
             ("foo-bar_baz2", None),
         ] {
-            assert_eq!(t.owner_of_same_crate(name).as_deref(), same, "{name}");
+            assert_eq!(
+                t.owner_of_same_crate(name).map(|(n, _)| n).as_deref(),
+                same,
+                "{name}"
+            );
         }
     }
 
