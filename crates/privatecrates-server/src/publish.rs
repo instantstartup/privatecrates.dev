@@ -577,7 +577,7 @@ fn github_repository(url: &str) -> Option<String> {
 /// publisher is known to belong here, so that it says nothing of the registry's crates to anyone else.
 fn refuse_same_crate(tenant: &Tenant, name: &CrateName) -> Result<(), ApiError> {
     match tenant.owner_of_same_crate(name.as_str()) {
-        Some(existing) => Err(ApiError::NameTaken {
+        Some((existing, _)) => Err(ApiError::NameTaken {
             name: name.to_string(),
             existing,
         }),
