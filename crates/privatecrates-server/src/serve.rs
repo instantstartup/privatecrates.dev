@@ -245,7 +245,7 @@ mod tests {
     const KEEP_ALIVE_REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
     /// How long `/stream` waits between its two chunks: past the idle limit.
     const STREAM_PAUSE: Duration = Duration::from_secs(120);
-    /// The size of `/large`'s body: more than hyper's write buffer and the loopback socket buffers hold, so most of it
+    /// The size of `/large`'s body: more than hyper's write buffer and the in-memory pipe's buffer hold, so most of it
     /// is still unsent when hyper has taken the whole body.
     const LARGE: usize = 16 << 20;
 
@@ -463,8 +463,7 @@ mod tests {
             ("/large", b"\r\n\r\n", Duration::from_secs(11), b"xxend"),
         ];
         for (path, read_first, pause, end) in rows {
-            let addr = start(limits(1)).await;
-            let mut stream = TcpStream::connect(addr).await.unwrap();
+            let (mut stream, _served) = serve_in_memory(limits(1));
             let request = format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
             stream.write_all(request.as_bytes()).await.unwrap();
             let first = read_until(&mut stream, read_first).await;
