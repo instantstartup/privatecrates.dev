@@ -304,6 +304,19 @@ jobs:
       - run: cargo install cargo-binstall --version 1.31.0 --locked
       # apt checks the package against Ubuntu's signed index.
       - run: sudo apt-get install -y --no-install-recommends minisign
+      # cargo-binstall below fetches one target's archive; this checks every archive the release serves.
+      - name: Check every release archive's signature against this release's key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          PUBKEY: ${{ needs.sign.outputs.pubkey }}
+        run: |
+          gh release download "$TAG" --dir "$RUNNER_TEMP/release"
+          for f in "$RUNNER_TEMP/release"/*; do
+            case "$f" in *.sig | */SHA256SUMS) continue ;; esac
+            minisign -V -P "$PUBKEY" -m "$f" -x "$f.sig"
+          done
       - name: Install with this release's key, then refuse with another
         env:
           GITHUB_TOKEN: ${{ github.token }}

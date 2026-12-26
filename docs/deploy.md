@@ -829,13 +829,14 @@ and bare binaries they upload.
 The `sign` job, which also checks out and runs nothing of the project's, generates a minisign key pair for this run
 alone, signs every archive (`<archive>.sig`, a release asset beside it, where `cargo binstall` looks), deletes the
 private key and hands the public key on as its output. No signing key is stored anywhere. Before anything reaches
-crates.io, the `signed` job writes that public key into the three binary crates' manifests with
-`deploy/release/binstall-signing.sh` and checks that `cargo binstall --only-signed` installs each binary from the
-release, then that the same command fails with another key. `publish` writes the same
-`[package.metadata.binstall.signing]` table and publishes with `--allow-dirty`: that table is the one difference
-between the published crates and the tagged commit, so each version on crates.io carries its own release's key. To
-retry a failed release, use *Re-run failed jobs*, which keeps the first run's `sign` output: a whole-workflow re-run
-generates a new key that the release's signatures don't match, so `signed` fails and nothing is published.
+crates.io, the `signed` job checks every archive the release serves against that public key with minisign, writes it
+into the three binary crates' manifests with `deploy/release/binstall-signing.sh` and checks that `cargo binstall
+--only-signed` installs each binary from the release, then that the same command fails with another key. `publish`
+writes the same `[package.metadata.binstall.signing]` table and publishes with `--allow-dirty`: that table is
+the one difference between the published crates and the tagged commit, so each version on crates.io carries its own
+release's key. To retry a failed release, use *Re-run failed jobs*, which keeps the first run's `sign` output: a
+whole-workflow re-run generates a new key that the release's signatures don't match, so `signed` fails and nothing is
+published.
 
 One-time setup:
 
