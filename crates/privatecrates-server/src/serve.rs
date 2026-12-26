@@ -3,7 +3,8 @@
 
 use std::{convert::Infallible, io, sync::Arc, time::Duration};
 
-use axum::Router;
+use axum::{Router, extract::Request};
+use hyper::body::Incoming;
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
@@ -11,12 +12,14 @@ use hyper_util::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{OwnedSemaphorePermit, Semaphore},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore},
 };
+use tower::ServiceExt;
 
 use crate::{log_chain::LogChain, request_limits::MAX_CONCURRENT_REQUESTS};
 
-/// The longest a client may take to send a request's headers; the connection is closed past it.
+/// The longest a client may take to send a request's headers, and a new connection its first request's; the
+/// connection is closed past it.
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Connections open at once; past this, a new connection is closed as soon as it is accepted, without being read.
 pub const MAX_CONNECTIONS: usize = 4096;
@@ -77,26 +80,48 @@ pub async fn serve(listener: TcpListener, app: Router, limits: Limits) -> Infall
             builder.clone(),
             stream,
             app.clone(),
+            limits.header_read_timeout,
             permit,
         ));
     }
 }
 
-/// Serves one connection; its permit is released when the connection ends.
+/// Serves one connection; its permit is released when the connection ends. Until its first request reaches `app`,
+/// the connection is held to `header_read_timeout` as a whole: that covers telling HTTP/1 from HTTP/2 and HTTP/2's
+/// preface and settings, which no hyper timer does, as well as HTTP/1's headers.
 async fn serve_connection(
     builder: Arc<Builder<TokioExecutor>>,
     stream: TcpStream,
     app: Router,
+    header_read_timeout: Duration,
     _permit: OwnedSemaphorePermit,
 ) {
     if let Err(e) = stream.set_nodelay(true) {
         log::debug!(error:% = LogChain(&e); "setting TCP_NODELAY failed");
     }
-    let service = TowerToHyperService::new(app);
-    if let Err(e) = builder
-        .serve_connection_with_upgrades(TokioIo::new(stream), service)
-        .await
-    {
+    let arrived = Arc::new(Notify::new());
+    let service = TowerToHyperService::new(app.map_request({
+        let arrived = arrived.clone();
+        move |request: Request<Incoming>| {
+            arrived.notify_one();
+            request
+        }
+    }));
+    let connection = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
+    tokio::pin!(connection);
+    let first_request = tokio::time::timeout(header_read_timeout, arrived.notified());
+    let result = tokio::select! {
+        biased;
+        result = &mut connection => result,
+        waited = first_request => match waited {
+            Ok(()) => connection.await,
+            Err(_) => {
+                log::debug!("a connection sent no request in time; closing it");
+                return;
+            }
+        },
+    };
+    if let Err(e) = result {
         log::debug!(error:% = LogChain(&*e); "a connection ended with an error");
     }
 }
@@ -148,28 +173,48 @@ mod tests {
         assert!(answer.ends_with("\r\n\r\nok"), "{answer}");
     }
 
+    /// The connection is closed with no HTTP response; an HTTP/2 server's own settings frame may come first.
     async fn assert_closed_unanswered(stream: &mut TcpStream) {
         match read_to_close(stream).await {
-            Ok(answer) => assert!(answer.is_empty(), "{}", String::from_utf8_lossy(&answer)),
+            Ok(answer) => assert!(
+                !answer.starts_with(b"HTTP/"),
+                "{}",
+                String::from_utf8_lossy(&answer)
+            ),
             Err(e) => assert_eq!(e.kind(), io::ErrorKind::ConnectionReset),
         }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_connection_that_never_finishes_its_headers_is_closed() {
+    async fn a_connection_that_never_finishes_its_first_request_is_closed() {
+        const HTTP2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+        // Every way to stop short of a request: each prefix of an HTTP/1 request, the empty one included, and of
+        // HTTP/2's preface, the whole preface included.
+        let prefixes: Vec<&[u8]> = (0..REQUEST.len())
+            .map(|len| &REQUEST[..len])
+            .chain((1..=HTTP2_PREFACE.len()).map(|len| &HTTP2_PREFACE[..len]))
+            .collect();
         let addr = start(Limits {
             header_read_timeout: Duration::from_secs(10),
-            max_connections: 8,
+            max_connections: prefixes.len() + 1,
         })
         .await;
-        let mut slow = TcpStream::connect(addr).await.unwrap();
-        slow.write_all(HALF_HEADERS).await.unwrap();
+        let mut slow = Vec::new();
+        for prefix in &prefixes {
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            stream.write_all(prefix).await.unwrap();
+            slow.push(stream);
+        }
+        // Answered after every connection before it was accepted, in the order they came.
         let mut prompt = TcpStream::connect(addr).await.unwrap();
         prompt.write_all(REQUEST).await.unwrap();
         assert_answered_ok(&mut prompt).await;
 
         tokio::time::advance(Duration::from_secs(11)).await;
-        assert_closed_unanswered(&mut slow).await;
+        for (prefix, stream) in prefixes.iter().zip(&mut slow) {
+            println!("prefix: {:?}", String::from_utf8_lossy(prefix));
+            assert_closed_unanswered(stream).await;
+        }
     }
 
     #[tokio::test(start_paused = true)]
