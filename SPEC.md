@@ -219,7 +219,7 @@ permissions:
   id-token: write
   contents: read
 steps:
-  - uses: actions/checkout@v5
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
   - uses: instantstartup/privatecrates.dev/actions/install@<full commit sha>
     with: { version: "0.4.0" }
   - run: cargo build --locked
@@ -282,7 +282,7 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - …   # install the credential provider (§3.2)
       - run: cargo publish --registry acme
 ```

@@ -254,6 +254,38 @@ fn the_website_pins_this_release() {
         snippets.contains(&format!("export const INSTALL_ACTION_SHA = '{sha}';")),
         "website/src/lib/snippets.ts must pin INSTALL_ACTION_SHA = '{sha}'"
     );
+    use privatecrates_common::install::{CACHE_ACTION, CHECKOUT_ACTION};
+    for (name, action) in [
+        ("CHECKOUT_ACTION", CHECKOUT_ACTION),
+        ("CACHE_ACTION", CACHE_ACTION),
+    ] {
+        assert!(
+            snippets.contains(&format!("export const {name} = '{action}';")),
+            "website/src/lib/snippets.ts must pin {name} = '{action}'"
+        );
+    }
+}
+
+/// The workflows we hand out and document name actions by commit, and run the checkout our own CI runs.
+#[test]
+fn handed_out_workflows_pin_actions_by_commit() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let checkout = privatecrates_common::install::CHECKOUT_ACTION;
+    assert!(
+        read(".github/workflows/ci.yml").contains(&format!("uses: {checkout}\n")),
+        "CHECKOUT_ACTION is not the checkout .github/workflows/ci.yml runs"
+    );
+    for path in [
+        "website/src/lib/snippets.ts",
+        "website/src/routes/docs/ci/+page.svelte",
+        "SPEC.md",
+    ] {
+        let text = read(path);
+        for tag in ["actions/checkout@v", "actions/cache@v"] {
+            assert!(!text.contains(tag), "{path} names {tag}…: pin it by commit");
+        }
+    }
 }
 
 /// The website states the server's prices (privatecrates_server::pricing): its own copy of the rule is tested at the

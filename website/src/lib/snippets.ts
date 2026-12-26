@@ -36,6 +36,12 @@ const RELEASE_REPO = 'instantstartup/privatecrates.dev';
 /** The commit our install action is pinned to: privatecrates-common's `install::INSTALL_ACTION_SHA`. */
 export const INSTALL_ACTION_SHA = 'cb8da98f2535ef715b2d714981020741d498484c';
 
+/** The checkout action the workflows pin, by commit: privatecrates-common's `install::CHECKOUT_ACTION`. */
+export const CHECKOUT_ACTION = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1';
+
+/** The cache action the verifier workflow pins, by commit: privatecrates-common's `install::CACHE_ACTION`. */
+export const CACHE_ACTION = 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0';
+
 /**
  * The same step as privatecrates-common's `install::ci_action_step`: our composite action, pinned by commit, which
  * installs the prebuilt binary from the release after checking its checksums and GitHub's build attestation.
@@ -89,7 +95,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: ${CHECKOUT_ACTION}
 ${PROVIDER_STEP}      - run: cargo build --locked`;
 
 export function ciPublish(name: string): string {
@@ -104,7 +110,7 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: ${CHECKOUT_ACTION}
 ${PROVIDER_STEP}      - run: cargo publish --registry ${name}`;
 }
 
@@ -121,7 +127,7 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: ${CHECKOUT_ACTION}
 ${PROVIDER_STEP}      - name: cargo publish
         env:
           TAG: \${{ github.ref_name }}
@@ -168,9 +174,9 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: ${CHECKOUT_ACTION}
         with: { fetch-depth: 0 }
-      - uses: actions/cache@v4
+      - uses: ${CACHE_ACTION}
         with: { path: "\${{ runner.temp }}/privatecrates-verify.json", key: "verify-\${{ github.run_id }}", restore-keys: verify- }
 ${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --registry ${registryUrl}
         env: { GITHUB_TOKEN: "\${{ github.token }}" }
@@ -190,7 +196,7 @@ ${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --registry
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: ${CHECKOUT_ACTION}
 ${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --settings-only
 `;
 }
@@ -202,7 +208,7 @@ ${ciInstall('privatecrates-verify')}      - run: privatecrates-verify --settings
 export function lockfileCheckSteps(registryUrl: string, storageRepo: string): string {
 	return `      # Every package Cargo.lock has from the registry must be in the storage repository's index, with the
       # same checksum. STORAGE_READ_TOKEN can read the whole storage repository, every crate's files included.
-      - uses: actions/checkout@v5
+      - uses: ${CHECKOUT_ACTION}
         with:
           repository: ${storageRepo}
           path: storage
