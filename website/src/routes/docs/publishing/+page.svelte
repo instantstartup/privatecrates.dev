@@ -140,8 +140,8 @@ cargo yank --registry acme --version 0.2.0 --undo story_engine`;
 	<li>
 		<code>publish_bots</code> lists the bots of GitHub Apps whose workflow runs may publish, such as
 		<code>release-please[bot]</code>. Write each as <code>&#123; login = "…", id = … &#125;</code>, using
-		<code>gh api users/&lt;login&gt; --jq .id</code> to find the id. <code>github-actions[bot]</code> is
-		refused even when listed, as it acts for every workflow.
+		<code>gh api users/&lt;login&gt; --jq .id</code> to find the id. <code>github-actions[bot]</code> is refused
+		even when listed, as it acts for every workflow.
 	</li>
 </ul>
 
