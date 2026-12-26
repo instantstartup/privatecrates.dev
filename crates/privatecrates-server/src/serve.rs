@@ -394,9 +394,16 @@ mod tests {
             hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
                 .await
                 .unwrap();
-        let connection = tokio::spawn(connection);
-        for _ in 0..3 {
-            sender.ready().await.unwrap();
+        let mut connection = tokio::spawn(connection);
+        let started = tokio::time::Instant::now();
+        for i in 0..3 {
+            if let Err(e) = sender.ready().await {
+                let at = started.elapsed();
+                let ended = tokio::time::timeout(Duration::from_secs(1), &mut connection).await;
+                panic!(
+                    "request {i} at {at:?}: the client connection closed ({e:?}); it ended with {ended:?}"
+                );
+            }
             let request = Request::get("http://x/").body(Body::empty()).unwrap();
             let response = sender.send_request(request).await.unwrap();
             assert_eq!(response.status(), 200);
