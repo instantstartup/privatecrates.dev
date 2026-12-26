@@ -37,6 +37,7 @@ moka = { version = "0.12.16", features = ["future", "sync"] }
 opentelemetry = "0.33.0"
 privatecrates-common = { version = "0.4.0", path = "../privatecrates-common" }
 privatecrates-crate-file = { path = "../privatecrates-crate-file" }
+privatecrates-keyed-lock = { version = "0.1.0", path = "../privatecrates-keyed-lock" }
 privatecrates-verify = { version = "0.4.0", path = "../privatecrates-verify" }
 reqwest = { version = "0.13.5", features = ["form", "json", "query"] }
 semver = "1.0.28"

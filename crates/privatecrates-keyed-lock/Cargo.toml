@@ -1,0 +1,19 @@
+[package]
+name = "privatecrates-keyed-lock"
+version = "0.1.0"
+publish = false
+description = "Locks by key for the PrivateCrates server: an entry lives while someone holds or awaits it."
+license = "BUSL-1.1"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tokio = { version = "1.53.3", features = ["sync"] }
+
+[dev-dependencies]
+tokio = { version = "1.53.3", features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

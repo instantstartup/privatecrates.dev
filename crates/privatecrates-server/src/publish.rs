@@ -182,14 +182,10 @@ pub async fn publish(
 
     // This crate's versions one at a time; other crates go ahead in parallel. Only the commits below wait for the
     // whole registry: GitHub refuses two at once on the same branch.
-    let crate_lock = state
+    let _crate = state
         .crate_locks
-        .get_with(
-            (tenant.storage_repo_id, fold_crate_name(name.as_str())),
-            async { Arc::default() },
-        )
+        .lock((tenant.storage_repo_id, fold_crate_name(name.as_str())))
         .await;
-    let _crate = crate_lock.lock().await;
     // `authorize` read the owners before this lock: another first publish of a name Cargo takes for this one may have
     // recorded its owner since. A retry is answered by that owner.
     if new_owner.is_some() && tenant.owner_of_same_crate(name.as_str()).is_some() {
