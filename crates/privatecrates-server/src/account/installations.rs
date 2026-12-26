@@ -36,7 +36,8 @@ pub(super) struct Reach {
 }
 
 impl Installation {
-    /// Installation `id` with its first page of repositories, or the error reading it, which is logged here.
+    /// Installation `id` with its first page of repositories, or the error reading it, which is logged here. A failed
+    /// installation token is that error too, so it is logged by each read that needed the token.
     pub(super) fn listed(id: u64, page: Result<InstallationReposPage, GitHubError>) -> Self {
         if let Err(e) = &page {
             log::warn!(error:% = LogChain(e); "could not list an App installation's repositories");

@@ -20,7 +20,8 @@ pub(super) enum StorageReaders {
 }
 
 impl StorageReaders {
-    /// Lists who can read `repo` with the storage App's installation token, or the error getting that token.
+    /// Lists who can read `repo` with the storage App's installation token, or the error getting that token. The
+    /// error is logged here, as by each other read that needed the token.
     pub(super) async fn read(gh: &GitHub, token: Result<String, GitHubError>, repo: &str) -> Self {
         let listed = match token {
             Ok(token) => gh.repository_collaborators(&token, repo).await,
