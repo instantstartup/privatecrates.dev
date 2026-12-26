@@ -504,6 +504,28 @@ function onboarding(o: OrgModel): Onboarding {
 			}
 		],
 		suggested_slug: o.login,
+		installations: member
+			? null
+			: {
+					reader: o.done.includes('reader_app')
+						? {
+								selection: 'all',
+								repositories: [],
+								total: 12,
+								configure_url: `https://github.com/organizations/${o.login}/settings/installations/${o.id + 1}`,
+								flag: null
+							}
+						: null,
+					storage: o.done.includes('storage_app')
+						? {
+								selection: 'selected',
+								repositories: [`${o.login}/crates-store`],
+								total: o.storageRepos ?? 1,
+								configure_url: `https://github.com/organizations/${o.login}/settings/installations/${o.id}`,
+								flag: o.storageRepos === undefined ? null : 'several_repositories'
+							}
+						: null
+				},
 		verifier: o.slug
 			? {
 					installed: o.login !== 'acme',

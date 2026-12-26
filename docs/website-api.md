@@ -206,6 +206,10 @@ there is one.
     { "id": "immutable_releases", "status": "unchecked", "detail": "Before your first publish, turn on immutable releases in acme/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and no version is published.", "action_url": "https://github.com/acme/crates-store/settings" }
   ],
   "storage_readers": null,
+  "installations": {
+    "reader": { "selection": "all", "repositories": [], "total": 42, "configure_url": "https://github.com/organizations/acme/settings/installations/12344", "flag": null },
+    "storage": { "selection": "selected", "repositories": ["acme/crates-store", "acme/api", "acme/web"], "total": 3, "configure_url": "https://github.com/organizations/acme/settings/installations/12345", "flag": "several_repositories" }
+  },
   "suggested_slug": "acme",
   "new_registries_paused": false,
   "terms": { "version": "2026-12-24", "url": "https://privatecrates.dev/legal/terms", "accepted": false }
@@ -231,6 +235,17 @@ is `unchecked`, its `detail` saying why. A member who is not an admin is not tol
 the repository's access settings. GitHub grants that read, so the step warns and never holds the registry back.
 `storage_readers` repeats it for the registry view: `{ "non_admins": 3, "truncated": false }` while accounts that are
 not admins can read the storage repository (`truncated` when more than 1000 accounts can), otherwise `null`.
+
+`installations` says what each App's installation can reach, for admins alone, as repository names can name private
+repositories a member can't see; a member gets `null`. `reader` and `storage` are each `null` when that App is not
+installed. `selection` is `all` or `selected`; `repositories` lists the first 100 selected repositories (none on `all`)
+and `total` counts them all. `configure_url` is the installation's settings on GitHub, where every change is made.
+`flag` is always `null` for the reader App; for the storage App it is `null` when it reaches the storage repository
+alone, else `all_repositories`, `no_repository`, `several_repositories`, or `code_repository` when its one repository
+holds a `Cargo.toml` at its root, so looks like a crate's code. When GitHub can't list an installation's repositories,
+that App is `{ "error": "Could not list the repositories it can reach: …", "configure_url": … }` and the rest of the
+document loads as usual. The server caches these for up to 30 seconds per organisation, and reads them again after an
+installation changes.
 
 Every App install `action_url` (`reader_app`, and `storage_app` when it installs) carries `state={login}`. GitHub hands
 `state` back to the App's setup URL, `/account`, which selects that organisation as it does `?org=` (`org` wins; a

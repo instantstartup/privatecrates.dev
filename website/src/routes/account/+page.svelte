@@ -4,6 +4,7 @@
 	import { untrack } from 'svelte';
 	import Checklist from '$lib/account/Checklist.svelte';
 	import ErrorNotice from '$lib/account/ErrorNotice.svelte';
+	import Installations from '$lib/account/Installations.svelte';
 	import OrgList from '$lib/account/OrgList.svelte';
 	import RegistryPanel from '$lib/account/RegistryPanel.svelte';
 	import { selectedLogin as chooseLogin } from '$lib/account/selection';
@@ -401,6 +402,10 @@
 									<span class="bar short"></span>
 									<span class="visually-hidden">Loading the set-up checklist…</span>
 								</div>
+							{/if}
+							<!-- Both before and after the registry is set up: an App's access can change at any time. -->
+							{#if selected.role === 'admin' && onboarding?.installations}
+								<Installations installations={onboarding.installations} />
 							{/if}
 						</div>
 					{/if}

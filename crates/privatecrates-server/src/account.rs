@@ -38,6 +38,7 @@ use crate::{
 };
 use privatecrates_common::settings::{is_reserved, parse_settings};
 
+mod installations;
 mod setup_view;
 mod storage_access_step;
 mod storage_step;
@@ -516,6 +517,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         existing_settings,
         suggested_repo,
         storage_readers,
+        installations,
     } = &*view;
     let reader = *reader;
     // Only an admin is told who can read the storage repository.
@@ -577,6 +579,12 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         "org": { "id": org.id, "login": org.login },
         "new_registries_paused": state.config.new_registries_paused && tenant.is_none(),
         "personal": membership.personal,
+        // Repository names can name private repositories a member can't see.
+        "installations": if admin {
+            installations::installations_json(github, org, membership.personal, installations)
+        } else {
+            Value::Null
+        },
         "steps": steps,
         "storage_readers": storage_readers.json(),
         "suggested_slug": suggested_slug(state, org, tenant.as_deref())?,

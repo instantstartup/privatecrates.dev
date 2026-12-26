@@ -771,6 +771,74 @@ async fn onboarding_storage_app_sees_wrong_repositories() {
     assert_eq!(step.get("warning"), None);
 }
 
+#[tokio::test]
+async fn onboarding_shows_admins_each_apps_repositories() {
+    let h = Harness::start().await;
+    let (_, admin) = admin(&h).await;
+    let member_token = h.fake.add_user("bob", "ghu_", &[]);
+    h.fake.add_member(&member_token, &h.org, "member");
+    let member = h.sign_in(&member_token).await;
+    let installations = |session: String| {
+        let h = &h;
+        async move {
+            let response = h.api_get("/api/orgs/acme/onboarding", &session).await;
+            assert_eq!(response.status(), 200);
+            let doc: Value = response.json().await.unwrap();
+            doc["installations"].clone()
+        }
+    };
+    let configure = |id: u64| {
+        format!(
+            "{}/organizations/acme/settings/installations/{id}",
+            h.fake.url
+        )
+    };
+
+    let seen = installations(admin.clone()).await;
+    assert_eq!(seen["reader"]["selection"], "all");
+    assert_eq!(seen["reader"]["repositories"], json!([]));
+    assert_eq!(
+        seen["reader"]["configure_url"],
+        configure(h.org.reader_installation)
+    );
+    assert_eq!(seen["reader"]["flag"], Value::Null);
+    assert_eq!(
+        seen["storage"],
+        json!({
+            "selection": "selected",
+            "repositories": ["acme/crates-store"],
+            "total": 1,
+            "configure_url": configure(h.org.storage_installation),
+            "flag": null,
+        })
+    );
+    assert_eq!(installations(member.clone()).await, Value::Null);
+
+    h.fake
+        .write_file(h.org.storage_repo, "Cargo.toml", "[package]\n");
+    h.state.discover().await.unwrap();
+    h.account_webhook(&h.org, "installation_repositories", "d-1")
+        .await;
+    let seen = installations(admin.clone()).await;
+    assert_eq!(seen["storage"]["flag"], "code_repository");
+    assert_eq!(installations(member.clone()).await, Value::Null);
+
+    // A listing GitHub fails leaves the rest of the checklist to load; only an admin is told.
+    h.fake
+        .fail_every("/installation/repositories", 502, &[], "bad gateway");
+    h.account_webhook(&h.org, "installation_repositories", "d-2")
+        .await;
+    assert_eq!(installations(member).await, Value::Null);
+    let seen = installations(admin).await;
+    for app in ["reader", "storage"] {
+        assert!(seen[app]["error"].is_string(), "{app}: {seen}");
+    }
+    assert_eq!(
+        seen["storage"]["configure_url"],
+        configure(h.org.storage_installation)
+    );
+}
+
 /// The calls that read an account's set-up from GitHub: its Apps' installations and its repositories.
 fn setup_reads(h: &Harness) -> Vec<String> {
     h.fake
@@ -972,7 +1040,10 @@ async fn all_repositories_is_not_a_storage_installation() {
         .iter()
         .filter(|c| c.contains("/installation/repositories"))
         .count();
-    assert_eq!(listings, 1, "the checklist's own listing alone: {calls:?}");
+    assert_eq!(
+        listings, 2,
+        "the checklist's own listings of its two Apps alone: {calls:?}"
+    );
     h.fake
         .set_storage_selection(&initech, StorageSelection::StorageRepo);
     h.state.discover().await.unwrap();
