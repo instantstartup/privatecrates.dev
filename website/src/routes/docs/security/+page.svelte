@@ -147,9 +147,9 @@
 		who edits the release workflow cannot publish without a second person’s approval.
 	</li>
 	<li>
-		<strong>Publish only from tags.</strong> Set <code>publish_refs = ["refs/tags/*"]</code> in the owners file so only
-		runs on a release tag publish. This limits where a publish comes from; only <code>publish_environment</code> with
-		required reviewers needs a second person.
+		<strong>Publish only from tags.</strong> Set <code>publish_refs = ["refs/tags/*"]</code> in the owners
+		file so only runs on a release tag publish. This limits where a publish comes from; only
+		<code>publish_environment</code> with required reviewers needs a second person.
 	</li>
 </ul>
 <p>
