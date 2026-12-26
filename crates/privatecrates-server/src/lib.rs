@@ -23,6 +23,7 @@ pub mod pricing;
 pub mod publish;
 mod publish_gate;
 pub mod records;
+pub mod registry_token;
 mod request_limits;
 mod request_share;
 pub mod routes;
@@ -65,9 +66,10 @@ use crate::{
     error::ApiError,
     github::{GitHub, GitHubError},
     kms::{Kms, KmsError},
-    oidc::{Oidc, RegistryTokens},
+    oidc::Oidc,
     publish_gate::PublishLimiter,
     records::{Memory, Postgres, Records, RecordsError, Terms},
+    registry_token::RegistryTokens,
     session::Sealer,
     tenant::{BlobCache, DiscoveryError, Scope, Tenant, Tenants},
     website::Website,
