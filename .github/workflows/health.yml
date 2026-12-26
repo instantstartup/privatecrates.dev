@@ -29,9 +29,10 @@ jobs:
           URL: https://${{ matrix.site }}/healthz
         run: |
           for try in 1 2 3; do
+            : > body.txt
             code=$(curl -sS -o body.txt -w '%{http_code}' --max-time 10 "$URL") || code=000
             if [ "$code" = 200 ]; then echo "$URL answered 200"; exit 0; fi
-            echo "$URL, try $try: answered $code: $(head -c 200 body.txt 2>/dev/null)"
+            echo "$URL, try $try: answered $code: $(head -c 200 body.txt | tr -c '[:print:]' ' ')"
             if [ "$try" -lt 3 ]; then sleep 20; fi
           done
           echo "::error::$URL did not answer 200 in 3 tries 20 s apart"
