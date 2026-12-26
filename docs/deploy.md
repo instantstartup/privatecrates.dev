@@ -1174,13 +1174,15 @@ back on.
 `.github/workflows/publish-probe.yml` checks publishing and reading on dev's `instantstartup` registry
 (`https://instantstartup.dev.privatecrates.dev`), with the credential provider built from the checkout and the
 job's OIDC token, no secrets. Run by hand (*Actions → Publish probe → Run workflow*), it publishes `ci/publish-probe`
-as version `0.0.<run number>`, then resolves exactly that version from the index and downloads it. Once a day it
-resolves and downloads the newest `0.0.x`, publishing nothing. A failed run is red in the Actions tab, and GitHub
-e-mails a failed scheduled run to the account that last changed the workflow's `cron` line on `main`. The schedule runs
-from `main` only, and GitHub turns it off after 60 days with no activity in the repository, as for §14.7. The daily
-reads fail until one hand run has published a release. Releases are immutable, so each hand run keeps one for good,
-and re-running a hand run whose publish step passed fails on the version it already published: start a new run
-instead.
+as version `0.0.<run number>`, then resolves exactly that version from the index and downloads it. A push to `dev` that
+changes `ci/publish-probe/**` or the workflow file runs the same publish and read. That is how to run it while `main` is
+behind `dev`, as GitHub offers hand runs only for workflows on `main`: merge a one-line change under `ci/publish-probe`
+(such as its `Cargo.toml` comment) to `dev`. Once a day it resolves and downloads the newest `0.0.x`, publishing
+nothing. A failed run is red in the Actions tab, and GitHub e-mails a failed scheduled run to the account that last
+changed the workflow's `cron` line on `main`. The schedule runs from `main` only, and GitHub turns it off after 60 days
+with no activity in the repository, as for §14.7. The daily reads fail until one run has published a release. Releases
+are immutable, so each publishing run keeps one for good, and re-running a run whose publish step passed fails on the
+version it already published: start a new run instead.
 
 ## 15. Sources
 
