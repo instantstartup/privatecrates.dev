@@ -1151,10 +1151,11 @@ address, when a deployment **crashes** after reaching its restart limit [R3], an
 
 `.github/workflows/health.yml` asks both environments' `/healthz` every 15 minutes from GitHub's runners,
 independently of the status Worker: each fails when `/healthz` does not answer 200 within 10 s, three tries 20 s
-apart. A failed run is red in the repository's Actions tab, and GitHub e-mails the account that last changed the
-workflow's `cron` line. It runs from `main` only, as GitHub runs schedules from the default branch. GitHub turns a
-public repository's schedules off after 60 days with no activity in it; the Actions tab then offers to turn the
-workflow back on.
+apart. A failed run is red in the repository's Actions tab, and GitHub e-mails a failed scheduled run to the account
+that last changed the workflow's `cron` line on `main`. The release push to `main` changes that line, so whoever pushes
+the release gets the e-mail. That e-mail has not yet been seen to arrive. It runs from `main` only, as GitHub runs
+schedules from the default branch. GitHub turns a public repository's schedules off after 60 days with no activity in
+it; the Actions tab then offers to turn the workflow back on.
 
 ## 15. Sources
 
