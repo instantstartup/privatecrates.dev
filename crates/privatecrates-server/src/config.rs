@@ -116,7 +116,8 @@ pub struct AppConfig {
     pub key: SigningKey,
 }
 
-/// Where a private key that signs our JWTs is: exactly one of `*_PRIVATE_KEY` and `*_KMS_KEY`.
+/// Where a private key that signs our JWTs is: exactly one of `*_PRIVATE_KEY` and `*_KMS_KEY`; on a deployed domain,
+/// only `*_KMS_KEY`.
 #[derive(Clone)]
 pub enum SigningKey {
     /// The key itself, PEM-encoded: for local development and tests.
@@ -128,8 +129,8 @@ pub enum SigningKey {
     },
 }
 
-/// Where the session key comes from: exactly one of `SESSION_SECRET` and `SESSION_KEY_WRAPPED`. No `Debug`: a secret
-/// is held in the clear.
+/// Where the session key comes from: exactly one of `SESSION_SECRET` and `SESSION_KEY_WRAPPED`; on a deployed domain,
+/// only `SESSION_KEY_WRAPPED`. No `Debug`: a secret is held in the clear.
 #[derive(Clone)]
 pub enum SessionKey {
     /// `SESSION_SECRET`, at least 32 bytes: for local development.
@@ -216,6 +217,16 @@ pub enum ConfigError {
     #[error("{name} is invalid: {reason}")]
     #[diagnostic(code(config::invalid))]
     Invalid { name: &'static str, reason: String },
+    #[error(
+        "{name} is refused on {base_domain}: a deployed server takes its keys only from Cloud KMS; unset {name} and \
+         set {instead}"
+    )]
+    #[diagnostic(code(config::key_outside_kms))]
+    KeyOutsideKms {
+        name: &'static str,
+        instead: &'static str,
+        base_domain: String,
+    },
 }
 
 impl Config {
@@ -249,25 +260,30 @@ impl Config {
             credentials: optional("KMS_CREDENTIALS"),
             api: optional("KMS_API_URL"),
         };
+        let deployed = deployed(&base_domain).then_some(base_domain.as_str());
         let reader_key = signing_key(
+            deployed,
             READER_APP_KEY,
             optional(READER_APP_KEY.pem),
             optional(READER_APP_KEY.kms),
             &kms,
         )?;
         let storage_key = signing_key(
+            deployed,
             STORAGE_APP_KEY,
             optional(STORAGE_APP_KEY.pem),
             optional(STORAGE_APP_KEY.kms),
             &kms,
         )?;
         let registry_token_key = signing_key(
+            deployed,
             REGISTRY_TOKEN_KEY,
             optional(REGISTRY_TOKEN_KEY.pem),
             optional(REGISTRY_TOKEN_KEY.kms),
             &kms,
         )?;
         let session_key = session_key(
+            deployed,
             optional("SESSION_SECRET"),
             optional("SESSION_KEY_WRAPPED"),
             optional("SESSION_KEY_KMS"),
@@ -390,7 +406,12 @@ pub(crate) fn host_kind<'a>(base_domain: &str, host: &'a str) -> HostKind<'a> {
 
 /// Whether this looks like a deployment rather than local development: one of our domains, or a public preview.
 fn database_required(base_domain: &str, public_scheme: &str, preview: bool) -> bool {
-    DEPLOYED_DOMAINS.contains(&base_domain) || (preview && public_scheme == "https")
+    deployed(base_domain) || (preview && public_scheme == "https")
+}
+
+/// Whether `base_domain` is one of our deployments, which take signing keys and the session key only from Cloud KMS.
+fn deployed(base_domain: &str) -> bool {
+    DEPLOYED_DOMAINS.contains(&base_domain)
 }
 
 /// The mode of a Stripe secret (`sk_`) or restricted (`rk_`) key. The error never holds the key.
@@ -429,13 +450,21 @@ fn check_stripe_mode(base_domain: &str, mode: StripeMode) -> Result<(), ConfigEr
 }
 
 /// A signing key from exactly one of its two variables, `pem` and `kms_key` their values; a key in KMS with the
-/// settings `kms` gives.
+/// settings `kms` gives. `deployed`, the base domain when it is one of ours, refuses a PEM whatever else is set.
 fn signing_key(
+    deployed: Option<&str>,
     vars: SigningKeyVars,
     pem: Option<String>,
     kms_key: Option<String>,
     kms: &KmsVars,
 ) -> Result<SigningKey, ConfigError> {
+    if let (Some(base_domain), Some(_)) = (deployed, &pem) {
+        return Err(ConfigError::KeyOutsideKms {
+            name: vars.pem,
+            instead: vars.kms,
+            base_domain: base_domain.into(),
+        });
+    }
     match (pem, kms_key) {
         (Some(_), Some(_)) => Err(ConfigError::Invalid {
             name: vars.kms,
@@ -451,8 +480,10 @@ fn signing_key(
 }
 
 /// The session key from exactly one of `SESSION_SECRET` (`secret`) and `SESSION_KEY_WRAPPED` (`wrapped`), the
-/// latter with `SESSION_KEY_KMS` (`kms_key`) and the settings `kms` gives. No error quotes a value.
+/// latter with `SESSION_KEY_KMS` (`kms_key`) and the settings `kms` gives. `deployed`, the base domain when it is one
+/// of ours, refuses `SESSION_SECRET` whatever else is set. No error quotes a value.
 fn session_key(
+    deployed: Option<&str>,
     secret: Option<String>,
     wrapped: Option<String>,
     kms_key: Option<String>,
@@ -460,6 +491,13 @@ fn session_key(
 ) -> Result<SessionKey, ConfigError> {
     const WRAPPED: &str = "SESSION_KEY_WRAPPED";
     const KMS_KEY: &str = "SESSION_KEY_KMS";
+    if let (Some(base_domain), Some(_)) = (deployed, &secret) {
+        return Err(ConfigError::KeyOutsideKms {
+            name: "SESSION_SECRET",
+            instead: WRAPPED,
+            base_domain: base_domain.into(),
+        });
+    }
     match (secret, wrapped) {
         (Some(_), Some(_)) => Err(ConfigError::Invalid {
             name: WRAPPED,
@@ -790,11 +828,11 @@ pub(crate) mod tests {
         let credentials = credentials_json();
         let kms = kms_vars(Some(credentials.as_str()), None);
         assert!(matches!(
-            signing_key(READER_APP_KEY, some("pem"), None, &kms),
+            signing_key(None, READER_APP_KEY, some("pem"), None, &kms),
             Ok(SigningKey::Pem(pem)) if pem == b"pem"
         ));
         assert!(matches!(
-            signing_key(READER_APP_KEY, None, some(name), &kms),
+            signing_key(None, READER_APP_KEY, None, some(name), &kms),
             Ok(SigningKey::Kms { version, kms })
                 if version.as_str() == name && kms.api.as_str() == "https://cloudkms.googleapis.com/"
         ));
@@ -834,7 +872,7 @@ pub(crate) mod tests {
                  projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N",
             ),
         ] {
-            let error = signing_key(vars, pem, kms_key, &kms)
+            let error = signing_key(None, vars, pem, kms_key, &kms)
                 .err()
                 .expect("refused");
             assert_eq!(error.to_string(), shown);
@@ -853,7 +891,7 @@ pub(crate) mod tests {
                 "KMS_API_URL",
             ),
         ] {
-            let error = signing_key(READER_APP_KEY, None, key(), &vars)
+            let error = signing_key(None, READER_APP_KEY, None, key(), &vars)
                 .err()
                 .expect("refused");
             match (&error, refused_for) {
@@ -871,13 +909,13 @@ pub(crate) mod tests {
         }
         let pointed = kms_vars(Some(credentials.as_str()), Some("http://127.0.0.1:9/"));
         assert!(matches!(
-            signing_key(READER_APP_KEY, None, key(), &pointed),
+            signing_key(None, READER_APP_KEY, None, key(), &pointed),
             Ok(SigningKey::Kms { kms, .. }) if kms.api.as_str() == "http://127.0.0.1:9/"
         ));
         // An App with a PEM never reads them.
         let broken = kms_vars(Some("not json"), Some("not a url"));
         assert!(matches!(
-            signing_key(READER_APP_KEY, Some("pem".into()), None, &broken),
+            signing_key(None, READER_APP_KEY, Some("pem".into()), None, &broken),
             Ok(SigningKey::Pem(_))
         ));
     }
@@ -897,6 +935,7 @@ pub(crate) mod tests {
         let refused = |e: &ConfigError| match e {
             ConfigError::Missing { name } => (*name, "missing"),
             ConfigError::Invalid { name, .. } => (*name, "invalid"),
+            ConfigError::KeyOutsideKms { name, .. } => (*name, "outside kms"),
         };
         for (secret, wrapped, kms_key, vars, shown) in [
             (
@@ -948,7 +987,7 @@ pub(crate) mod tests {
                 .flatten()
                 .map(|v| v.trim().to_owned())
                 .collect();
-            let error = session_key(secret, wrapped, kms_key, vars)
+            let error = session_key(None, secret, wrapped, kms_key, vars)
                 .err()
                 .expect("refused");
             assert_eq!(refused(&error), shown, "{error}");
@@ -957,13 +996,88 @@ pub(crate) mod tests {
             }
         }
         assert!(matches!(
-            session_key(some(secret), None, None, &no_kms),
+            session_key(None, some(secret), None, None, &no_kms),
             Ok(SessionKey::Secret(s)) if s == secret.as_bytes()
         ));
         assert!(matches!(
-            session_key(None, some(&wrapped), some(KEY), &kms),
+            session_key(None, None, some(&wrapped), some(KEY), &kms),
             Ok(SessionKey::Wrapped { ciphertext, key, .. })
                 if ciphertext == b"sentinel ciphertext" && key.as_str() == KEY
+        ));
+    }
+
+    #[test]
+    fn deployed_domains_take_keys_only_from_kms() {
+        const SESSION_KMS: &str = "projects/p/locations/l/keyRings/r/cryptoKeys/session";
+        const PEM: &str = "sentinel private key";
+        const SECRET: &str = "sentinel session secret, 32 bytes long";
+        let wrapped = base64::engine::general_purpose::STANDARD.encode("ciphertext");
+        let credentials = credentials_json();
+        let kms = kms_vars(Some(credentials.as_str()), None);
+        let some = |v: &str| Some(v.to_owned());
+        for domain in DEPLOYED_DOMAINS {
+            let deployed = deployed(domain).then_some(*domain);
+            assert_eq!(deployed, Some(*domain));
+            let mut refusals = Vec::new();
+            for vars in [READER_APP_KEY, STORAGE_APP_KEY, REGISTRY_TOKEN_KEY] {
+                for kms_key in [None, some(KEY_VERSION)] {
+                    let error = signing_key(deployed, vars, some(PEM), kms_key, &kms)
+                        .err()
+                        .expect("refused");
+                    refusals.push((error, vars.pem, vars.kms, PEM));
+                }
+                assert!(matches!(
+                    signing_key(deployed, vars, None, some(KEY_VERSION), &kms),
+                    Ok(SigningKey::Kms { .. })
+                ));
+            }
+            for wrapped in [None, some(&wrapped)] {
+                let error = session_key(deployed, some(SECRET), wrapped, some(SESSION_KMS), &kms)
+                    .err()
+                    .expect("refused");
+                refusals.push((error, "SESSION_SECRET", "SESSION_KEY_WRAPPED", SECRET));
+            }
+            assert!(matches!(
+                session_key(deployed, None, some(&wrapped), some(SESSION_KMS), &kms),
+                Ok(SessionKey::Wrapped { .. })
+            ));
+            for (error, refused, wanted, value) in refusals {
+                assert!(
+                    matches!(
+                        &error,
+                        ConfigError::KeyOutsideKms { name, instead, base_domain }
+                            if *name == refused && *instead == wanted && base_domain == *domain
+                    ),
+                    "{error}"
+                );
+                for text in [error.to_string(), format!("{error:?}")] {
+                    assert!(!text.contains(value), "{text}");
+                }
+            }
+        }
+        assert_eq!(
+            signing_key(
+                Some("dev.privatecrates.dev"),
+                READER_APP_KEY,
+                some(PEM),
+                None,
+                &kms
+            )
+            .err()
+            .expect("refused")
+            .to_string(),
+            "READER_APP_PRIVATE_KEY is refused on dev.privatecrates.dev: a deployed server takes its keys only from \
+             Cloud KMS; unset READER_APP_PRIVATE_KEY and set READER_APP_KMS_KEY"
+        );
+        let local = deployed("localhost:8080").then_some("localhost:8080");
+        assert_eq!(local, None);
+        assert!(matches!(
+            signing_key(local, READER_APP_KEY, some(PEM), None, &kms),
+            Ok(SigningKey::Pem(_))
+        ));
+        assert!(matches!(
+            session_key(local, some(SECRET), None, None, &kms),
+            Ok(SessionKey::Secret(_))
         ));
     }
 
