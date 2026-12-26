@@ -32,6 +32,12 @@ pub struct Pacer {
     changed: Notify,
 }
 
+impl Default for Pacer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 struct Schedule {
     /// When the next turn may be taken.
     next_free: Instant,
