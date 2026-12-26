@@ -2,9 +2,10 @@
 # Refuses a server source file that uses nothing of the server: pure logic the server needs goes in a root-workspace
 # crate the server depends on by path, as crates/privatecrates-crate-file does, so the root workspace's checks reach
 # it. A file uses the server when `crate::` or `super::`, as a whole path segment (not `$crate::` or `some_crate::`),
-# appears before its first `#[cfg(...)]` line naming `test`, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`
-# (test modules all start with `use super::*`). A doc link such as [`crate::X`] counts as a use. src/main.rs is the
-# binary's root, reaching the library as `privatecrates_server::`, so it is exempt.
+# appears before its first line starting `#[cfg(test` or `#[cfg(all(test`, a test module's gate such as
+# `#[cfg(test)]` or `#[cfg(all(test, unix))]` (test modules all start with `use super::*`). A doc link such as
+# [`crate::X`] counts as a use. src/main.rs is the binary's root, reaching the library as `privatecrates_server::`,
+# so it is exempt.
 #
 # The files that used nothing of the server when this check came in are listed in
 # scripts/server-standalone-modules.txt. That list only shrinks: every entry must exist and still use nothing of the
@@ -38,7 +39,7 @@ report() {
 uses_server() {
 	awk '
 		BEGIN { r = 1 }
-		/^[[:space:]]*#\[cfg.*[^[:alnum:]_]test[^[:alnum:]_]/ { exit }
+		/^[[:space:]]*#\[cfg\((all\()?test[,)]/ { exit }
 		/(^|[^[:alnum:]_$])(crate|super)::/ { r = 0; exit }
 		END { exit r }
 	' "$1"

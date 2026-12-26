@@ -11,7 +11,7 @@ src="$dir/src"
 list="$dir/list.txt"
 mkdir -p "$src/b" || exit 1
 printf 'use crate::x;\n' >"$src/a.rs"
-printf 'use super::y;\n' >"$src/b/c.rs"
+printf '#[cfg(not(test))]\n#[cfg_attr(test, derive(Debug))]\nuse super::y;\n' >"$src/b/c.rs"
 : >"$src/main.rs"
 
 failed=0
