@@ -1160,14 +1160,13 @@ address, when a deployment **crashes** after reaching its restart limit [R3], an
 
 ### 14.7 Scheduled health check
 
-`.github/workflows/health.yml` asks both environments' `/healthz` every 15 minutes from GitHub's runners,
-independently of the status Worker: each fails when `/healthz` does not answer 200 within 10 s, three tries 20 s
-apart. A failed run is red in the repository's Actions tab, and GitHub e-mails a failed scheduled run to the account
-that last changed the workflow's `cron` line on `main`. The failure e-mail goes to the account that pushed the release
-that first brought this workflow to `main`, and stays with it until someone changes the `cron` line. That e-mail has not
-yet been seen to arrive. It runs from `main` only, as GitHub runs schedules from the default branch. GitHub turns a
-public repository's schedules off after 60 days with no activity in it; the Actions tab then offers to turn the workflow
-back on.
+`.github/workflows/health.yml` asks both environments' `/healthz` every 15 minutes (at minutes 7, 22, 37 and 52) from
+GitHub's runners, independently of the status Worker: each fails when `/healthz` does not answer 200 within 10 s,
+three tries 20 s apart. A failed run is red in the repository's Actions tab, and GitHub e-mails a failed scheduled run
+to the account that last changed the workflow's `cron` line on `dev`; that e-mail has not yet been seen to arrive. It
+runs from `dev`, the default branch, as GitHub runs schedules from the default branch. GitHub turns a public
+repository's schedules off after 60 days with no activity in it; the Actions tab then offers to turn the workflow back
+on.
 
 ### 14.8 Publish probe
 
@@ -1175,14 +1174,12 @@ back on.
 (`https://instantstartup.dev.privatecrates.dev`), with the credential provider built from the checkout and the
 job's OIDC token, no secrets. Run by hand (*Actions → Publish probe → Run workflow*), it publishes `ci/publish-probe`
 as version `0.0.<run number>`, then resolves exactly that version from the index and downloads it. A push to `dev` that
-changes `ci/publish-probe/**` or the workflow file runs the same publish and read. That is how to run it while `main` is
-behind `dev`, as GitHub offers hand runs only for workflows on `main`: merge a one-line change under `ci/publish-probe`
-(such as its `Cargo.toml` comment) to `dev`. Once a day it resolves and downloads the newest `0.0.x`, publishing
-nothing. A failed run is red in the Actions tab, and GitHub e-mails a failed scheduled run to the account that last
-changed the workflow's `cron` line on `main`. The schedule runs from `main` only, and GitHub turns it off after 60 days
-with no activity in the repository, as for §14.7. The daily reads fail until one run has published a release. Releases
-are immutable, so each publishing run keeps one for good, and re-running a run whose publish step passed fails on the
-version it already published: start a new run instead.
+changes `ci/publish-probe/**` or the workflow file runs the same publish and read. Once a day it resolves and downloads
+the newest `0.0.x`, publishing nothing. A failed run is red in the Actions tab, and GitHub e-mails a failed scheduled
+run to the account that last changed the workflow's `cron` line on `dev`. The schedule runs from `dev`, the default
+branch, and GitHub turns it off after 60 days with no activity in the repository, as for §14.7. The daily reads fail
+until one run has published a release. Releases are immutable, so each publishing run keeps one for good, and re-running
+a run whose publish step passed fails on the version it already published: start a new run instead.
 
 ## 15. Sources
 
