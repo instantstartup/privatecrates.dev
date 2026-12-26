@@ -43,6 +43,7 @@ FROM chef AS server
 COPY Cargo.toml Cargo.lock ./
 COPY crates/privatecrates-server/Cargo.toml crates/privatecrates-server/Cargo.lock crates/privatecrates-server/
 # Path dependencies outside the server's workspace, which cargo-chef does not stub: small, so copied whole.
+COPY crates/privatecrates-capped-download crates/privatecrates-capped-download
 COPY crates/privatecrates-common crates/privatecrates-common
 COPY crates/privatecrates-crate-file crates/privatecrates-crate-file
 COPY crates/privatecrates-keyed-lock crates/privatecrates-keyed-lock

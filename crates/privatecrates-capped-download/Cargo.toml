@@ -1,0 +1,16 @@
+[package]
+name = "privatecrates-capped-download"
+version = "0.1.0"
+publish = false
+description = "A download read under a cap, refused whole once past it, for the PrivateCrates server."
+license = "BUSL-1.1"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+bytes = "1.12.1"
+
+[lints]
+workspace = true

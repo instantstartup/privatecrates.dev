@@ -1471,6 +1471,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "privatecrates-capped-download"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+]
+
+[[package]]
 name = "privatecrates-common"
 version = "0.4.0"
 dependencies = [
