@@ -121,6 +121,17 @@ export interface Onboarding {
 	verifier?: Verifier | null;
 	/** What each App's installation can reach, for admins; `null` for members. */
 	installations?: Installations | null;
+	/** The storage repository and whether it can still change, for admins; `null` for members or when none is known. */
+	storage_repository?: StorageRepository | null;
+}
+
+export interface StorageRepository {
+	/** owner/name */
+	full_name: string;
+	/** It holds the registry's crates, so it can't change; renaming it on GitHub keeps serving. */
+	holds_crates: boolean;
+	/** GitHub's settings page of the repository, where it is renamed. */
+	settings_url: string;
 }
 
 /** Why the storage App's installation is not the storage repository alone. */

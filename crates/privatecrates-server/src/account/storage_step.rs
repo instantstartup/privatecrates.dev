@@ -38,7 +38,7 @@ impl StorageSeen {
 
     /// Whether the App sees the storage repository alone.
     pub(super) fn ready(&self) -> bool {
-        self.repo().is_some()
+        self.moved_from.is_none() && self.repo().is_some()
     }
 }
 
@@ -46,6 +46,8 @@ impl StorageSeen {
 pub(super) struct StorageSeen {
     pub(super) installation_id: u64,
     pub(super) listing: InstallationRepos,
+    /// The repository holding the registry's crates, `owner/name`, when the App sees another or none in its place.
+    pub(super) moved_from: Option<String>,
     /// When it is not ready, the only one among them that looks like the storage repository (see [`lookalike`]).
     pub(super) lookalike: Option<Repo>,
 }
@@ -90,6 +92,23 @@ pub(super) fn storage_app_step(
         }
         StorageApp::Installed(seen) => seen,
     };
+    let settings = installation_settings_url(github, org, personal, seen.installation_id);
+    if let Some(old) = &seen.moved_from {
+        let now = match seen.repo() {
+            Some(new) => format!("The storage App now sees {}.", new.full_name),
+            None => "The storage App no longer sees it.".to_owned(),
+        };
+        return Step::new(
+            "storage_app",
+            false,
+            format!(
+                "Put the storage App back on {old} only. To give the storage repository another name, rename {old} \
+                 on GitHub: the registry follows it."
+            ),
+        )
+        .warning(format!("This registry's crates are in {old}. {now}"))
+        .action(settings);
+    }
     let fix = "Open the installation's settings, choose Repository access → Only select repositories, and select";
     let only = || match &seen.lookalike {
         Some(repo) => format!("{fix} only {}.", repo.full_name),
@@ -119,12 +138,7 @@ pub(super) fn storage_app_step(
     };
     Step::new("storage_app", false, detail)
         .warning(warning)
-        .action(installation_settings_url(
-            github,
-            org,
-            personal,
-            seen.installation_id,
-        ))
+        .action(settings)
 }
 
 /// GitHub's settings page of an App's installation `id` on an organisation or personal account, where its admin
@@ -217,6 +231,7 @@ mod tests {
                 selection,
                 repos: (0..).zip(names).map(|(id, name)| repo(id, name)).collect(),
             },
+            moved_from: None,
             lookalike: lookalike.map(|name| repo(99, name)),
         })
     }
@@ -323,6 +338,43 @@ mod tests {
         ];
         for (case, got, want) in cases {
             assert_eq!(got, want, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_moved_storage_app_names_the_old_repository_and_the_fix() {
+        let moved = |names: &[&str]| {
+            StorageApp::Installed(StorageSeen {
+                installation_id: 42,
+                listing: InstallationRepos {
+                    selection: RepositorySelection::Selected,
+                    repos: (0..).zip(names).map(|(id, name)| repo(id, name)).collect(),
+                },
+                moved_from: Some("acme/crates-store".into()),
+                lookalike: None,
+            })
+        };
+        let detail = "Put the storage App back on acme/crates-store only. To give the storage repository another name, \
+                      rename acme/crates-store on GitHub: the registry follows it.";
+        let in_old = "This registry's crates are in acme/crates-store.";
+        for (names, now) in [
+            (
+                &["new-store"][..],
+                "The storage App now sees acme/new-store.",
+            ),
+            (&[][..], "The storage App no longer sees it."),
+            (&["a", "b"][..], "The storage App no longer sees it."),
+        ] {
+            let app = moved(names);
+            assert!(!app.ready(), "{names:?}");
+            assert_eq!(
+                step(false, &app, None),
+                json!({
+                    "id": "storage_app", "status": "todo", "warning": format!("{in_old} {now}"), "detail": detail,
+                    "action_url": SETTINGS,
+                }),
+                "{names:?}"
+            );
         }
     }
 

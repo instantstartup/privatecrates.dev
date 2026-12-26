@@ -11,6 +11,7 @@ use crate::{
         GitHubError, InstallationRepos, InstallationReposPage, Organization, RepositorySelection,
     },
     log_chain::LogChain,
+    records::StoredRepo,
     tenant::{StorageSelectionError, storage_repo},
 };
 
@@ -129,6 +130,30 @@ pub(super) fn installations_json(
     })
 }
 
+/// `{ "full_name", "holds_crates", "settings_url" }`: the repository recorded as holding the registry's crates, which
+/// can't change, or until there is one, the one repository the `storage` App's installation sees; `null` when neither
+/// is known (docs/website-api.md).
+pub(super) fn storage_repository_json(
+    github: &str,
+    stored: Option<&StoredRepo>,
+    storage: Option<&Installation>,
+) -> Value {
+    let seen = || {
+        let reach = storage?.reach.as_ref().ok()?;
+        storage_repo(&reach.listing)
+            .ok()
+            .map(|repo| repo.full_name.as_str())
+    };
+    let Some(full_name) = stored.map(|s| s.full_name.as_str()).or_else(seen) else {
+        return Value::Null;
+    };
+    json!({
+        "full_name": full_name,
+        "holds_crates": stored.is_some(),
+        "settings_url": format!("{github}/{full_name}/settings"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +217,43 @@ mod tests {
         ];
         for (reach, flag) in cases {
             assert_eq!(storage_flag(&reach), flag, "{:?}", reach.listing);
+        }
+    }
+
+    #[test]
+    fn the_storage_repository_is_the_recorded_one_else_the_one_seen() {
+        let stored = StoredRepo {
+            repo_id: 9,
+            full_name: "acme/crates-store".into(),
+        };
+        let doc = |name: &str, holds_crates| {
+            json!({
+                "full_name": name,
+                "holds_crates": holds_crates,
+                "settings_url": format!("{GITHUB}/{name}/settings"),
+            })
+        };
+        let one = installation(Selected, 1, 1);
+        let several = installation(Selected, 2, 2);
+        let unlisted = Installation {
+            id: 42,
+            reach: Err(GitHubError::NotFound),
+        };
+        // (the recorded repository, the storage App's installation, the answer)
+        let cases = [
+            (Some(&stored), Some(&one), doc("acme/crates-store", true)),
+            (Some(&stored), None, doc("acme/crates-store", true)),
+            (None, Some(&one), doc("acme/r0", false)),
+            (None, Some(&several), Value::Null),
+            (None, Some(&unlisted), Value::Null),
+            (None, None, Value::Null),
+        ];
+        for (i, (stored, storage, want)) in cases.into_iter().enumerate() {
+            assert_eq!(
+                storage_repository_json(GITHUB, stored, storage),
+                want,
+                "case {i}"
+            );
         }
     }
 

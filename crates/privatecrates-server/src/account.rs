@@ -518,6 +518,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         suggested_repo,
         storage_readers,
         installations,
+        stored_repo,
     } = &*view;
     let reader = *reader;
     // Only an admin is told who can read the storage repository.
@@ -582,6 +583,11 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         // Repository names can name private repositories a member can't see.
         "installations": if admin {
             installations::installations_json(github, org, membership.personal, installations)
+        } else {
+            Value::Null
+        },
+        "storage_repository": if admin {
+            installations::storage_repository_json(github, stored_repo.as_ref(), installations.storage.as_ref())
         } else {
             Value::Null
         },

@@ -1079,7 +1079,25 @@ async fn publish_one(h: &Harness) {
 #[tokio::test]
 async fn a_registry_with_crates_stops_being_served_when_its_storage_app_moves() {
     let h = Harness::start().await;
+    let (_, session) = admin(&h).await;
+    let onboarding = || async {
+        let response = h.api_get("/api/orgs/acme/onboarding", &session).await;
+        assert_eq!(response.status(), 200);
+        response.json::<Value>().await.unwrap()
+    };
+    let storage_repository = |holds_crates: bool| {
+        json!({
+            "full_name": "acme/crates-store",
+            "holds_crates": holds_crates,
+            "settings_url": format!("{}/acme/crates-store/settings", h.fake.url),
+        })
+    };
+    // Until it holds crates, the storage repository can change.
     assert_eq!(stored_repo(&h, h.org.id).await, None);
+    assert_eq!(
+        onboarding().await["storage_repository"],
+        storage_repository(false)
+    );
     publish_one(&h).await;
     // Recorded by the publish itself, before any discovery.
     let recorded = StoredRepo {
@@ -1087,6 +1105,12 @@ async fn a_registry_with_crates_stops_being_served_when_its_storage_app_moves() 
         full_name: "acme/crates-store".into(),
     };
     assert_eq!(stored_repo(&h, h.org.id).await, Some(recorded.clone()));
+    h.account_webhook(&h.org, "installation_repositories", "d-1")
+        .await;
+    assert_eq!(
+        onboarding().await["storage_repository"],
+        storage_repository(true)
+    );
 
     // The storage App moves to another repository whose settings ask for the same name, which another organisation
     // asks for too.
@@ -1106,6 +1130,16 @@ async fn a_registry_with_crates_stops_being_served_when_its_storage_app_moves() 
         assert_eq!(stored_repo(&h, h.org.id).await, Some(recorded.clone()));
         h.state.discover().await.unwrap();
     }
+    // The checklist names the repository holding the crates, and the fix.
+    h.account_webhook(&h.org, "installation_repositories", "d-2")
+        .await;
+    let doc = onboarding().await;
+    assert_eq!(doc["storage_repository"], storage_repository(true));
+    assert_eq!(doc["steps"][2]["id"], "storage_app");
+    assert_eq!(
+        doc["steps"][2]["warning"],
+        "This registry's crates are in acme/crates-store. The storage App now sees acme/new-store."
+    );
 
     h.fake
         .set_storage_selection(&h.org, StorageSelection::StorageRepo);
