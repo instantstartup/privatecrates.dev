@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Deploys one image, by digest, to the privatecrates service in Railway's dev environment, and fails unless the
-# deployment reaches SUCCESS. Run by ci.yml's deploy-dev job from the repository's root checkout.
+# Deploys one image, by digest, to the privatecrates service in the Railway environment of the job (dev or
+# production), and fails unless the deployment reaches SUCCESS. Run by ci.yml's deploy-dev and deploy-production jobs
+# from the repository's root checkout, on a push to the branch the environment deploys.
 #
 # Reads from the environment:
 #   IMAGE                   ghcr.io/<owner>/<repo>@sha256:<digest>
@@ -9,14 +10,15 @@
 #   RAILWAY_ENVIRONMENT_ID  the environment
 #   GHCR_PULL_USER          the account the pull token belongs to
 #   GHCR_PULL_TOKEN         a GitHub token with read:packages, which Railway pulls the private image with
+#   DEPLOY_ENVIRONMENT      the GitHub environment the job runs in, named in messages
 #   GITHUB_SHA              the commit the image was built from
+#   GITHUB_REF_NAME         the pushed branch; a newer commit on it deploys in its own run
 # and railway.json's `deploy` settings, which Railway does not read from the repository once the source is an image.
 #
 # Railway's public API: https://docs.railway.com/integrations/api. A project token goes in the
 # `Project-Access-Token` header, not `Authorization: Bearer`.
 set -euo pipefail
 
-branch=dev
 api=https://backboard.railway.com/graphql/v2
 root=$(cd "$(dirname "$0")/../.." && pwd)
 
@@ -24,6 +26,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 : "${RAILWAY_SERVICE_ID:?RAILWAY_SERVICE_ID is not set}" "${RAILWAY_ENVIRONMENT_ID:?RAILWAY_ENVIRONMENT_ID is not set}"
 : "${GHCR_PULL_USER:?GHCR_PULL_USER is not set}" "${GHCR_PULL_TOKEN:?GHCR_PULL_TOKEN is not set}"
 : "${GITHUB_SHA:?GITHUB_SHA is not set}" "${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is not set}"
+: "${DEPLOY_ENVIRONMENT:?DEPLOY_ENVIRONMENT is not set}"
+branch=${GITHUB_REF_NAME:?GITHUB_REF_NAME is not set}
 
 if ! [[ $IMAGE =~ ^ghcr\.io/[^@]+@sha256:[0-9a-f]{64}$ ]]; then
   echo "::error::IMAGE is not an image by digest (ghcr.io/<repository>@sha256:<64 hex>): '$IMAGE'. Did the image job fail?"
@@ -93,10 +97,10 @@ while true; do
     SUCCESS) break ;;
     QUEUED | WAITING | INITIALIZING | BUILDING | DEPLOYING) sleep 10 ;;
     *)
-      echo "::error::Railway did not deploy $IMAGE to $branch (status $status, deployment $deployment). If the deploy log says the image pull was refused, the registry credential (GHCR_PULL_TOKEN in the GitHub environment $branch) is missing or expired; see docs/deploy.md §6.1."
+      echo "::error::Railway did not deploy $IMAGE to $DEPLOY_ENVIRONMENT (status $status, deployment $deployment). If the deploy log says the image pull was refused, the registry credential (GHCR_PULL_TOKEN in the GitHub environment $DEPLOY_ENVIRONMENT) is missing or expired; see docs/deploy.md §6.1."
       exit 1
       ;;
   esac
 done
 
-echo "Deployed \`$IMAGE\` to $branch (Railway deployment \`$deployment\`)." >>"$GITHUB_STEP_SUMMARY"
+echo "Deployed \`$IMAGE\` to $DEPLOY_ENVIRONMENT (Railway deployment \`$deployment\`)." >>"$GITHUB_STEP_SUMMARY"

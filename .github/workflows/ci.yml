@@ -11,8 +11,8 @@ on:
 permissions:
   contents: read
 
-# A push to main is deployed once its checks pass (Railway's "Wait for CI"), a push to dev by the deploy-dev job
-# below, and GitHub cancels a waiting run when a newer one joins its group. So each pushed commit has a group of
+# A push to dev is deployed by the deploy-dev job below and a push to main by deploy-production, each once its
+# checks pass, and GitHub cancels a waiting run when a newer one joins its group. So each pushed commit has a group of
 # its own, and only pull requests (and manual or scheduled runs) share one per ref.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'latest' }}
@@ -416,6 +416,44 @@ jobs:
       - name: Deploy the image to Railway and wait for SUCCESS
         env:
           IMAGE: ghcr.io/${{ github.repository }}@${{ needs.image.outputs.digest }}
+          DEPLOY_ENVIRONMENT: dev
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_SERVICE_ID: ${{ vars.RAILWAY_SERVICE_ID }}
+          RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
+          GHCR_PULL_USER: ${{ vars.GHCR_PULL_USER }}
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: deploy/railway/deploy-image.sh
+
+  # Deploys to Railway's production environment the image the image job built from dev for main's commit, by digest,
+  # once main's own checks pass (docs/deploy.md §6.1). Nothing is rebuilt: the image must carry an attestation from
+  # ci.yml on dev for exactly this commit, or the job fails and production keeps what it runs.
+  deploy-production:
+    name: Deploy production (dev's image by digest)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [rust, server, advisories, msrv, actionlint, postgres, website, status, docker]
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read # pull the private image's manifest
+      attestations: read # read its attestation
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find dev's attested image for this commit
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: deploy/railway/attested-image.sh
+      - name: Deploy the image to Railway and wait for SUCCESS
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DEPLOY_ENVIRONMENT: production
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RAILWAY_SERVICE_ID: ${{ vars.RAILWAY_SERVICE_ID }}
           RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
