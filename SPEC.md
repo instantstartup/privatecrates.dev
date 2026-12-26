@@ -857,7 +857,8 @@ Threats this design has to survive, and how:
   limited for the server as a whole, and each organisation's registry, and the webhooks, have their own share of
   that limit, so one registry's traffic leaves the others served; a request past either is answered 503 with
   `Retry-After`. A request's headers must arrive within 10 seconds, a connection with no request in flight is
-  closed after the same 10 seconds, and the server holds at most 4,096 connections open, closing any past that as
+  closed after the same 10 seconds (gracefully: what it is still sending is sent, and an HTTP/2 client gets a
+  GOAWAY, for up to 10 seconds more), and the server holds at most 4,096 connections open, closing any past that as
   soon as it is accepted.
 
 ### 10.3 Integrity and provenance

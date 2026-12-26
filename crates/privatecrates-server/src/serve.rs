@@ -98,9 +98,10 @@ pub async fn serve(listener: TcpListener, app: Router, limits: Limits) -> Infall
     }
 }
 
-/// Serves one connection; its permit is released when the connection ends. The connection is closed once it has had
-/// no request in flight for its header-read timeout, which also covers what no hyper timer does: telling HTTP/1 from
-/// HTTP/2, and HTTP/2's preface and settings.
+/// Serves one connection; its permit is released when the connection ends. Once it has had no request in flight for
+/// its header-read timeout, which also covers what no hyper timer does (telling HTTP/1 from HTTP/2, and HTTP/2's
+/// preface and settings), it is shut down gracefully: hyper sends what it still holds of the last response, and an
+/// HTTP/2 client is told with a GOAWAY. A client that doesn't take that within the same timeout again is cut off.
 async fn serve_connection(
     builder: Arc<Builder<TokioExecutor>>,
     stream: TcpStream,
@@ -128,12 +129,24 @@ async fn serve_connection(
     });
     let connection = builder
         .serve_connection_with_upgrades(TokioIo::new(stream), TowerToHyperService::new(service));
-    tokio::select! {
+    tokio::pin!(connection);
+    let result = tokio::select! {
         biased;
-        result = connection => if let Err(e) = result {
-            log::debug!(error:% = LogChain(&*e); "a connection ended with an error");
-        },
-        () = idle(&requests, limits.header_read_timeout) => log::debug!("a connection was idle too long; closing it"),
+        result = connection.as_mut() => result,
+        () = idle(&requests, limits.header_read_timeout) => {
+            log::debug!("a connection was idle too long; closing it");
+            connection.as_mut().graceful_shutdown();
+            match tokio::time::timeout(limits.header_read_timeout, connection).await {
+                Ok(result) => result,
+                Err(_) => {
+                    log::debug!("a closing connection did not finish in time; dropping it");
+                    return;
+                }
+            }
+        }
+    };
+    if let Err(e) = result {
+        log::debug!(error:% = LogChain(&*e); "a connection ended with an error");
     }
 }
 
@@ -222,6 +235,9 @@ mod tests {
     const KEEP_ALIVE_REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
     /// How long `/stream` waits between its two chunks: past the idle limit.
     const STREAM_PAUSE: Duration = Duration::from_secs(120);
+    /// The size of `/large`'s body: more than hyper's write buffer and the loopback socket buffers hold, so most of it
+    /// is still unsent when hyper has taken the whole body.
+    const LARGE: usize = 16 << 20;
 
     fn limits(max_connections: usize) -> Limits {
         Limits {
@@ -245,17 +261,21 @@ mod tests {
                 }
             }))
         };
+        let mut large = vec![b'x'; LARGE];
+        large.extend_from_slice(b"end");
+        let large = Bytes::from(large);
         let app = Router::new()
             .route("/", get(|| async { "ok" }))
-            .route("/stream", get(stream));
+            .route("/stream", get(stream))
+            .route("/large", get(move || async move { large }));
         tokio::spawn(serve(listener, app, limits));
         addr
     }
 
-    /// What the server sends until it ends with `end`, without waiting for the connection to close.
+    /// What the server sends until it has sent `end`, without waiting for the connection to close.
     async fn read_until(stream: &mut TcpStream, end: &[u8]) -> Vec<u8> {
         let mut answer = Vec::new();
-        while !answer.ends_with(end) {
+        while !answer.windows(end.len()).any(|w| w == end) {
             let mut chunk = [0; 1024];
             let read = tokio::time::timeout(Duration::from_secs(1), stream.read(&mut chunk))
                 .await
@@ -316,6 +336,8 @@ mod tests {
         prompt.write_all(REQUEST).await.unwrap();
         assert_answered_ok(&mut prompt).await;
 
+        // Past the wait for a request, and then past the wait for an HTTP/2 client to answer its GOAWAY.
+        tokio::time::advance(Duration::from_secs(11)).await;
         tokio::time::advance(Duration::from_secs(11)).await;
         for (prefix, stream) in prefixes.iter().zip(&mut slow) {
             println!("prefix: {:?}", String::from_utf8_lossy(prefix));
@@ -359,22 +381,29 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_response_still_streaming_keeps_its_connection_open() {
-        let addr = start(limits(1)).await;
-        let mut stream = TcpStream::connect(addr).await.unwrap();
-        stream
-            .write_all(b"GET /stream HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-            .await
-            .unwrap();
-        read_until(&mut stream, b"first\r\n").await;
+    async fn a_response_still_being_sent_is_sent_whole() {
+        // Each row: the path, what the client reads before it stops reading, for how long, and how the whole response
+        // ends. `/stream`'s body is still being produced past the idle limit; `/large`'s has been taken by hyper whole
+        // but is still being written to a client that isn't reading.
+        let rows: [(&str, &[u8], Duration, &[u8]); 2] = [
+            ("/stream", b"first\r\n", STREAM_PAUSE, b"last\r\n0\r\n\r\n"),
+            ("/large", b"\r\n\r\n", Duration::from_secs(11), b"xxend"),
+        ];
+        for (path, read_first, pause, end) in rows {
+            let addr = start(limits(1)).await;
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            let request = format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let first = read_until(&mut stream, read_first).await;
 
-        tokio::time::advance(Duration::from_secs(11)).await;
-        tokio::time::advance(STREAM_PAUSE - Duration::from_secs(11)).await;
-        let rest = read_to_close(&mut stream).await.unwrap();
-        assert!(
-            rest.ends_with(b"last\r\n0\r\n\r\n"),
-            "{}",
-            String::from_utf8_lossy(&rest)
-        );
+            tokio::time::advance(pause).await;
+            let rest = read_to_close(&mut stream).await.unwrap();
+            let sent = first.len() + rest.len();
+            assert!(
+                rest.ends_with(end),
+                "{path}: {sent} bytes, ending {:?}",
+                String::from_utf8_lossy(&rest[rest.len().saturating_sub(16)..])
+            );
+        }
     }
 }
