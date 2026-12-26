@@ -136,6 +136,9 @@ pub struct AppState {
     /// one at a time, while different crates publish in parallel.
     pub crate_locks: moka::future::Cache<(u64, String), Arc<tokio::sync::Mutex<()>>>,
     pub search: search::Search,
+    /// What the set-up checklist read from GitHub: it bounds the checklist's GitHub reads per organisation, however
+    /// many members view it.
+    pub(crate) setup_views: account::SetupViews,
     /// GitHub webhook deliveries already handled (SPEC §7).
     pub webhook_deliveries: moka::future::Cache<String, ()>,
     /// GitHub webhook deliveries refused since the server started, for `/api/status`.
@@ -196,6 +199,7 @@ impl AppState {
                 .time_to_idle(Duration::from_secs(30 * 60))
                 .build(),
             search: search::Search::default(),
+            setup_views: account::SetupViews::default(),
             webhook_deliveries: webhooks::deliveries(),
             webhook_refusals: webhooks::Refusals::default(),
             sealer,

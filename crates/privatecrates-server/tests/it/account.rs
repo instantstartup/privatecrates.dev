@@ -546,6 +546,7 @@ async fn onboarding_checklist() {
     // Once the reader App is installed it can see the new repository: the step is done, the immutable releases step
     // links to its settings, and the storage App's install link pre-selects it.
     h.fake.install_app(&globex, READER_APP_ID);
+    h.account_webhook(&globex, "installation", "d-1").await;
     let doc = onboarding().await;
     assert_eq!(
         statuses(&doc),
@@ -571,6 +572,7 @@ async fn onboarding_checklist() {
         )
     );
     h.fake.install_app(&globex, STORAGE_APP_ID);
+    h.account_webhook(&globex, "installation", "d-2").await;
     let doc = onboarding().await;
     assert_eq!(
         statuses(&doc),
@@ -584,6 +586,7 @@ async fn onboarding_checklist() {
     // Someone who is not an admin can read the storage repository: the admin is warned, and nothing is held back.
     h.fake
         .add_user("carol", "ghu_", &[(globex.storage_repo, false)]);
+    h.account_webhook(&globex, "member", "d-3").await;
     let doc = onboarding().await;
     assert_eq!(
         statuses(&doc),
@@ -744,6 +747,8 @@ async fn onboarding_storage_app_sees_wrong_repositories() {
 
     h.fake
         .set_storage_selection(&globex, StorageSelection::AllRepositories);
+    h.account_webhook(&globex, "installation_repositories", "d-1")
+        .await;
     assert_eq!(
         storage_app().await,
         json!({
@@ -759,9 +764,142 @@ async fn onboarding_storage_app_sees_wrong_repositories() {
 
     h.fake
         .set_storage_selection(&globex, StorageSelection::StorageRepo);
+    h.account_webhook(&globex, "installation_repositories", "d-2")
+        .await;
     let step = storage_app().await;
     assert_eq!(step["status"], "done");
     assert_eq!(step.get("warning"), None);
+}
+
+/// The calls that read an account's set-up from GitHub: its Apps' installations and its repositories.
+fn setup_reads(h: &Harness) -> Vec<String> {
+    h.fake
+        .calls()
+        .into_iter()
+        .filter(|c| c.contains("/installation") || c.contains("/repos/"))
+        .collect()
+}
+
+/// `globex`, with both Apps installed on all of its repositories and no settings, and a signed-in admin of it.
+async fn globex_on_all_repositories(h: &Harness) -> (Org, String) {
+    let globex = h.fake.add_org_without_apps("globex");
+    h.fake.add_repo(&globex, "web");
+    h.fake.add_repo(&globex, "api");
+    h.fake.install_app(&globex, READER_APP_ID);
+    h.fake.install_app(&globex, STORAGE_APP_ID);
+    h.fake
+        .set_storage_selection(&globex, StorageSelection::AllRepositories);
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &globex, "admin");
+    let session = h.sign_in(&token).await;
+    (globex, session)
+}
+
+#[tokio::test]
+async fn checklist_views_share_one_read_of_github() {
+    let h = Harness::start().await;
+    let (globex, admin) = globex_on_all_repositories(&h).await;
+    let member_token = h.fake.add_user("bob", "ghu_", &[]);
+    h.fake.add_member(&member_token, &globex, "member");
+    let member = h.sign_in(&member_token).await;
+    h.fake.clear_calls();
+
+    let mut views = Vec::new();
+    let mut reads = Vec::new();
+    for session in [&admin, &admin, &member] {
+        let response = h.api_get("/api/orgs/globex/onboarding", session).await;
+        views.push(response.json::<Value>().await.unwrap());
+        reads.push(setup_reads(&h));
+    }
+    // Every repository's root is read, looking for one that looks like the storage repository.
+    assert!(
+        reads[0].iter().any(|c| c.contains("/repos/globex/web/")),
+        "{:?}",
+        reads[0]
+    );
+    assert_eq!(reads[2], reads[0], "one read of GitHub for every view");
+    assert_eq!(views[1], views[0]);
+    assert_eq!(views[2]["storage_readers"], Value::Null);
+    // A member is asked to fetch an admin for what is left to do.
+    let for_member: Vec<_> = statuses(&views[0])
+        .into_iter()
+        .map(|status| {
+            if status == "todo" {
+                "blocked".into()
+            } else {
+                status
+            }
+        })
+        .collect();
+    assert_eq!(statuses(&views[2]), for_member);
+}
+
+#[tokio::test]
+async fn a_webhook_about_the_account_reads_github_again() {
+    let h = Harness::start().await;
+    let (globex, session) = globex_on_all_repositories(&h).await;
+    let storage_app = || async {
+        let doc: Value = h
+            .api_get("/api/orgs/globex/onboarding", &session)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(doc["steps"][2]["id"], "storage_app");
+        doc["steps"][2]["status"].clone()
+    };
+    assert_eq!(storage_app().await, "todo");
+
+    // Until GitHub says the selection changed, the checklist answers what it read.
+    h.fake
+        .set_storage_selection(&globex, StorageSelection::StorageRepo);
+    assert_eq!(storage_app().await, "todo");
+    h.account_webhook(&globex, "installation_repositories", "d-1")
+        .await;
+    assert_eq!(storage_app().await, "done");
+}
+
+#[tokio::test]
+async fn a_webhook_during_a_read_of_github_reads_it_again() {
+    let h = Harness::start().await;
+    let (globex, session) = globex_on_all_repositories(&h).await;
+    let storage_app = || async {
+        let doc: Value = h
+            .api_get("/api/orgs/globex/onboarding", &session)
+            .await
+            .json()
+            .await
+            .unwrap();
+        doc["steps"][2]["status"].clone()
+    };
+    // The read that started before the change ends after its webhook.
+    let hold = h.fake.hold("/repos/globex/web/");
+    let change = async {
+        hold.until_held(1).await;
+        h.fake
+            .set_storage_selection(&globex, StorageSelection::StorageRepo);
+        h.account_webhook(&globex, "installation_repositories", "d-1")
+            .await;
+        hold.release();
+    };
+    let (before, ()) = tokio::join!(storage_app(), change);
+    assert_eq!(before, "todo");
+    assert_eq!(storage_app().await, "done");
+}
+
+#[tokio::test]
+async fn an_organization_webhook_reads_github_again() {
+    let h = Harness::start().await;
+    let (globex, session) = globex_on_all_repositories(&h).await;
+    let view = || h.api_get("/api/orgs/globex/onboarding", &session);
+    assert_eq!(view().await.status(), 200);
+    h.fake.clear_calls();
+    assert_eq!(view().await.status(), 200);
+    assert_eq!(setup_reads(&h), Vec::<String>::new());
+
+    h.account_webhook(&globex, "organization", "d-1").await;
+    assert_eq!(view().await.status(), 200);
+    assert_ne!(setup_reads(&h), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -1129,6 +1267,7 @@ async fn onboarding_names_settings_that_made_no_registry() {
     for served in [Some(globex.id), None] {
         if served.is_none() {
             h.fake.uninstall_app(&globex, STORAGE_APP_ID);
+            h.account_webhook(&globex, "installation", "d-1").await;
         }
         // Reloading changes nothing: each load says what to do.
         for _ in 0..2 {
@@ -1233,6 +1372,14 @@ async fn settings_naming_a_held_name_are_written_and_serve_nothing() {
         };
         h.fake.install_app(&org, READER_APP_ID);
         h.fake.install_app(&org, STORAGE_APP_ID);
+        // A view before the write, without the settings: the write's answer is read from GitHub again.
+        let before: Value = h
+            .api_get(&format!("/api/orgs/{}/onboarding", org.login), &session)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(before["steps"][4].get("warning"), None, "{slug}");
         let response = h
             .api_post(&format!("/api/orgs/{}/settings", org.login), &session)
             .body(json!({ "slug": slug, "accept_terms": TERMS_VERSION }).to_string())

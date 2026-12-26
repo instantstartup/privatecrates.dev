@@ -17,7 +17,6 @@ use axum::{
     routing::{get, post},
 };
 use bytes::Bytes;
-use futures_util::future::try_join_all;
 use privatecrates_common::{TERMS_VERSION, storage::INDEX_DIR};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -31,7 +30,7 @@ use crate::{
     error::{ApiError, CONTACT_EMAIL},
     github::{
         Account, AppKind, FileWrite, GitHubError, InstallationRepos, Membership, Organization,
-        Repo, TreeEntry, User,
+        Repo, User,
     },
     records::{self, Acceptance, Via},
     session::{self, Session, clear_session_cookie},
@@ -39,11 +38,14 @@ use crate::{
 };
 use privatecrates_common::settings::{is_reserved, parse_settings};
 
+mod setup_view;
 mod storage_access_step;
 mod storage_step;
 
+use setup_view::SetupView;
+pub(crate) use setup_view::SetupViews;
 use storage_access_step::{StorageReaders, storage_access_step};
-use storage_step::{Links, StorageApp, StorageSeen, lookalike, settings_checks, storage_app_step};
+use storage_step::{Links, StorageApp, storage_app_step};
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
@@ -321,33 +323,6 @@ async fn storage(state: &AppState, org: &str, personal: bool) -> Result<Option<S
     }))
 }
 
-/// What the storage App sees: when it is not the storage repository alone, which repository looks like it.
-async fn storage_seen(
-    state: &AppState,
-    installation_id: u64,
-    token: &str,
-    listing: InstallationRepos,
-) -> Result<StorageSeen, ApiError> {
-    let mut seen = StorageSeen {
-        installation_id,
-        listing,
-        lookalike: None,
-    };
-    if !seen.ready() {
-        let checks = settings_checks(&seen.listing.repos);
-        let found =
-            try_join_all(checks.iter().map(|repo| settings_entry(state, token, repo))).await?;
-        let with_settings: Vec<u64> = checks
-            .iter()
-            .zip(found)
-            .filter_map(|(repo, found)| found.map(|_| repo.id))
-            .collect();
-        seen.lookalike =
-            lookalike(&seen.listing.repos, |repo| with_settings.contains(&repo.id)).cloned();
-    }
-    Ok(seen)
-}
-
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 enum Status {
@@ -405,41 +380,6 @@ impl Step {
             ..self
         }
     }
-}
-
-/// A repository's settings file, when it holds one at its root. It reads the root alone: the repository may be any of
-/// the organisation's, however large.
-async fn settings_entry(
-    state: &AppState,
-    token: &str,
-    repo: &Repo,
-) -> Result<Option<TreeEntry>, ApiError> {
-    let root = match state
-        .gh
-        .root_entries(token, &repo.full_name, &repo.default_branch)
-        .await
-    {
-        Ok(root) => root,
-        Err(GitHubError::NotFound) => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(root
-        .into_iter()
-        .find(|e| e.path == SETTINGS_PATH && e.kind == "blob"))
-}
-
-/// The content of a repository's settings file, when it holds one at its root.
-async fn settings_file(
-    state: &AppState,
-    token: &str,
-    repo: &Repo,
-) -> Result<Option<Bytes>, ApiError> {
-    let Some(entry) = settings_entry(state, token, repo).await? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        state.gh.blob(token, &repo.full_name, &entry.sha).await?,
-    ))
 }
 
 /// Why an existing settings file in `repo` made no registry, for the administrator who must change it. Read after a
@@ -562,85 +502,31 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let github = config.github_web.as_str().trim_end_matches('/');
     let admin = membership.is_admin();
     let mut tenant = state.tenants.by_org(org.id)?;
-    let (reader, storage_app, existing_settings, suggested_repo, storage_readers) = match &tenant {
-        Some(tenant) => {
-            let readers = if admin {
-                StorageReaders::read(
-                    &state.gh,
-                    tenant.storage_token(&state.gh).await,
-                    &tenant.storage_repo,
-                )
-                .await
-            } else {
-                StorageReaders::NotAdmin
-            };
-            (true, StorageApp::Registered, None, None, readers)
-        }
-        None => {
-            let reader = state
-                .gh
-                .account_installation(AppKind::Reader, &org.login, membership.personal)
-                .await?;
-            let storage = storage(state, &org.login, membership.personal).await?;
-            let storage = match storage {
-                Some(Storage {
-                    installation,
-                    token,
-                    listing,
-                }) => Some((
-                    storage_seen(state, installation, &token, listing).await?,
-                    token,
-                )),
-                None => None,
-            };
-            // The storage repository, once the step is ready; until then nothing is read from any repository as if it
-            // were that one.
-            let ready = storage
-                .as_ref()
-                .and_then(|(seen, token)| Some((token, seen.repo()?)));
-            let settings = match ready {
-                Some((token, repo)) => settings_file(state, token, repo)
-                    .await?
-                    .map(|content| (repo.full_name.clone(), content)),
-                None => None,
-            };
-            // Until the storage App is installed, look for the repository the pre-filled link creates: the reader
-            // App can see it, so the checklist moves on by itself and the install link can pre-select it.
-            let suggested_repo = match (&reader, &storage) {
-                (Some(installation), None) => {
-                    let token = state
-                        .gh
-                        .installation_token(AppKind::Reader, installation.id)
-                        .await?;
-                    state
-                        .gh
-                        .repository(&token, &format!("{}/{STORAGE_REPO_NAME}", org.login))
-                        .await?
-                }
-                _ => None,
-            };
-            let readers = match ready {
-                _ if !admin => StorageReaders::NotAdmin,
-                Some((token, repo)) => {
-                    StorageReaders::read(&state.gh, Ok(token.clone()), &repo.full_name).await
-                }
-                None => StorageReaders::Unknown,
-            };
-            let storage_app = match storage {
-                Some((seen, _)) => StorageApp::Installed(seen),
-                None => StorageApp::NotInstalled,
-            };
-            (
-                reader.is_some(),
-                storage_app,
-                settings,
-                suggested_repo,
-                readers,
-            )
-        }
+    let (view, fresh) = state
+        .setup_views
+        .get(
+            org.id,
+            tenant.is_some(),
+            setup_view::read(state, org, membership.personal, tenant.as_deref()),
+        )
+        .await?;
+    let SetupView {
+        reader,
+        storage_app,
+        existing_settings,
+        suggested_repo,
+        storage_readers,
+    } = &*view;
+    let reader = *reader;
+    // Only an admin is told who can read the storage repository.
+    let storage_readers = if admin {
+        storage_readers
+    } else {
+        &StorageReaders::NotAdmin
     };
-    // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook).
-    if tenant.is_none() && reader && existing_settings.is_some() {
+    // Both Apps are installed and the settings exist, but we have not noticed yet (a missed webhook). Asked once per
+    // read of GitHub: settings that make no registry stay as they are until GitHub is read again.
+    if fresh && tenant.is_none() && reader && existing_settings.is_some() {
         state.discover_for(Scope::org(org.id)).await?;
         tenant = state.tenants.by_org(org.id)?;
     }
@@ -649,7 +535,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     let published = tenant.as_ref().is_some_and(|t| t.has_path(INDEX_DIR));
     let settings_problem = match existing_settings {
         Some((repo, content)) if tenant.is_none() && reader && storage_app.ready() => {
-            Some(settings_problem(&repo, &content))
+            Some(settings_problem(repo, content))
         }
         _ => None,
     };
@@ -666,12 +552,12 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             personal: membership.personal,
             admin,
             reader,
-            storage_app: &storage_app,
+            storage_app,
             suggested: suggested_repo.as_ref(),
             registered: tenant.as_ref().map(|t| t.storage_repo.as_str()),
             published,
             settings_problem,
-            storage_readers: &storage_readers,
+            storage_readers,
         },
         plan_step(
             state,
@@ -1065,6 +951,7 @@ async fn settings(
     }
     log::info!(org_id = org.id, user_id = membership.user.id; "registry set up");
     state.discover_for(Scope::org(org.id)).await?;
+    state.setup_views.forget(org.id);
     // A trial runs against a registry: settings that made none leave it to `/trial` once corrected settings make one.
     if let (Some(email), Some(_)) = (&email, state.tenants.by_org(org.id)?) {
         start_trial_with_terms(&state, &membership, email).await;
@@ -1329,6 +1216,7 @@ async fn errors() -> Json<Vec<Value>> {
 
 #[cfg(test)]
 mod tests {
+    use super::storage_step::StorageSeen;
     use super::*;
     use crate::github::{Account, RepositorySelection};
 

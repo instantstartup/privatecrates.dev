@@ -481,9 +481,10 @@ permission, so the service cannot turn immutability off.
 Only the storage repository's admins should be able to read it. It holds every crate's files, so per-crate read
 limits (§6) hold only while the storage repository is readable by its admins alone: an outside collaborator, a team or
 the organisation's base permission that reads it reads every crate. GitHub grants that read, not the service, so the
-set-up checklist checks it: on each view by an admin, its `storage_access` step lists the repository's collaborators
+set-up checklist checks it: when the checklist reads GitHub, at most once every 30 seconds per organisation and again
+after a webhook about it, its `storage_access` step lists the repository's collaborators
 (`GET /repos/{owner}/{repo}/collaborators?affiliation=all`, with the storage App's token, which reads metadata) and
-warns while any account that is not an admin can read it, naming the fix (no access there, and a base permission of
+warns admins while any account that is not an admin can read it, naming the fix (no access there, and a base permission of
 No permission). The warning holds nothing back: the registry keeps serving.
 
 Only its admins should be able to write to it as well: an index file changed by anything but the registry, or set

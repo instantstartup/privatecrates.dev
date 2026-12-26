@@ -151,6 +151,7 @@ async fn an_admin_sets_up_a_registry() {
     // Bearer requests need no CSRF headers, and the JSON has the onboarding document's shape.
     h.fake.install_app(&globex, READER_APP_ID);
     h.fake.install_app(&globex, STORAGE_APP_ID);
+    h.account_webhook(&globex, "installation", "d-1").await;
     gh_sees(config.path(), true, true);
     let output = cli(config.path(), &with_domain(&["setup", "globex", "--json"])).await;
     let setup = json(&output);
