@@ -404,15 +404,30 @@ async fn a_storage_repository_follows_a_rename_and_keeps_its_id() {
         repo_id,
         full_name: name.to_owned(),
     };
-    // (repository recorded, the row after)
-    for ((repo_id, name), after) in [
-        ((repo, "a/x"), stored(repo, "a/x")),
-        ((repo, "a/y"), stored(repo, "a/y")),
-        ((other, "a/z"), stored(repo, "a/y")),
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL is set for these tests");
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    // The transaction that last wrote the row: a row an upsert leaves alone keeps it.
+    let writer = || async {
+        sqlx::query_scalar::<_, String>(
+            "select xmin::text from storage_repositories where org_id = $1",
+        )
+        .bind(i64::try_from(org).unwrap())
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    };
+    // (repository recorded, the row after, whether the row was written)
+    for ((repo_id, name), after, written) in [
+        ((repo, "a/x"), stored(repo, "a/x"), true),
+        ((repo, "a/y"), stored(repo, "a/y"), true),
+        ((repo, "a/y"), stored(repo, "a/y"), false),
+        ((other, "a/z"), stored(repo, "a/y"), false),
     ] {
+        let before = writer().await;
         db.record_storage_repository(org, repo_id, name)
             .await
             .unwrap();
+        assert_eq!(writer().await != before, written, "{repo_id} {name}");
         assert_eq!(
             db.storage_repository(org).await.unwrap(),
             Some(after.clone())
