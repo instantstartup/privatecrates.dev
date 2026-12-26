@@ -380,6 +380,37 @@ mod tests {
         assert_answered_ok(&mut next).await;
     }
 
+    /// HTTP/2 needs this test of its own: hyper has no timer for an HTTP/2 connection with no stream open, so only
+    /// the idle limit closes it, where an idle HTTP/1 connection is also closed by hyper's header timer.
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_http2_connection_is_closed_and_frees_its_place() {
+        let addr = start(limits(1)).await;
+        let io = TokioIo::new(TcpStream::connect(addr).await.unwrap());
+        let (mut sender, connection) =
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+                .await
+                .unwrap();
+        let connection = tokio::spawn(connection);
+        for _ in 0..3 {
+            let request = Request::get("http://x/").body(Body::empty()).unwrap();
+            let response = sender.send_request(request).await.unwrap();
+            assert_eq!(response.status(), 200);
+            let body = axum::body::to_bytes(Body::new(response.into_body()), usize::MAX);
+            assert_eq!(body.await.unwrap(), "ok");
+            tokio::time::advance(Duration::from_secs(9)).await;
+        }
+        tokio::time::advance(Duration::from_secs(2)).await;
+        tokio::time::timeout(Duration::from_secs(1), connection)
+            .await
+            .expect("the server kept the connection open")
+            .unwrap()
+            .unwrap();
+
+        let mut next = TcpStream::connect(addr).await.unwrap();
+        next.write_all(REQUEST).await.unwrap();
+        assert_answered_ok(&mut next).await;
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_response_still_being_sent_is_sent_whole() {
         // Each row: the path, what the client reads before it stops reading, for how long, and how the whole response

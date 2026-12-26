@@ -63,6 +63,7 @@ unsafe_code = "forbid"
 all = { level = "deny", priority = -1 }
 
 [dev-dependencies]
+hyper = { version = "1.11.1", features = ["client", "http2"] }
 privatecrates-testkit = { path = "../privatecrates-testkit" }
 tempfile = "3.27.0"
 tokio = { version = "1.53.3", features = ["test-util"] }
