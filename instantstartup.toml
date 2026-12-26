@@ -62,6 +62,23 @@ run = ["actionlint", "-shellcheck=", "-pyflakes="]
 builds = "nothing"
 when_changed = [".github", "mise.toml", "instantstartup.toml"]
 
+# Every server module uses the server or is listed, as CI's server job checks; the fixture test checks the check.
+[[keel.steps.gate]]
+run = ["sh", "scripts/check-server-modules-test.sh"]
+builds = "nothing"
+when_changed = [
+  "crates/privatecrates-server/src", "scripts/check-server-modules.sh", "scripts/check-server-modules-test.sh",
+  "scripts/server-standalone-modules.txt", "instantstartup.toml",
+]
+
+[[keel.steps.gate]]
+run = ["sh", "scripts/check-server-modules.sh"]
+builds = "nothing"
+when_changed = [
+  "crates/privatecrates-server/src", "scripts/check-server-modules.sh", "scripts/check-server-modules-test.sh",
+  "scripts/server-standalone-modules.txt", "instantstartup.toml",
+]
+
 # A check writes the lock its manifests need and hands it back to be committed.
 [[keel.steps.check]]
 run = ["cargo", "tree", "--workspace", "--depth", "0", "-q"]
@@ -133,6 +150,23 @@ when_changed = ["status", "scripts/pnpm.sh", "mise.toml"]
 run = ["actionlint", "-shellcheck=", "-pyflakes="]
 builds = "nothing"
 when_changed = [".github", "mise.toml", "instantstartup.toml"]
+
+# As the gate's server-module steps.
+[[keel.steps.check]]
+run = ["sh", "scripts/check-server-modules-test.sh"]
+builds = "nothing"
+when_changed = [
+  "crates/privatecrates-server/src", "scripts/check-server-modules.sh", "scripts/check-server-modules-test.sh",
+  "scripts/server-standalone-modules.txt", "instantstartup.toml",
+]
+
+[[keel.steps.check]]
+run = ["sh", "scripts/check-server-modules.sh"]
+builds = "nothing"
+when_changed = [
+  "crates/privatecrates-server/src", "scripts/check-server-modules.sh", "scripts/check-server-modules-test.sh",
+  "scripts/server-standalone-modules.txt", "instantstartup.toml",
+]
 
 [[keel.steps.entry_check]]
 run = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
