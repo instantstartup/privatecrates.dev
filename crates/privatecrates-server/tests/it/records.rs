@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use privatecrates_server::records::{
     Acceptance, HolderChange, IndexBlob, IndexBlobSource, IndexHead, Lapse, Postgres, Records,
-    RecordsError, Via,
+    RecordsError, StoredRepo, Via,
 };
 use time::macros::datetime;
 
@@ -350,7 +350,7 @@ async fn history_judges_only_where_nothing_was_committed_or_vouched_for() {
 
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
-async fn a_freed_organisations_index_rows_go_with_it() {
+async fn a_freed_organisations_index_and_storage_rows_go_with_it() {
     let db = database();
     db.migrate().await.unwrap();
     let org = fresh_org_id();
@@ -360,6 +360,9 @@ async fn a_freed_organisations_index_rows_go_with_it() {
     // (organisation, storage repository)
     for (org_id, repo_id) in [(a, repo_a), (b, repo_b)] {
         db.record_committed(org_id, repo_id, "index/a", "s1")
+            .await
+            .unwrap();
+        db.record_storage_repository(org_id, repo_id, "acme/crates-store")
             .await
             .unwrap();
     }
@@ -385,5 +388,38 @@ async fn a_freed_organisations_index_rows_go_with_it() {
                 "{repo_id}"
             );
         }
+        assert_eq!(db.storage_repository(a).await.unwrap(), None);
+        assert!(db.storage_repository(b).await.unwrap().is_some());
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_storage_repository_follows_a_rename_and_keeps_its_id() {
+    let db = database();
+    db.migrate().await.unwrap();
+    let org = fresh_org_id();
+    let (repo, other) = (org + 100, org + 101);
+    let stored = |repo_id, name: &str| StoredRepo {
+        repo_id,
+        full_name: name.to_owned(),
+    };
+    // (repository recorded, the row after)
+    for ((repo_id, name), after) in [
+        ((repo, "a/x"), stored(repo, "a/x")),
+        ((repo, "a/y"), stored(repo, "a/y")),
+        ((other, "a/z"), stored(repo, "a/y")),
+    ] {
+        db.record_storage_repository(org, repo_id, name)
+            .await
+            .unwrap();
+        assert_eq!(
+            db.storage_repository(org).await.unwrap(),
+            Some(after.clone())
+        );
+        assert_eq!(
+            db.storage_repositories().await.unwrap().get(&org),
+            Some(&after)
+        );
     }
 }

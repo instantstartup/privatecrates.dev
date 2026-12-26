@@ -8,7 +8,7 @@ use privatecrates_server::{
     github::APP_CALL_CONCURRENCY,
     records::{
         Acceptance, Accepted, Holder, HolderChange, IndexBlobSource, IndexHead, Lapse, Memory,
-        Records, RecordsError,
+        Records, RecordsError, StoredRepo,
     },
     tenant::{DiscoveryError, NotDiscovered, Scope, Tenants},
 };
@@ -411,6 +411,18 @@ impl Records for Unreachable {
     }
 
     async fn record_lapse(&self, _: &Lapse, _: OffsetDateTime) -> Result<(), RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn storage_repository(&self, _: u64) -> Result<Option<StoredRepo>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn storage_repositories(&self) -> Result<HashMap<u64, StoredRepo>, RecordsError> {
+        Err(unreachable())
+    }
+
+    async fn record_storage_repository(&self, _: u64, _: u64, _: &str) -> Result<(), RecordsError> {
         Err(unreachable())
     }
 
