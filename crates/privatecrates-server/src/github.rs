@@ -95,6 +95,11 @@ pub enum GitHubError {
     #[error("unexpected response: {reason}")]
     #[diagnostic(code(github::unexpected))]
     Unexpected { reason: String },
+    /// A user token's list of an installation's repositories named a repository without the user's permissions on
+    /// it, which every read and push decision for that user rests on: the lookup fails rather than guess them.
+    #[error("GitHub's repository list carried no permissions")]
+    #[diagnostic(code(github::permissions_missing))]
+    PermissionsMissing,
     /// A download past the most we read of one: it is refused whole, never cut short.
     #[error("the download is larger than {max_bytes} bytes")]
     #[diagnostic(code(github::too_large))]
@@ -131,7 +136,7 @@ impl GitHubError {
     pub fn write_refused(&self) -> bool {
         match self {
             Self::Status { status, .. } => !status.is_server_error(),
-            Self::Http { .. } | Self::Unexpected { .. } => false,
+            Self::Http { .. } | Self::Unexpected { .. } | Self::PermissionsMissing => false,
             Self::Sso { .. }
             | Self::Unauthorized
             | Self::AppRefused { .. }

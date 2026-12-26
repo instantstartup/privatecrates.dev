@@ -896,6 +896,42 @@ async fn sso_errors_are_explained() {
 }
 
 #[tokio::test]
+async fn a_repository_list_without_permissions_is_refused() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    let first = Crate::new("story_engine", "0.1.0", "acme/story-engine");
+    h.publish_from_ci("acme/story-engine", repo, &first).await;
+    h.fake.write_file(
+        h.org.storage_repo,
+        "owners/story_engine.toml",
+        &format!(
+            "repository_id = {repo}\nrepository = \"acme/story-engine\"\npublish_workflows = [\"release.yml\"]\nallow_manual_publish = true\n"
+        ),
+    );
+    h.refresh().await;
+    let pusher = h.fake.add_user("alice", "ghu_", &[(repo, true)]);
+    let next = Crate::new("story_engine", "0.2.0", "acme/story-engine");
+
+    h.fake.omit_repository_permissions(true);
+    let read = h.get("/index/st/or/story_engine", Some(&pusher)).await;
+    assert_eq!(read.status(), 502);
+    assert_eq!(error_code(read).await, "github::request_failed");
+    let publish = h.publish(&next, &pusher).await;
+    assert_eq!(publish.status(), 502);
+    assert_eq!(error_code(publish).await, "github::request_failed");
+
+    // The refusal is not kept as the token's answer: once GitHub names permissions again, the same token works.
+    h.fake.omit_repository_permissions(false);
+    assert_eq!(
+        h.get("/index/st/or/story_engine", Some(&pusher))
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(h.publish(&next, &pusher).await.status(), 200);
+}
+
+#[tokio::test]
 async fn ci_reads_with_an_exchanged_token() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");

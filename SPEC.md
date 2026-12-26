@@ -1043,17 +1043,82 @@ None at present.
 
 ### To confirm in a test organisation before building on it
 
-These are believed true from GitHub's and Cargo's documentation, but the design depends on them:
-1. `GET /user/installations/{id}/repositories` returns each repository's `permissions` (including `push`) for a
-   user token from an App with only metadata read. The documentation says the user's access is included. If not,
-   push checks fall back to `GET /repos/{owner}/{repo}`.
-2. Enabling or disabling immutable releases needs repository administration, so an App with only contents write
-   cannot turn it off; and an App can publish a draft release with assets, after which the release reports
-   `immutable: true`.
-3. An Actions OIDC audience of the form `{base_url}/publish/{name}/{version}/{sha256}` is accepted (length and
-   characters).
-4. How long GitHub keeps retired OIDC signing keys in its published key set, which sets how promptly the verifier
-   must run (§10.3).
+Every GitHub behaviour below is believed true from GitHub's documentation, and the design depends on it. Each is
+exercised only against the fake GitHub in the tests (§13), which is written to match the belief. Each entry gives the
+belief, its status, how a test organisation confirms it, and what the code does if it is not so.
+
+1. **Installation repositories carry the user's permissions.** `GET /user/installations/{id}/repositories` returns
+   each repository's `permissions`, `push` and `admin` included, for a user token of the reader App, which has only
+   metadata read (§6.3).
+   - Status: unconfirmed.
+   - To confirm: sign in to the reader App as users with Read, Triage, Write, Maintain and Admin on one repository
+     each, and record the `permissions` the call returns for each.
+   - If not so: a listed repository without `permissions` fails the user's whole lookup with
+     `github::permissions_missing`, answered as a 502 (`github::request_failed`) and never cached, so every read,
+     yank and publish by that token is refused until GitHub's answer carries them again. A `permissions` object
+     without `push` or `admin` reads that one as false, so a missing `push` is no push.
+2. **Immutable releases hold against the storage App.** Turning immutable releases on or off needs repository
+   administration, so an App with only contents write cannot turn them off; an App can publish a draft release with
+   assets, after which the release reports `immutable: true`; and an immutable release's tag cannot be used again,
+   even once the release is deleted. Whether an App with contents write can delete an immutable release or its tag
+   is not known.
+   - Status: unconfirmed. The fake lets the storage App delete an immutable release, and keeps its tag reserved.
+   - To confirm: with the storage App's installation token on a test storage repository, publish a release, then try
+     to turn immutable releases off, delete the release, and delete its tag; record each answer.
+   - If not so: the index is written only after the published release reports `immutable: true` and its `.crate`
+     digest matches (§4.4), so a mutable release is never indexed. A release removed after publishing is reported by
+     the verifier as an error for that version (`its release is missing`), which fails its run (§10.3).
+3. **GitHub issues an Actions OIDC token for the publish audience.** The audience
+   `{base_url}/publish/{name}/{version}/{sha256}` is accepted at its longest. A base URL is `https://`, a registry
+   name of at most 63 characters (`slug_is_valid` in `privatecrates-common`) and `.privatecrates.dev`: 89
+   characters. With `/publish/`, a crate name of at most 64 characters (`MAX_LEN` in `privatecrates-common`'s
+   `name` module), the two `/` and a 64-character hex sha256, the audience is 228 characters plus the version's
+   length; the code caps a version's length nowhere but in `semver`'s parse, so `1.0.0` makes it 233. Its characters
+   are lower-case letters, digits, `:`, `/`, `.`, `-` and `_`, and a version's upper-case letters and `+`.
+   - Status: unconfirmed. The fake signs any audience.
+   - To confirm: in a test organisation's workflow, request tokens for a 228-character audience with versions of 5,
+     64 and 128 characters, one with a `+` build suffix, and record which are issued.
+   - If not so: the runner gets no token, the credential provider fails, and nothing is published.
+4. **Retired OIDC signing keys stay published for a while.** How long GitHub keeps a retired key in its published
+   key set sets how promptly the verifier must run (§10.3).
+   - Status: unconfirmed.
+   - To confirm: record the key IDs in `https://token.actions.githubusercontent.com/.well-known/jwks` daily, and how
+     long each stays after a new one appears.
+   - If not so: the verifier remembers every key it has seen in its state file, so a version it checked once still
+     checks after the key is retired. A version first checked after its key is gone is reported, not passed.
+5. **The storage App's Contents API commits are verified and authored by its bot.** A commit the storage App makes
+   through the Contents API is signed by GitHub, reported as verified, and its author is the App's bot account
+   (`{app-slug}[bot]`).
+   - Status: unconfirmed.
+   - To confirm: publish a version to a test storage repository and record the commit's `verification.verified` and
+     author login.
+   - If not so: the verifier reports every index commit as not made by the storage App, an error that fails its run.
+     It fails closed: a commit it cannot attribute is never passed.
+6. **Release assets carry a digest.** GitHub reports a `digest` for each release asset.
+   - Status: unconfirmed.
+   - To confirm: upload an asset to a draft release in a test repository and record its `digest`.
+   - If not so: a publish whose `.crate` has no digest is refused before the release is published (§4.4), and the
+     verifier hashes the downloaded `.crate` itself.
+7. **A reader App user token sees only the reader App's installations.** A `ghu_` token's `/user/installations`
+   lists only installations of the App that issued it.
+   - Status: unconfirmed.
+   - To confirm: in a test organisation with both Apps installed, list `/user/installations` with a reader App user
+     token, and call `/user/installations/{id}/repositories` with the storage App's installation ID.
+   - If not so: the server never lists a user's installations; it asks only for the tenant's reader installation by
+     its ID, so another App's installation never reaches an access decision.
+8. **`installation` and `installation_repositories` events reach each App without subscribing to them** (§7,
+   docs/deploy.md).
+   - Status: unconfirmed.
+   - To confirm: install, change the repositories of, and uninstall each App in a test organisation, and record
+     the deliveries each App's webhook receives.
+   - If not so: webhooks are an optimisation (§7). Cached access ends at its TTL (§8), and a new, changed or removed
+     installation is found by the next discovery, which runs on a timer.
+9. **Only GitHub.com's Actions OIDC issuer is accepted.** A deployment accepts tokens from one issuer,
+   `https://token.actions.githubusercontent.com` by default (`OIDC_ISSUER`). This is a limit, not a belief: runners
+   of GitHub Enterprise Server, or of an enterprise with its own issuer, cannot publish or exchange a token for
+   reading.
+   - Status: a limit of the design.
+   - To confirm: nothing; a token from any other issuer is refused.
 
 ### Resolved
 
