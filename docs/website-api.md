@@ -242,8 +242,9 @@ installed. `selection` is `all` or `selected`; `repositories` lists the first 10
 and `total` counts them all. `configure_url` is the installation's settings on GitHub, where every change is made.
 `flag` is always `null` for the reader App; for the storage App it is `null` when it reaches the storage repository
 alone, else `all_repositories`, `no_repository`, `several_repositories`, or `code_repository` when its one repository
-holds a `Cargo.toml` at its root, so looks like a crate's code. The server reads these at most once per organisation
-every 30 seconds.
+holds a `Cargo.toml` at its root, so looks like a crate's code. When GitHub can't list an installation's repositories,
+that App is `{ "error": "Could not list the repositories it can reach: …", "configure_url": … }` and the rest of the
+document loads as usual. The server reads these at most once per organisation every 30 seconds.
 
 Every App install `action_url` (`reader_app`, and `storage_app` when it installs) carries `state={login}`. GitHub hands
 `state` back to the App's setup URL, `/account`, which selects that organisation as it does `?org=` (`org` wins; a

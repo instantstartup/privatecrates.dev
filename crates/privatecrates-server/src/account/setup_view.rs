@@ -14,7 +14,7 @@ use futures_util::future::try_join_all;
 
 use super::{
     STORAGE_REPO_NAME, Storage,
-    installations::{CARGO_TOML, Installation, Installations},
+    installations::{CARGO_TOML, Installation, Installations, Reach},
     storage,
     storage_access_step::StorageReaders,
     storage_step::{StorageApp, StorageSeen, lookalike, settings_checks},
@@ -111,18 +111,18 @@ pub(super) async fn read(
         let storage_token = tenant.storage_token(&state.gh).await;
         let storage_readers =
             StorageReaders::read(&state.gh, storage_token.clone(), &tenant.storage_repo).await;
-        let mut storage = Installation::new(
-            tenant.storage_installation,
-            state
-                .gh
-                .installation_repositories_page(&storage_token?, 1)
-                .await?,
-        );
+        let page = match storage_token {
+            Ok(token) => state.gh.installation_repositories_page(&token, 1).await,
+            Err(e) => Err(e),
+        };
+        let mut storage = Installation::listed(tenant.storage_installation, page);
         // The registry keeps a copy of its storage repository's tree, so its root is not read from GitHub again. A
         // repository other than the registry's is one discovery has yet to load, so nothing is known of it.
-        storage.root_cargo_toml = storage_repo(&storage.listing)
-            .is_ok_and(|repo| repo.id == tenant.storage_repo_id)
-            && tenant.file_sha(CARGO_TOML).is_some();
+        if let Ok(reach) = &mut storage.reach {
+            reach.root_cargo_toml = storage_repo(&reach.listing)
+                .is_ok_and(|repo| repo.id == tenant.storage_repo_id)
+                && tenant.file_sha(CARGO_TOML).is_some();
+        }
         return Ok(SetupView {
             reader: true,
             storage_app: StorageApp::Registered,
@@ -130,7 +130,7 @@ pub(super) async fn read(
             suggested_repo: None,
             storage_readers,
             installations: Installations {
-                reader: Some(reader_installation(state, tenant.reader_installation).await?),
+                reader: Some(reader_installation(state, tenant.reader_installation).await),
                 storage: Some(storage),
             },
         });
@@ -140,7 +140,7 @@ pub(super) async fn read(
         .account_installation(AppKind::Reader, &org.login, personal)
         .await?;
     let reader_installed = match &reader {
-        Some(installation) => Some(reader_installation(state, installation.id).await?),
+        Some(installation) => Some(reader_installation(state, installation.id).await),
         None => None,
     };
     let storage = storage(state, &org.login, personal).await?;
@@ -155,32 +155,32 @@ pub(super) async fn read(
         )),
         None => None,
     };
-    let storage_installed = match &storage {
-        Some((seen, token)) => Some(Installation {
-            id: seen.installation_id,
-            listing: InstallationRepos {
-                selection: seen.listing.selection,
-                repos: seen.listing.repos.iter().take(PER_PAGE).cloned().collect(),
-            },
-            total: seen.listing.repos.len(),
-            root_cargo_toml: match seen.repo() {
-                Some(repo) => root_entry(state, token, repo, CARGO_TOML).await?.is_some(),
-                None => false,
-            },
-        }),
-        None => None,
-    };
     // The storage repository, once the step is ready; until then nothing is read from any repository as if it were
     // that one.
     let ready = storage
         .as_ref()
         .and_then(|(seen, token)| Some((token, seen.repo()?)));
+    let storage_root = match ready {
+        Some((token, repo)) => root(state, token, repo).await?,
+        None => Vec::new(),
+    };
     let existing_settings = match ready {
-        Some((token, repo)) => settings_file(state, token, repo)
+        Some((token, repo)) => settings_file(state, token, repo, &storage_root)
             .await?
             .map(|content| (repo.full_name.clone(), content)),
         None => None,
     };
+    let storage_installed = storage.as_ref().map(|(seen, _)| Installation {
+        id: seen.installation_id,
+        reach: Ok(Reach {
+            listing: InstallationRepos {
+                selection: seen.listing.selection,
+                repos: seen.listing.repos.iter().take(PER_PAGE).cloned().collect(),
+            },
+            total: seen.listing.repos.len(),
+            root_cargo_toml: root_file(&storage_root, CARGO_TOML).is_some(),
+        }),
+    });
     // Until the storage App is installed, look for the repository the pre-filled link creates: the reader App can see
     // it, so the checklist moves on by itself and the install link can pre-select it.
     let suggested_repo = match (&reader, &storage) {
@@ -219,11 +219,13 @@ pub(super) async fn read(
     })
 }
 
-/// The first page of the reader App's installation `id`'s repositories.
-async fn reader_installation(state: &AppState, id: u64) -> Result<Installation, ApiError> {
-    let token = state.gh.installation_token(AppKind::Reader, id).await?;
-    let page = state.gh.installation_repositories_page(&token, 1).await?;
-    Ok(Installation::new(id, page))
+/// The first page of the reader App's installation `id`'s repositories, or why it could not be read.
+async fn reader_installation(state: &AppState, id: u64) -> Installation {
+    let page = match state.gh.installation_token(AppKind::Reader, id).await {
+        Ok(token) => state.gh.installation_repositories_page(&token, 1).await,
+        Err(e) => Err(e),
+    };
+    Installation::listed(id, page)
 }
 
 /// What the storage App sees: when it is not the storage repository alone, which repository looks like it.
@@ -240,16 +242,12 @@ async fn storage_seen(
     };
     if !seen.ready() {
         let checks = settings_checks(&seen.listing.repos);
-        let found = try_join_all(
-            checks
-                .iter()
-                .map(|repo| root_entry(state, token, repo, SETTINGS_PATH)),
-        )
-        .await?;
+        let roots = try_join_all(checks.iter().map(|repo| root(state, token, repo))).await?;
         let with_settings: Vec<u64> = checks
             .iter()
-            .zip(found)
-            .filter_map(|(repo, found)| found.map(|_| repo.id))
+            .zip(roots)
+            .filter(|(_, root)| root_file(root, SETTINGS_PATH).is_some())
+            .map(|(repo, _)| repo.id)
             .collect();
         seen.lookalike =
             lookalike(&seen.listing.repos, |repo| with_settings.contains(&repo.id)).cloned();
@@ -257,35 +255,33 @@ async fn storage_seen(
     Ok(seen)
 }
 
-/// The file `name` at a repository's root, when it holds one. It reads the root alone: the repository may be any of
-/// the organisation's, however large.
-async fn root_entry(
-    state: &AppState,
-    token: &str,
-    repo: &Repo,
-    name: &str,
-) -> Result<Option<TreeEntry>, ApiError> {
-    let root = match state
+/// A repository's root entries, none when it is empty. It reads the root alone: the repository may be any of the
+/// organisation's, however large.
+async fn root(state: &AppState, token: &str, repo: &Repo) -> Result<Vec<TreeEntry>, ApiError> {
+    match state
         .gh
         .root_entries(token, &repo.full_name, &repo.default_branch)
         .await
     {
-        Ok(root) => root,
-        Err(GitHubError::NotFound) => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(root
-        .into_iter()
-        .find(|e| e.path == name && e.kind == "blob"))
+        Ok(root) => Ok(root),
+        Err(GitHubError::NotFound) => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
 }
 
-/// The content of a repository's settings file, when it holds one at its root.
+/// The file `name` among a repository's root entries.
+fn root_file<'a>(root: &'a [TreeEntry], name: &str) -> Option<&'a TreeEntry> {
+    root.iter().find(|e| e.path == name && e.kind == "blob")
+}
+
+/// The content of a repository's settings file, when `root`, its root entries, holds one.
 async fn settings_file(
     state: &AppState,
     token: &str,
     repo: &Repo,
+    root: &[TreeEntry],
 ) -> Result<Option<Bytes>, ApiError> {
-    let Some(entry) = root_entry(state, token, repo, SETTINGS_PATH).await? else {
+    let Some(entry) = root_file(root, SETTINGS_PATH) else {
         return Ok(None);
     };
     Ok(Some(

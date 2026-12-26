@@ -781,12 +781,9 @@ async fn onboarding_shows_admins_each_apps_repositories() {
     let installations = |session: String| {
         let h = &h;
         async move {
-            let doc: Value = h
-                .api_get("/api/orgs/acme/onboarding", &session)
-                .await
-                .json()
-                .await
-                .unwrap();
+            let response = h.api_get("/api/orgs/acme/onboarding", &session).await;
+            assert_eq!(response.status(), 200);
+            let doc: Value = response.json().await.unwrap();
             doc["installations"].clone()
         }
     };
@@ -822,9 +819,24 @@ async fn onboarding_shows_admins_each_apps_repositories() {
     h.state.discover().await.unwrap();
     h.account_webhook(&h.org, "installation_repositories", "d-1")
         .await;
-    let seen = installations(admin).await;
+    let seen = installations(admin.clone()).await;
     assert_eq!(seen["storage"]["flag"], "code_repository");
+    assert_eq!(installations(member.clone()).await, Value::Null);
+
+    // A listing GitHub fails leaves the rest of the checklist to load; only an admin is told.
+    h.fake
+        .fail_every("/installation/repositories", 502, &[], "bad gateway");
+    h.account_webhook(&h.org, "installation_repositories", "d-2")
+        .await;
     assert_eq!(installations(member).await, Value::Null);
+    let seen = installations(admin).await;
+    for app in ["reader", "storage"] {
+        assert!(seen[app]["error"].is_string(), "{app}: {seen}");
+    }
+    assert_eq!(
+        seen["storage"]["configure_url"],
+        configure(h.org.storage_installation)
+    );
 }
 
 /// The calls that read an account's set-up from GitHub: its Apps' installations and its repositories.

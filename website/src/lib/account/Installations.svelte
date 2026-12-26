@@ -1,11 +1,11 @@
 <!-- What each App's installation can reach, read-only: every change is made on GitHub. Admins only. -->
 <script lang="ts">
-	import type { AppInstallation, Installations } from '$lib/api';
+	import type { AppInstallation, Installations, UnlistedInstallation } from '$lib/api';
 	import { flagText, notListed, reachText } from './installations';
 
 	let { installations }: { installations: Installations } = $props();
 
-	const apps: { name: string; inst: AppInstallation | null }[] = $derived([
+	const apps: { name: string; inst: AppInstallation | UnlistedInstallation | null }[] = $derived([
 		{ name: 'Reader App', inst: installations.reader },
 		{ name: 'Storage App', inst: installations.storage }
 	]);
@@ -17,7 +17,12 @@
 	{#each apps as { name, inst } (name)}
 		<div class="app">
 			<h4>{name}</h4>
-			{#if inst}
+			{#if inst && 'error' in inst}
+				<p class="warning" role="alert">{inst.error}</p>
+				<p>
+					<a href={inst.configure_url} target="_blank" rel="noopener noreferrer">Configure on GitHub</a>
+				</p>
+			{:else if inst}
 				{#if inst.flag}
 					<p class="warning" role="alert">{flagText(inst.flag, inst.total)}</p>
 				{/if}

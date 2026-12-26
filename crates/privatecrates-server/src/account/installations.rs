@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 
 use super::storage_step::installation_settings_url;
 use crate::{
-    github::{InstallationRepos, InstallationReposPage, Organization, RepositorySelection},
+    github::{
+        GitHubError, InstallationRepos, InstallationReposPage, Organization, RepositorySelection,
+    },
+    log_chain::LogChain,
     tenant::{StorageSelectionError, storage_repo},
 };
 
@@ -15,9 +18,15 @@ use crate::{
 /// repository.
 pub(super) const CARGO_TOML: &str = "Cargo.toml";
 
-/// The first page of an App installation's repositories.
+/// An App's installation, and what it reaches or why that could not be read. A failed read leaves the rest of the
+/// checklist to load: only admins are shown it.
 pub(super) struct Installation {
     pub(super) id: u64,
+    pub(super) reach: Result<Reach, GitHubError>,
+}
+
+/// The first page of an App installation's repositories.
+pub(super) struct Reach {
     /// How the repositories were chosen, and at most one page of them.
     pub(super) listing: InstallationRepos,
     /// How many repositories it reaches in all.
@@ -27,15 +36,21 @@ pub(super) struct Installation {
 }
 
 impl Installation {
-    pub(super) fn new(id: u64, page: InstallationReposPage) -> Self {
+    /// Installation `id` with its first page of repositories, or the error reading it, which is logged here.
+    pub(super) fn listed(id: u64, page: Result<InstallationReposPage, GitHubError>) -> Self {
+        if let Err(e) = &page {
+            log::warn!(error:% = LogChain(e); "could not list an App installation's repositories");
+        }
         Self {
             id,
-            listing: InstallationRepos {
-                selection: page.selection,
-                repos: page.repos,
-            },
-            total: page.total,
-            root_cargo_toml: false,
+            reach: page.map(|page| Reach {
+                listing: InstallationRepos {
+                    selection: page.selection,
+                    repos: page.repos,
+                },
+                total: page.total,
+                root_cargo_toml: false,
+            }),
         }
     }
 }
@@ -58,30 +73,41 @@ pub(super) enum StorageFlag {
 }
 
 /// What is wrong with the storage App's installation, by the rule discovery takes its storage repository by.
-pub(super) fn storage_flag(inst: &Installation) -> Option<StorageFlag> {
-    match storage_repo(&inst.listing) {
+pub(super) fn storage_flag(reach: &Reach) -> Option<StorageFlag> {
+    match storage_repo(&reach.listing) {
         Err(StorageSelectionError::AllRepositories) => Some(StorageFlag::AllRepositories),
         Err(StorageSelectionError::Repositories { count: 0 }) => Some(StorageFlag::NoRepository),
         Err(StorageSelectionError::Repositories { .. }) => Some(StorageFlag::SeveralRepositories),
-        Ok(_) if inst.root_cargo_toml => Some(StorageFlag::CodeRepository),
+        Ok(_) if reach.root_cargo_toml => Some(StorageFlag::CodeRepository),
         Ok(_) => None,
     }
 }
 
-/// `{ "reader": <app>, "storage": <app> }`, each `null` when not installed (docs/website-api.md). `github` is GitHub's
-/// web root, without a trailing slash.
+/// `{ "reader": <app>, "storage": <app> }`, each `null` when not installed, and `{ "error", "configure_url" }` when
+/// its repositories could not be listed (docs/website-api.md). `github` is GitHub's web root, without a trailing slash.
 pub(super) fn installations_json(
     github: &str,
     org: &Organization,
     personal: bool,
     inst: &Installations,
 ) -> Value {
-    let app = |inst: &Installation, flag: Option<StorageFlag>| {
-        let (selection, repositories): (_, Vec<&str>) = match inst.listing.selection {
+    let app = |inst: &Installation, storage: bool| {
+        let configure_url = installation_settings_url(github, org, personal, inst.id);
+        let reach = match &inst.reach {
+            Ok(reach) => reach,
+            Err(e) => {
+                return json!({
+                    "error": format!("Could not list the repositories it can reach: {e}."),
+                    "configure_url": configure_url,
+                });
+            }
+        };
+        let (selection, repositories): (_, Vec<&str>) = match reach.listing.selection {
             RepositorySelection::All => ("all", Vec::new()),
             RepositorySelection::Selected => (
                 "selected",
-                inst.listing
+                reach
+                    .listing
                     .repos
                     .iter()
                     .map(|r| r.full_name.as_str())
@@ -91,14 +117,14 @@ pub(super) fn installations_json(
         json!({
             "selection": selection,
             "repositories": repositories,
-            "total": inst.total,
-            "configure_url": installation_settings_url(github, org, personal, inst.id),
-            "flag": flag,
+            "total": reach.total,
+            "configure_url": configure_url,
+            "flag": if storage { storage_flag(reach) } else { None },
         })
     };
     json!({
-        "reader": inst.reader.as_ref().map(|i| app(i, None)),
-        "storage": inst.storage.as_ref().map(|i| app(i, storage_flag(i))),
+        "reader": inst.reader.as_ref().map(|i| app(i, false)),
+        "storage": inst.storage.as_ref().map(|i| app(i, true)),
     })
 }
 
@@ -119,6 +145,13 @@ mod tests {
     }
 
     fn installation(selection: RepositorySelection, listed: u64, total: usize) -> Installation {
+        Installation {
+            id: 42,
+            reach: Ok(reach(selection, listed, total)),
+        }
+    }
+
+    fn reach(selection: RepositorySelection, listed: u64, total: usize) -> Reach {
         let repos = (0..listed)
             .map(|id| Repo {
                 id,
@@ -133,8 +166,7 @@ mod tests {
                 permissions: None,
             })
             .collect();
-        Installation {
-            id: 42,
+        Reach {
             listing: InstallationRepos { selection, repos },
             total,
             root_cargo_toml: false,
@@ -143,25 +175,22 @@ mod tests {
 
     #[test]
     fn storage_flag_follows_the_storage_repository_rule() {
-        let code = Installation {
+        let code = Reach {
             root_cargo_toml: true,
-            ..installation(Selected, 1, 1)
+            ..reach(Selected, 1, 1)
         };
         let cases = [
-            (installation(All, 1, 1), Some(StorageFlag::AllRepositories)),
+            (reach(All, 1, 1), Some(StorageFlag::AllRepositories)),
+            (reach(Selected, 0, 0), Some(StorageFlag::NoRepository)),
             (
-                installation(Selected, 0, 0),
-                Some(StorageFlag::NoRepository),
-            ),
-            (
-                installation(Selected, 2, 2),
+                reach(Selected, 2, 2),
                 Some(StorageFlag::SeveralRepositories),
             ),
             (code, Some(StorageFlag::CodeRepository)),
-            (installation(Selected, 1, 1), None),
+            (reach(Selected, 1, 1), None),
         ];
-        for (inst, flag) in cases {
-            assert_eq!(storage_flag(&inst), flag, "{:?}", inst.listing);
+        for (reach, flag) in cases {
+            assert_eq!(storage_flag(&reach), flag, "{:?}", reach.listing);
         }
     }
 

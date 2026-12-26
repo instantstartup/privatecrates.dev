@@ -138,10 +138,16 @@ export interface AppInstallation {
 	flag: StorageFlag | null;
 }
 
+/** An installation whose repositories GitHub could not list. */
+export interface UnlistedInstallation {
+	error: string;
+	configure_url: string;
+}
+
 /** Each App's installation, `null` where it is not installed. */
 export interface Installations {
-	reader: AppInstallation | null;
-	storage: AppInstallation | null;
+	reader: AppInstallation | UnlistedInstallation | null;
+	storage: AppInstallation | UnlistedInstallation | null;
 }
 
 export interface Verifier {
