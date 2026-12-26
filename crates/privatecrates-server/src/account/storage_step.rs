@@ -117,18 +117,32 @@ pub(super) fn storage_app_step(
             only(),
         ),
     };
-    let id = seen.installation_id;
-    let settings = if personal {
+    Step::new("storage_app", false, detail)
+        .warning(warning)
+        .action(installation_settings_url(
+            github,
+            org,
+            personal,
+            seen.installation_id,
+        ))
+}
+
+/// GitHub's settings page of an App's installation `id` on an organisation or personal account, where its admin
+/// chooses the repositories it can reach. `github` is GitHub's web root, without a trailing slash.
+pub(super) fn installation_settings_url(
+    github: &str,
+    org: &Organization,
+    personal: bool,
+    id: u64,
+) -> String {
+    if personal {
         format!("{github}/settings/installations/{id}")
     } else {
         format!(
             "{github}/organizations/{}/settings/installations/{id}",
             org.login
         )
-    };
-    Step::new("storage_app", false, detail)
-        .warning(warning)
-        .action(settings)
+    }
 }
 
 fn named_storage(repo: &Repo) -> bool {
