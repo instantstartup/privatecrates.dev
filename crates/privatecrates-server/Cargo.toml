@@ -28,6 +28,8 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 hex = "0.4.3"
 hmac = "0.13.0"
 http = "1.5.0"
+hyper = "1.11.1"
+hyper-util = { version = "0.1.21", features = ["http1", "http2", "server-auto", "service", "tokio"] }
 jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"] }
 log = { version = "0.4.34", features = ["kv"] }
 miette = "7"
@@ -61,6 +63,7 @@ unsafe_code = "forbid"
 all = { level = "deny", priority = -1 }
 
 [dev-dependencies]
+hyper = { version = "1.11.1", features = ["client", "http2"] }
 privatecrates-testkit = { path = "../privatecrates-testkit" }
 tempfile = "3.27.0"
 tokio = { version = "1.53.3", features = ["test-util"] }

@@ -190,7 +190,11 @@ impl Harness {
         let state = Arc::new(AppState::new(config).await.unwrap());
         spawn_discovery(state.clone());
         let app = router(state.clone());
-        tokio::spawn(async move { axum::serve(listener, app).await });
+        tokio::spawn(privatecrates_server::serve::serve(
+            listener,
+            app,
+            privatecrates_server::serve::Limits::DEFAULT,
+        ));
         let local = SocketAddr::from(([127, 0, 0, 1], port));
         let client = reqwest::Client::builder()
             .resolve("localhost", local)

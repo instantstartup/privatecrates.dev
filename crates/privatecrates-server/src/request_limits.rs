@@ -34,7 +34,7 @@ use crate::{
 /// Requests in flight at once; past this, more are answered 503 with `Retry-After` rather than queued. A request
 /// holds at most its body in memory: axum's 2 MiB on most routes, and up to the publish body limit only on a publish,
 /// whose body is read after its publisher's credential is checked.
-const MAX_CONCURRENT_REQUESTS: usize = 1024;
+pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 1024;
 // Four registries at their share still leave the server's limit to the rest.
 const _: () = assert!(MAX_PER_REGISTRY * 4 <= MAX_CONCURRENT_REQUESTS);
 // A share with requests in flight is touched by each as it starts, and none runs past the deadline, so it is never

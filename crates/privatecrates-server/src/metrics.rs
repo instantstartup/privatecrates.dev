@@ -269,7 +269,11 @@ mod tests {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await });
+        tokio::spawn(crate::serve::serve(
+            listener,
+            app,
+            crate::serve::Limits::DEFAULT,
+        ));
         let client = reqwest::Client::new();
         let metrics = Metrics::default();
         for status in [200, 404, 422, 403, 429, 502] {
