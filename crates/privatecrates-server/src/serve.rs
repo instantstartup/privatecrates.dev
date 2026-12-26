@@ -287,25 +287,29 @@ mod tests {
         answer
     }
 
-    /// Everything the server sends until it closes the connection. On the paused clock the wait for that is a
-    /// second, well short of any header timeout the tests set.
-    async fn read_to_close(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+    /// How long the server has to answer or close once nothing is left to wait for: well short of any header timeout
+    /// the tests set.
+    const PROMPTLY: Duration = Duration::from_secs(1);
+
+    /// Everything the server sends until it closes the connection, which it must do `within` that much of the paused
+    /// clock.
+    async fn read_to_close(stream: &mut TcpStream, within: Duration) -> io::Result<Vec<u8>> {
         let mut answer = Vec::new();
-        tokio::time::timeout(Duration::from_secs(1), stream.read_to_end(&mut answer))
+        tokio::time::timeout(within, stream.read_to_end(&mut answer))
             .await
             .expect("the server neither answered nor closed the connection")?;
         Ok(answer)
     }
 
     async fn assert_answered_ok(stream: &mut TcpStream) {
-        let answer = String::from_utf8(read_to_close(stream).await.unwrap()).unwrap();
+        let answer = String::from_utf8(read_to_close(stream, PROMPTLY).await.unwrap()).unwrap();
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
         assert!(answer.ends_with("\r\n\r\nok"), "{answer}");
     }
 
     /// The connection is closed with no HTTP response; an HTTP/2 server's own settings frame may come first.
-    async fn assert_closed_unanswered(stream: &mut TcpStream) {
-        match read_to_close(stream).await {
+    async fn assert_closed_unanswered(stream: &mut TcpStream, within: Duration) {
+        match read_to_close(stream, within).await {
             Ok(answer) => assert!(
                 !answer.starts_with(b"HTTP/"),
                 "{}",
@@ -336,12 +340,12 @@ mod tests {
         prompt.write_all(REQUEST).await.unwrap();
         assert_answered_ok(&mut prompt).await;
 
-        // Past the wait for a request, and then past the wait for an HTTP/2 client to answer its GOAWAY.
-        tokio::time::advance(Duration::from_secs(11)).await;
         tokio::time::advance(Duration::from_secs(11)).await;
         for (prefix, stream) in prefixes.iter().zip(&mut slow) {
             println!("prefix: {:?}", String::from_utf8_lossy(prefix));
-            assert_closed_unanswered(stream).await;
+            // A connection past HTTP/2's whole preface is told with a GOAWAY, which this client never answers, so
+            // it is cut off only a timeout later.
+            assert_closed_unanswered(stream, Duration::from_secs(11)).await;
         }
     }
 
@@ -352,7 +356,7 @@ mod tests {
         held.write_all(HALF_HEADERS).await.unwrap();
         let mut refused = TcpStream::connect(addr).await.unwrap();
         refused.write_all(REQUEST).await.unwrap();
-        assert_closed_unanswered(&mut refused).await;
+        assert_closed_unanswered(&mut refused, PROMPTLY).await;
 
         // The held connection is still served, and once it ends its place is free again.
         held.write_all(REST_OF_HEADERS).await.unwrap();
@@ -373,7 +377,7 @@ mod tests {
             tokio::time::advance(Duration::from_secs(9)).await;
         }
         tokio::time::advance(Duration::from_secs(2)).await;
-        assert_closed_unanswered(&mut kept).await;
+        assert_closed_unanswered(&mut kept, PROMPTLY).await;
 
         let mut next = TcpStream::connect(addr).await.unwrap();
         next.write_all(REQUEST).await.unwrap();
@@ -392,6 +396,7 @@ mod tests {
                 .unwrap();
         let connection = tokio::spawn(connection);
         for _ in 0..3 {
+            sender.ready().await.unwrap();
             let request = Request::get("http://x/").body(Body::empty()).unwrap();
             let response = sender.send_request(request).await.unwrap();
             assert_eq!(response.status(), 200);
@@ -428,7 +433,7 @@ mod tests {
             let first = read_until(&mut stream, read_first).await;
 
             tokio::time::advance(pause).await;
-            let rest = read_to_close(&mut stream).await.unwrap();
+            let rest = read_to_close(&mut stream, PROMPTLY).await.unwrap();
             let sent = first.len() + rest.len();
             assert!(
                 rest.ends_with(end),
