@@ -108,7 +108,7 @@ manager: Railway is where they live, but it is not a backup.
 | Name | Generate with | Notes |
 |---|---|---|
 | `REGISTRY_TOKEN_SECRET` | `openssl rand -base64 48` | Signs read-only registry tokens (`pcr_…`). At least 32 bytes. Rotating it invalidates every outstanding `pcr_` token (CI re-exchanges within the hour). |
-| `SESSION_SECRET` | `openssl rand -base64 48` | Encrypts the `pc_session` cookie (AES-256-GCM): for local development, or in a deployment until `SESSION_KEY_WRAPPED` (§7) holds the key instead. Rotating it signs everyone out. |
+| `SESSION_SECRET` | `openssl rand -base64 48` | Encrypts the `__Host-pc_session` cookie (AES-256-GCM): for local development, or in a deployment until `SESSION_KEY_WRAPPED` (§7) holds the key instead. Rotating it signs everyone out. |
 | `WEBHOOK_SECRET` | `openssl rand -hex 32` | Verifies GitHub webhook deliveries. It takes one or more values separated by commas (no value may contain a comma) and accepts a delivery signed with any of them. Set **both** Apps of an environment to the same value (§4.3); §12 says how to rotate it using two values. |
 
 For example:
@@ -508,7 +508,7 @@ secrets must never be logged, committed or shared).
 | `BASE_DOMAIN` | no | `dev.privatecrates.dev` | `privatecrates.dev` | Apex host; tenants are `{slug}.BASE_DOMAIN`. |
 | `DATABASE_URL` | **yes** | `${{Postgres.DATABASE_URL}}` | `${{Postgres.DATABASE_URL}}` | §6.3. A Railway reference to the environment's Postgres; the durable records (SPEC §10.1). Required: the server refuses to start without it (except for local development over `http`). |
 | `REGISTRY_TOKEN_SECRET` | **yes** | generated | generated | §3. Signs `pcr_` tokens; ≥ 32 bytes. |
-| `SESSION_SECRET` | **yes** | generated, until `SESSION_KEY_WRAPPED` is set, then unset | generated, until `SESSION_KEY_WRAPPED` is set, then unset | §3. Encrypts the `pc_session` cookie. Set it or `SESSION_KEY_WRAPPED`, never both. |
+| `SESSION_SECRET` | **yes** | generated, until `SESSION_KEY_WRAPPED` is set, then unset | generated, until `SESSION_KEY_WRAPPED` is set, then unset | §3. Encrypts the `__Host-pc_session` cookie. Set it or `SESSION_KEY_WRAPPED`, never both. |
 | `SESSION_KEY_WRAPPED` | **yes** | wrapped key, once the KMS key exists | wrapped key, once the KMS key exists | In place of `SESSION_SECRET`: the base64 of a 32-byte key encrypted by `SESSION_KEY_KMS`; decrypted once at start, so a page view never calls KMS. A failed decrypt stops the start. |
 | `SESSION_KEY_KMS` | no | key name | key name | Required with `SESSION_KEY_WRAPPED`: the Cloud KMS symmetric key that decrypts it, `projects/…/locations/…/keyRings/…/cryptoKeys/…`. |
 | `WEBHOOK_SECRET` | **yes** | generated | generated | §3. GitHub webhook signatures; set on both Apps. |

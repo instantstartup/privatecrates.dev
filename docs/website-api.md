@@ -96,9 +96,11 @@ website nor the CLI fills it in on the admin's behalf.
 ## Session
 
 - Sign-in uses the **reader App's web flow** (needs `READER_APP_CLIENT_SECRET`). The resulting user access token is
-  kept only in an encrypted, `HttpOnly`, `Secure`, `SameSite=Lax` cookie `pc_session` (AES-256-GCM, with the
+  kept only in an encrypted, `HttpOnly`, `Secure`, `SameSite=Lax` cookie `__Host-pc_session` (AES-256-GCM, with the
   session key: `SESSION_SECRET` locally, or in a deployment the key Cloud KMS decrypts from `SESSION_KEY_WRAPPED` at
-  start), valid until the token expires (8 hours). Nothing is stored server-side.
+  start), valid until the token expires (8 hours) or the user signs out. Nothing is stored server-side. The
+  `__Host-` prefix makes browsers take the cookie only from this host, with `Secure`, `Path=/` and no `Domain`, so
+  no other host, a subdomain included, can set it; the sign-in cookie `__Host-pc_sign_in` is set the same way.
 - State-changing requests (`POST`) must send `Content-Type: application/json` and an `Origin` equal to the apex URL;
   otherwise 403. This is the CSRF protection.
 - **Bearer tokens, for tools and agents.** `/api/session` and `/api/orgs/{org}/…` also accept
@@ -130,10 +132,14 @@ Redirects to GitHub's authorisation page for the reader App, with a signed `stat
 a same-site path).
 
 ### `GET /auth/github/callback?code=…&state=…`
-Exchanges the code, sets `pc_session`, redirects to `return_to`.
+Exchanges the code, sets `__Host-pc_session`, redirects to `return_to`.
 
 ### `POST /auth/logout`
-Clears the cookie. `204`.
+Signs this browser out. With a session cookie, GitHub revokes the session's token (`DELETE
+/applications/{client_id}/token`), so a copy of the cookie stops working too; the user's other sessions and the
+credential provider's tokens keep working. Then clears the cookie. `204`. Signed out, or with an `Authorization`
+header, it only clears the cookie. When GitHub cannot be reached the error is answered and the cookie is kept, so the
+user can try again.
 
 ### `POST /auth/logout-everywhere`
 For a lost or stolen device. Revokes the reader App's grant for the signed-in user (`DELETE

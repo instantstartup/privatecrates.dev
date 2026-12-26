@@ -25,9 +25,11 @@ use crate::{
     sign_in_check::SecretState,
 };
 
-pub const SESSION_COOKIE: &str = "pc_session";
+/// The `__Host-` prefix makes browsers accept the cookie only from this host, `Secure`, with `Path=/` and no
+/// `Domain`, so no other host, a subdomain included, can set it. [`cookie`] writes every cookie that way.
+pub const SESSION_COOKIE: &str = "__Host-pc_session";
 /// Binds a sign-in to the browser that started it, so nobody can sign a victim in as themselves.
-const SIGN_IN_COOKIE: &str = "pc_sign_in";
+const SIGN_IN_COOKIE: &str = "__Host-pc_sign_in";
 const SIGN_IN_PATH: &str = "/auth/github";
 const SIGN_IN_TTL_SECS: u64 = 10 * 60;
 /// GitHub App user tokens expire after 8 hours; the session never outlives its token.
@@ -133,14 +135,19 @@ impl Session {
                 bearer: true,
             }));
         }
-        Ok(cookies(headers, SESSION_COOKIE).find_map(|value| {
-            let plaintext = state.sealer.open(SESSION_COOKIE, value)?;
+        Ok(Self::from_cookie(&state.sealer, headers))
+    }
+
+    /// The session the request's session cookie holds, ignoring any `Authorization` header. `None` without one.
+    fn from_cookie(sealer: &Sealer, headers: &HeaderMap) -> Option<Self> {
+        cookies(headers, SESSION_COOKIE).find_map(|value| {
+            let plaintext = sealer.open(SESSION_COOKIE, value)?;
             let cookie: SessionCookie = serde_json::from_slice(&plaintext).ok()?;
             (cookie.expires_at > now_secs()).then_some(Self {
                 token: cookie.token,
                 bearer: false,
             })
-        }))
+        })
     }
 }
 
@@ -170,15 +177,15 @@ fn cookies<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'
         })
 }
 
-fn cookie(name: &str, value: &str, path: &str, max_age: u64) -> HeaderValue {
+fn cookie(name: &str, value: &str, max_age: u64) -> HeaderValue {
     HeaderValue::from_str(&format!(
-        "{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax"
+        "{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax"
     ))
     .expect("cookie values are base64url or hex")
 }
 
 pub fn clear_session_cookie() -> HeaderValue {
-    cookie(SESSION_COOKIE, "", "/", 0)
+    cookie(SESSION_COOKIE, "", 0)
 }
 
 /// A path on the website, and nothing that a browser could read as another site (`//evil.example`,
@@ -236,7 +243,7 @@ pub async fn login(
             ),
             (
                 header::SET_COOKIE,
-                cookie(SIGN_IN_COOKIE, &nonce, SIGN_IN_PATH, SIGN_IN_TTL_SECS),
+                cookie(SIGN_IN_COOKIE, &nonce, SIGN_IN_TTL_SECS),
             ),
         ],
     )
@@ -305,21 +312,37 @@ pub async fn callback(
     );
     headers.append(
         header::SET_COOKIE,
-        cookie(SESSION_COOKIE, &sealed, "/", lifetime),
+        cookie(SESSION_COOKIE, &sealed, lifetime),
     );
-    headers.append(
-        header::SET_COOKIE,
-        cookie(SIGN_IN_COOKIE, "", SIGN_IN_PATH, 0),
-    );
+    headers.append(header::SET_COOKIE, cookie(SIGN_IN_COOKIE, "", 0));
     Ok(response)
 }
 
-pub async fn logout() -> Response {
-    (
+/// `POST /auth/logout`: ends this browser's session. GitHub revokes the session's token, so a copy of the cookie stops
+/// working too; the user's other sessions and tools keep theirs. A bearer token is the tool's own to end, so a request
+/// carrying one only clears the cookie. When GitHub cannot be asked, the error is answered and the cookie kept, so the
+/// user can try again.
+pub async fn logout(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    if !headers.contains_key(header::AUTHORIZATION)
+        && let Some(session) = Session::from_cookie(&state.sealer, &headers)
+    {
+        state
+            .gh
+            .revoke_token(
+                &state.config.reader_client_id,
+                &state.config.reader_client_secret,
+                &session.token,
+            )
+            .await?;
+    }
+    Ok((
         StatusCode::NO_CONTENT,
         [(header::SET_COOKIE, clear_session_cookie())],
     )
-        .into_response()
+        .into_response())
 }
 
 /// `POST /auth/logout-everywhere`: signs the user out of PrivateCrates on every device, for a lost or stolen laptop.
@@ -418,9 +441,12 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.append(
             header::COOKIE,
-            HeaderValue::from_static("a=1; pc_session=x"),
+            HeaderValue::from_static("a=1; __Host-pc_session=x; pc_session=z"),
         );
-        headers.append(header::COOKIE, HeaderValue::from_static("pc_session=y"));
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("__Host-pc_session=y"),
+        );
         assert_eq!(
             cookies(&headers, SESSION_COOKIE).collect::<Vec<_>>(),
             ["x", "y"]

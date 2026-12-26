@@ -1553,6 +1553,30 @@ async fn revoke_grant(
     StatusCode::NO_CONTENT.into_response()
 }
 
+/// `DELETE /applications/{client_id}/token`, with the App's client credentials: revokes `access_token` alone, when it
+/// was issued to that App. The user's other tokens and the refresh tokens keep working.
+async fn revoke_token(
+    State(fake): State<FakeGitHub>,
+    Path(client_id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if !reader_client_credentials(&client_id, &headers) {
+        return error(StatusCode::UNAUTHORIZED, "Bad credentials");
+    }
+    let mut w = fake.world();
+    let issued = body["access_token"].as_str().filter(|t| {
+        w.users
+            .get(*t)
+            .is_some_and(|u| u.app.as_deref() == Some(client_id.as_str()))
+    });
+    let Some(token) = issued.map(str::to_owned) else {
+        return error(StatusCode::NOT_FOUND, "Not Found");
+    };
+    w.users.remove(&token);
+    StatusCode::NO_CONTENT.into_response()
+}
+
 /// `POST /applications/{client_id}/token`, with the App's client credentials: answers the token when it was issued to
 /// that App, and 404 when it was not, or is not known.
 async fn check_token(
@@ -1962,7 +1986,10 @@ fn router(fake: FakeGitHub) -> Router {
         .route("/login/device/code", post(device_code))
         .route("/login/oauth/access_token", post(oauth_access_token))
         .route("/applications/{client_id}/grant", delete(revoke_grant))
-        .route("/applications/{client_id}/token", post(check_token))
+        .route(
+            "/applications/{client_id}/token",
+            post(check_token).delete(revoke_token),
+        )
         .merge(web_routes())
         .layer(axum::middleware::from_fn_with_state(
             fake.clone(),
