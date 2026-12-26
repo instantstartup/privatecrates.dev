@@ -132,8 +132,8 @@ pub struct AppState {
     /// Which index blobs may be served (SPEC §10.3).
     pub(crate) index_trust: index_trust::IndexTrust,
     pub publish_limiter: PublishLimiter,
-    /// One lock per crate, by storage repository and crate name: a crate's versions publish one at a time, while
-    /// different crates publish in parallel.
+    /// One lock per crate, by storage repository and crate name as Cargo compares names: a crate's versions publish
+    /// one at a time, while different crates publish in parallel.
     pub crate_locks: moka::future::Cache<(u64, String), Arc<tokio::sync::Mutex<()>>>,
     pub search: search::Search,
     /// GitHub webhook deliveries already handled (SPEC §7).
