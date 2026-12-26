@@ -56,6 +56,7 @@ The server's own view, with nothing about any customer:
 ```json
 {
   "version": "0.2.0",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
   "started_at": "2026-09-27T14:13:23Z",
   "github": {
     "window_seconds": 300,
@@ -72,6 +73,8 @@ The server's own view, with nothing about any customer:
 Counts from a sliding 5-minute window of GitHub (and Stripe) calls made by the server, classified by outcome
 (`ok`, `error`, `rate_limited`; 404s used as "not found" answers count as ok). No organisation names, no URLs, no
 tokens, and not the number of customers.
+
+`commit` is the commit the running image was built from, `null` in an image CI didn't build.
 
 `sign_in` says whether GitHub accepts the Reader App's client secret, which only the website's sign-in uses: the
 server exchanges a made-up code at start-up, every 15 minutes and on each sign-in, and GitHub's answer tells an

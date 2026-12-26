@@ -41,6 +41,7 @@ async fn the_status_shows_counts_and_nothing_about_customers() {
     assert_eq!(
         keys(&status),
         [
+            "commit",
             "github",
             "sign_in",
             "started_at",
@@ -54,6 +55,7 @@ async fn the_status_shows_counts_and_nothing_about_customers() {
         json!({ "refused_since_start": 0, "last_refused_at": null })
     );
     assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(status["commit"], Value::Null);
     assert!(status["started_at"].as_str().unwrap().ends_with('Z'));
 
     let github = &status["github"];
@@ -85,6 +87,27 @@ async fn the_status_shows_counts_and_nothing_about_customers() {
 
     // Registry hosts do not serve it.
     assert_eq!(h.get("/api/status", None).await.status(), 404);
+}
+
+/// An image CI built reports the commit it was built from.
+#[tokio::test]
+async fn the_status_reports_the_commit() {
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let (h, discovered) = Harness::start_prepared(|_, config| {
+        config.commit = Some(commit.into());
+    })
+    .await;
+    discovered.unwrap();
+    let status: Value = h
+        .client
+        .get(h.apex("/api/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["commit"], commit);
 }
 
 async fn sign_in_status(h: &Harness) -> Value {

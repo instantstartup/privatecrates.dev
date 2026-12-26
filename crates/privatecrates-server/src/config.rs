@@ -108,6 +108,9 @@ pub struct Config {
     /// How long a request waits for the discovery it asked for: [`DEMAND_WAIT`], a field only so that tests can
     /// shorten it.
     pub demand_wait: Duration,
+    /// The commit the running image was built from (`PRIVATECRATES_COMMIT`, set by CI's image build), for
+    /// `/api/status`; `None` in a build CI didn't make.
+    pub commit: Option<String>,
 }
 
 #[derive(Clone)]
@@ -227,6 +230,12 @@ pub enum ConfigError {
         instead: &'static str,
         base_domain: String,
     },
+    #[error(
+        "PRIVATECRATES_COMMIT must be a 40-character lowercase hex commit id, as `git rev-parse HEAD` prints; unset \
+         it in a build not made from a commit"
+    )]
+    #[diagnostic(code(config::not_a_commit))]
+    NotACommit,
 }
 
 impl Config {
@@ -338,6 +347,7 @@ impl Config {
             first_discovery_wait: FIRST_DISCOVERY_WAIT,
             discovery_interval: DISCOVERY_INTERVAL,
             demand_wait: DEMAND_WAIT,
+            commit: commit(optional("PRIVATECRATES_COMMIT"))?,
         })
     }
 
@@ -610,6 +620,16 @@ fn secrets(value: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// `PRIVATECRATES_COMMIT`'s value, if it is a full commit id.
+fn commit(value: Option<String>) -> Result<Option<String>, ConfigError> {
+    match value {
+        Some(v) if v.len() != 40 || !v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => {
+            Err(ConfigError::NotACommit)
+        }
+        v => Ok(v),
+    }
+}
+
 fn url_or(name: &'static str, default: &str) -> Result<Url, ConfigError> {
     parse(name, &optional(name).unwrap_or_else(|| default.into()))
 }
@@ -662,6 +682,26 @@ pub(crate) mod tests {
             first_discovery_wait: FIRST_DISCOVERY_WAIT,
             discovery_interval: DISCOVERY_INTERVAL,
             demand_wait: DEMAND_WAIT,
+            commit: None,
+        }
+    }
+
+    #[test]
+    fn a_commit_is_a_full_lowercase_commit_id() {
+        let id = "0123456789abcdef0123456789abcdef01234567";
+        for (value, read) in [
+            (None, Some(None)),
+            (Some(id), Some(Some(id))),
+            (Some("abc"), None),
+            (Some(&id[1..]), None),
+            (Some("0123456789ABCDEF0123456789ABCDEF01234567"), None),
+            (Some("0123456789abcdef0123456789abcdef0123456g"), None),
+        ] {
+            let result = commit(value.map(String::from));
+            match read {
+                Some(read) => assert_eq!(result.unwrap().as_deref(), read, "{value:?}"),
+                None => assert!(matches!(result, Err(ConfigError::NotACommit)), "{value:?}"),
+            }
         }
     }
 
