@@ -18,8 +18,10 @@ use semver::VersionReq;
 const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
 /// The most a small `.crate` may unpack to: reading this much takes milliseconds.
 const MIN_UNPACKED: u64 = 16 * 1024 * 1024;
-/// What the decompressor reads past the bound: the tar stream's end blocks, long-name and pax entries, which the
-/// entries' running total does not see. An archive whose declared sizes understate its data is cut there.
+/// How many times its upload a `.crate` may unpack to, between the two limits above.
+const UNPACK_FACTOR: u64 = 100;
+/// What the decompressor reads past the bound, for what the entries' running total does not count: the tar end blocks
+/// and the long-name and pax entries the tar reader consumes itself. An archive that reaches it is refused.
 const HEADER_ROOM: u64 = 1024 * 1024;
 const MAX_MANIFEST: u64 = 1024 * 1024;
 
@@ -35,7 +37,7 @@ pub enum CrateFileError {
     #[diagnostic(code(crate_file::entry_kind))]
     EntryKind { path: String, kind: String },
     #[error(
-        "the .crate file unpacks to more than {bound} bytes (100 times its compressed size, at least 16 MiB and at most 512 MiB); a .crate this compressible is refused"
+        "the .crate file unpacks to more than {bound} bytes, the most this registry reads for a .crate of its size; a .crate this compressible is refused"
     )]
     #[diagnostic(code(crate_file::too_large))]
     TooLarge { bound: u64 },
@@ -150,7 +152,7 @@ impl Manifest {
 /// times leaves a wide margin, and decompression per publish stays in proportion to what was uploaded.
 fn unpacked_bound(upload_len: usize) -> u64 {
     (upload_len as u64)
-        .saturating_mul(100)
+        .saturating_mul(UNPACK_FACTOR)
         .clamp(MIN_UNPACKED, MAX_UNPACKED)
 }
 
@@ -236,6 +238,11 @@ fn read(
                 vcs = Some(text);
             }
         }
+    }
+    // A decompressor that ran dry looks to the tar reader like the archive's end, so the entries after the cut were
+    // never checked.
+    if archive.into_inner().limit() == 0 {
+        return Err(CrateFileError::TooLarge { bound });
     }
     let manifest = manifest.ok_or(CrateFileError::NoManifest {
         path: manifest_path,
@@ -883,6 +890,35 @@ mod tests {
             check(&bytes, &named("story_engine", "0.2.0"), OWN),
             Err(CrateFileError::TooLarge { .. })
         ));
+    }
+
+    #[test]
+    fn refuses_a_crate_whose_uncounted_entries_reach_the_cut() {
+        // A long-name entry's data is not in the running total. Sized so that the decompressor's cut falls exactly
+        // on the symlink's header: Cargo.toml's header and data, the long name's header, the file's header.
+        let cut = (MIN_UNPACKED + HEADER_ROOM) as usize;
+        let name = format!("story_engine-0.2.0/{}", "a".repeat(cut - 4 * 512 - 19));
+        let bytes = build_with(&[
+            (
+                "story_engine-0.2.0/Cargo.toml",
+                tar::EntryType::Regular,
+                MANIFEST,
+            ),
+            ("././@LongLink", tar::EntryType::GNULongName, &name),
+            ("story_engine-0.2.0/x", tar::EntryType::Regular, ""),
+            (
+                "story_engine-0.2.0/link",
+                tar::EntryType::Symlink,
+                "Cargo.toml",
+            ),
+        ]);
+        assert_eq!(unpacked_bound(bytes.len()), MIN_UNPACKED);
+        assert_eq!(
+            check(&bytes, &named("story_engine", "0.2.0"), OWN),
+            Err(CrateFileError::TooLarge {
+                bound: MIN_UNPACKED
+            })
+        );
     }
 
     #[test]
