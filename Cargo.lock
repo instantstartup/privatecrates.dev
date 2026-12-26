@@ -1484,6 +1484,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "privatecrates-crate-file"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "privatecrates-common",
+ "semver",
+ "serde",
+ "serde_json",
+ "tar",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "privatecrates-testkit"
 version = "0.1.0"
 dependencies = [

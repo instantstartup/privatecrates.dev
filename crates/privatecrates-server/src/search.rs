@@ -21,6 +21,7 @@ use axum::{
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
 use privatecrates_common::index::IndexFile;
+use privatecrates_crate_file::{self as crate_file, Metadata};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -28,7 +29,6 @@ use tokio::time::Instant;
 use crate::{
     AppState,
     auth::{Caller, Resolver},
-    crate_file::{self, Metadata},
     error::ApiError,
     index_trust,
     routes::{self, TenantHost},

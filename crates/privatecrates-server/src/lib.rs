@@ -6,7 +6,6 @@ pub mod billing;
 mod capped_download;
 pub mod compliance;
 pub mod config;
-pub mod crate_file;
 pub mod crates_io;
 pub mod discovery;
 pub mod error;
