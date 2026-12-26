@@ -12,7 +12,7 @@
 // Run: node scripts/check-durable-records.js (`pnpm lint` runs it; it needs the whole repository checked out).
 
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join } from 'node:path';
 import { argv, exit } from 'node:process';
 import { fileURLToPath } from 'node:url';
 
@@ -180,10 +180,11 @@ export function outsideTrustBoundary(markdown) {
 
 /**
  * A Rust comment or string (group 1, kept), or a char literal or a lifetime's quote (code). Matching a char literal
- * whole keeps `'"'` from opening a string; a quote no char literal starts is a lifetime's.
+ * whole keeps `'"'` from opening a string; a quote no char literal starts is a lifetime's. A byte string's `b` is
+ * left to the code around it, which is blanked.
  */
 const RUST_TEXT =
-	/(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|b?r(#*)"[\s\S]*?"\2|b?"(?:\\[\s\S]|[^\\"])*"?)|'(?:\\(?:u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'|'/g;
+	/(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|r(#*)"[\s\S]*?"\2|"(?:\\[\s\S]|[^\\"])*"?)|'(?:\\(?:u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'|'/g;
 
 /**
  * `source`, Rust, with every character outside a comment or string literal replaced by a space and newlines kept, so
@@ -236,6 +237,19 @@ export function handWrittenExceptions(text) {
 }
 
 /**
+ * The `.rs` files under `dir` (from the repository's root), named from the root with `/`, never descending into a
+ * build directory (`target`, `node_modules`), which can hold far more files than the sources.
+ */
+function rustFiles(dir) {
+	return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+		const path = `${dir}/${entry.name}`;
+		if (entry.isDirectory())
+			return ['target', 'node_modules'].includes(entry.name) ? [] : rustFiles(path);
+		return entry.isFile() && entry.name.endsWith('.rs') ? [path] : [];
+	});
+}
+
+/**
  * The texts that must not name the durable records by hand, as `{ name, text }`, each name from the repository's root:
  * the website's `.svelte` and `.ts` sources, SPEC.md outside §10.1, the top-level docs, and the comments and strings
  * of the `.rs` files under crates/ (build directories left out).
@@ -249,14 +263,9 @@ export function readSummarySources() {
 		.filter((name) => name.endsWith('.md'))
 		.map((name) => read(`docs/${name}`));
 	const spec = { name: 'SPEC.md', text: outsideTrustBoundary(readFileSync(SPEC, 'utf8')) };
-	const rust = readdirSync(join(ROOT, 'crates'), { recursive: true })
-		.filter((name) => name.endsWith('.rs'))
-		.filter((name) => !name.split(sep).some((part) => part === 'target' || part === 'node_modules'))
+	const rust = rustFiles('crates')
 		.sort()
-		.map((name) => {
-			const { name: path, text } = read(join('crates', name));
-			return { name: path.split(sep).join('/'), text: rustProse(text) };
-		});
+		.map((name) => ({ name, text: rustProse(read(name).text) }));
 	return [...website, spec, ...docs, ...rust];
 }
 

@@ -280,9 +280,12 @@ test('rustProse keeps comments and strings and blanks code, line for line', () =
 		"    let q = '\"'; let terms_acceptances = provenance;",
 		'}',
 		"fn f<'a>(x: &'a str) { terms_acceptances(provenance) }",
+		'/* a "quote and',
+		'   terms acceptances and provenance */',
+		'let b = b"terms acceptances and provenance";',
 		'let done = 1;'
 	].join('\n');
-	assert.deepEqual(handWrittenSummaries(rustProse(src)), [2, 4, 5]);
+	assert.deepEqual(handWrittenSummaries(rustProse(src)), [2, 4, 5, 10, 11]);
 	assert.equal(rustProse(src).split('\n').length, src.split('\n').length);
 });
 
