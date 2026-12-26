@@ -826,6 +826,17 @@ release with the archives and `SHA256SUMS` (where `cargo binstall` finds them), 
 a read-only token; a separate job, which builds and runs nothing, holds the attestation token and attests the archives
 and bare binaries they upload.
 
+The `sign` job, which also checks out and runs nothing of the project's, generates a minisign key pair for this run
+alone, signs every archive (`<archive>.sig`, a release asset beside it, where `cargo binstall` looks), deletes the
+private key and hands the public key on as its output. No signing key is stored anywhere. Before anything reaches
+crates.io, the `signed` job writes that public key into the three binary crates' manifests with
+`deploy/release/binstall-signing.sh` and checks that `cargo binstall --only-signed` installs each binary from the
+release, then that the same command fails with another key. `publish` writes the same
+`[package.metadata.binstall.signing]` table and publishes with `--allow-dirty`: that table is the one difference
+between the published crates and the tagged commit, so each version on crates.io carries its own release's key. To
+retry a failed release, use *Re-run failed jobs*, which keeps the first run's `sign` output: a whole-workflow re-run
+generates a new key that the release's signatures don't match, so `signed` fails and nothing is published.
+
 One-time setup:
 
 1. **crates.io requires the first version of each crate to be published by hand**; trusted publishing can only be
@@ -870,7 +881,7 @@ Each release:
    git fetch origin
    git tag -a vX.Y.Z <sha> -m vX.Y.Z && git push origin vX.Y.Z
    gh run watch $(gh run list --workflow release.yml --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId')
-   gh release view vX.Y.Z                     # the archives and SHA256SUMS
+   gh release view vX.Y.Z                     # the archives, their .sig files and SHA256SUMS
    cargo search cargo-privatecrates --limit 1  # crates.io serves X.Y.Z (each of the five: crates.io/crates/<name>)
    ```
 
@@ -896,7 +907,7 @@ Checks afterwards, once step 4 is live:
 
 - §9 against `https://privatecrates.dev`.
 - A workflow generated from the live setup or publish page names X.Y.Z, and its install step succeeds on a runner.
-- `cargo binstall --dry-run cargo-privatecrates` resolves X.Y.Z.
+- `cargo binstall --only-signed --dry-run cargo-privatecrates` resolves X.Y.Z.
 - With the released CLI, the setup page's commands run as shown, and `cargo privatecrates --help` (and each
   subcommand's `--help`) lists the flags the pages use.
 
