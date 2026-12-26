@@ -916,13 +916,15 @@ mod tests {
 
     #[test]
     fn unpacks_to_at_most_its_bound() {
-        // Each entry counts its size and 1024 bytes for its header and padding.
+        // Each entry counts its size and 1024 bytes for its header and padding. The second file's path is past 100
+        // bytes, so it comes after a long-name entry of the path and a NUL, which counts the same way.
+        let long = format!("story_engine-0.2.0/src/{}.rs", "a".repeat(124));
         let bound = 64 * 1024;
-        let fits = bound as usize - 2 * 1024 - MANIFEST.len();
+        let fits = bound as usize - 3 * 1024 - MANIFEST.len() - (long.len() + 1);
         for (len, fits) in [(fits, true), (fits + 1, false)] {
             let bytes = build(&[
                 ("story_engine-0.2.0/Cargo.toml", MANIFEST),
-                ("story_engine-0.2.0/src/lib.rs", &"\0".repeat(len)),
+                (&long, &"\0".repeat(len)),
             ]);
             let result = read(&bytes, "story_engine", "0.2.0", bound).map(|_| ());
             match fits {
@@ -933,21 +935,28 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_long_name_past_its_cap() {
-        let name = format!("story_engine-0.2.0/{}", "a".repeat(MAX_LONG_NAME as usize));
-        let bytes = build_with(&[
-            (
-                "story_engine-0.2.0/Cargo.toml",
-                tar::EntryType::Regular,
-                MANIFEST,
-            ),
-            ("././@LongLink", tar::EntryType::GNULongName, &name),
-            ("story_engine-0.2.0/x", tar::EntryType::Regular, ""),
-        ]);
-        assert!(matches!(
-            check(&bytes, &named("story_engine", "0.2.0"), OWN),
-            Err(CrateFileError::Archive { .. })
-        ));
+    fn takes_a_long_name_up_to_its_cap() {
+        let prefix = "story_engine-0.2.0/";
+        for (len, fits) in [(MAX_LONG_NAME, true), (MAX_LONG_NAME + 1, false)] {
+            let name = format!("{prefix}{}", "a".repeat(len as usize - prefix.len()));
+            let bytes = build_with(&[
+                (
+                    "story_engine-0.2.0/Cargo.toml",
+                    tar::EntryType::Regular,
+                    MANIFEST,
+                ),
+                ("././@LongLink", tar::EntryType::GNULongName, &name),
+                ("story_engine-0.2.0/x", tar::EntryType::Regular, ""),
+            ]);
+            let result = check(&bytes, &named("story_engine", "0.2.0"), OWN);
+            match fits {
+                true => assert_eq!(result, Ok(()), "{len}"),
+                false => assert!(
+                    matches!(result, Err(CrateFileError::Archive { .. })),
+                    "{len}"
+                ),
+            }
+        }
     }
 
     #[test]
