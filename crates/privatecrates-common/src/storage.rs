@@ -26,9 +26,48 @@ pub struct Owner {
     #[serde(default)]
     pub allow_manual_publish: bool,
     /// GitHub App bots, such as `release-please[bot]`, whose workflow runs may publish although a bot cannot be
-    /// given Write access to the repository. Every other actor needs it (SPEC §6.4).
+    /// given Write access to the repository, each matched by its account id. Every other actor needs it, and
+    /// `github-actions[bot]` cannot be listed (SPEC §6.4).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub publish_bots: Vec<String>,
+    pub publish_bots: Vec<PublishBot>,
+}
+
+/// A bot in `publish_bots`: `login` is for people reading the file, `id` decides.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PublishBot {
+    pub login: String,
+    pub id: u64,
+}
+
+/// The account id of `github-actions[bot]`, which acts for every workflow run of every repository.
+pub const GITHUB_ACTIONS_BOT_ID: u64 = 41898282;
+
+/// What a workflow run's actor is to the publish rule (SPEC §6.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BotStanding {
+    /// Not a bot: it needs Write access.
+    Person,
+    /// `github-actions[bot]`, which no owners file can allow.
+    Shared,
+    /// A bot whose id the owners file lists.
+    Listed,
+    /// A bot whose id the owners file does not list, or a crate with no owners file yet.
+    NotListed,
+}
+
+/// Whether `actor`, account `actor_id`, may publish as a bot `owner` lists. The id alone decides: a login can be
+/// taken again by another account.
+pub fn bot_standing(owner: Option<&Owner>, actor: &str, actor_id: u64) -> BotStanding {
+    if !actor.ends_with("[bot]") {
+        BotStanding::Person
+    } else if actor_id == GITHUB_ACTIONS_BOT_ID {
+        BotStanding::Shared
+    } else if owner.is_some_and(|o| o.publish_bots.iter().any(|bot| bot.id == actor_id)) {
+        BotStanding::Listed
+    } else {
+        BotStanding::NotListed
+    }
 }
 
 impl Owner {
@@ -47,15 +86,6 @@ impl Owner {
                     Some(prefix) => git_ref.starts_with(prefix),
                     None => git_ref == pattern,
                 })
-    }
-
-    /// Whether `actor` is a bot listed in `publish_bots`. GitHub logins are case-insensitive.
-    pub fn allows_bot(&self, actor: &str) -> bool {
-        actor.ends_with("[bot]")
-            && self
-                .publish_bots
-                .iter()
-                .any(|bot| bot.eq_ignore_ascii_case(actor))
     }
 }
 
@@ -187,18 +217,46 @@ mod tests {
     }
 
     #[test]
-    fn listed_bots() {
-        let owner: Owner = serde_json::from_str(
-            r#"{"repository_id":5,"repository":"acme/a","publish_bots":["release-please[bot]","alice"]}"#,
+    fn bot_standing_matches_by_id() {
+        let owner: Owner = toml::from_str(
+            "repository_id = 5\nrepository = \"acme/a\"\npublish_bots = [{ login = \"release-please[bot]\", id = 7 }, \
+             { login = \"github-actions[bot]\", id = 41898282 }]\n",
         )
         .unwrap();
-        assert!(owner.allows_bot("release-please[bot]"));
-        assert!(owner.allows_bot("Release-Please[bot]"));
-        assert!(!owner.allows_bot("renovate[bot]"));
-        // Only bots: a person needs Write access, listed or not.
-        assert!(!owner.allows_bot("alice"));
+        for (owner, actor, id, standing) in [
+            (Some(&owner), "release-please[bot]", 7, BotStanding::Listed),
+            (
+                Some(&owner),
+                "release-please[bot]",
+                8,
+                BotStanding::NotListed,
+            ),
+            (Some(&owner), "Release-Please[bot]", 7, BotStanding::Listed),
+            (
+                Some(&owner),
+                "github-actions[bot]",
+                41898282,
+                BotStanding::Shared,
+            ),
+            (None, "github-actions[bot]", 41898282, BotStanding::Shared),
+            (Some(&owner), "renovate[bot]", 9, BotStanding::NotListed),
+            (Some(&owner), "alice", 7, BotStanding::Person),
+            (None, "release-please[bot]", 7, BotStanding::NotListed),
+        ] {
+            assert_eq!(
+                bot_standing(owner, actor, id),
+                standing,
+                "{actor} {id} {}",
+                owner.is_some()
+            );
+        }
         let bare: Owner =
             serde_json::from_str(r#"{"repository_id":5,"repository":"acme/a"}"#).unwrap();
         assert!(bare.publish_bots.is_empty());
+        assert!(
+            !serde_json::to_string(&bare)
+                .unwrap()
+                .contains("publish_bots")
+        );
     }
 }

@@ -1306,11 +1306,11 @@ async fn a_listed_bots_publish_refuses_a_dependency_from_another_repository() {
         "owners/website.toml",
         &format!(
             "repository_id = {other}\nrepository = \"acme/website\"\npublish_workflows = [\"release.yml\"]\n\
-             publish_bots = [\"release-please[bot]\"]\n"
+             publish_bots = [{{ login = \"release-please[bot]\", id = 7 }}]\n"
         ),
     );
     h.refresh().await;
-    let bot = ("release-please[bot]", 41898282);
+    let bot = ("release-please[bot]", 7);
     let publish = async |krate: &Crate| {
         let claims = FakeGitHub::actions_claims_for(
             &h.org,

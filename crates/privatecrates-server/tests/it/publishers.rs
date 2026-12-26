@@ -285,7 +285,7 @@ async fn listed_bots_publish_without_write_access() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");
     // A crate's first version is published by a person.
-    let bot = ("release-please[bot]", 41898282);
+    let bot = ("release-please[bot]", 7);
     let response = publish(&h, &krate("0.1.0"), &claims(&h, repo, bot, "push")).await;
     let detail = refused(response, "publish::actor_cannot_release").await;
     assert!(detail.contains("publish_bots"), "{detail}");
@@ -296,7 +296,7 @@ async fn listed_bots_publish_without_write_access() {
         OWNERS,
         &format!(
             "repository_id = {repo}\nrepository = \"{REPO}\"\npublish_workflows = [\"release.yml\"]\n\
-             publish_bots = [\"release-please[bot]\"]\n"
+             publish_bots = [{{ login = \"release-please[bot]\", id = 7 }}]\n"
         ),
     );
     h.refresh().await;
@@ -319,7 +319,41 @@ async fn listed_bots_publish_without_write_access() {
     let response = publish(&h, &krate("0.3.0"), &claims(&h, repo, unlisted, "push")).await;
     let detail = refused(response, "publish::actor_cannot_release").await;
     assert!(
-        detail.contains("renovate[bot]") && detail.contains("publish_bots"),
+        detail.contains("renovate[bot]")
+            && detail.contains("publish_bots")
+            && detail.contains("id = 29139614"),
+        "{detail}"
+    );
+
+    // A bot with the listed login but another account's id is refused.
+    let response = publish(
+        &h,
+        &krate("0.3.0"),
+        &claims(&h, repo, ("release-please[bot]", 8), "push"),
+    )
+    .await;
+    refused(response, "publish::actor_cannot_release").await;
+}
+
+#[tokio::test]
+async fn the_shared_actions_bot_is_never_listed() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    h.publish_from_ci(REPO, repo, &krate("0.1.0")).await;
+    h.fake.write_file(
+        h.org.storage_repo,
+        OWNERS,
+        &format!(
+            "repository_id = {repo}\nrepository = \"{REPO}\"\npublish_workflows = [\"release.yml\"]\n\
+             publish_bots = [{{ login = \"github-actions[bot]\", id = 41898282 }}]\n"
+        ),
+    );
+    h.refresh().await;
+    let actions = ("github-actions[bot]", 41898282);
+    let response = publish(&h, &krate("0.2.0"), &claims(&h, repo, actions, "push")).await;
+    let detail = refused(response, "publish::actor_cannot_release").await;
+    assert!(
+        detail.contains("owners/story_engine.toml") && detail.contains("github-actions[bot]"),
         "{detail}"
     );
 }

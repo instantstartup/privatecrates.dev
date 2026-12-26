@@ -29,7 +29,7 @@ use crate::{
 };
 use privatecrates_common::{
     settings::NameClash,
-    storage::{crate_asset_name, provenance_asset_name, release_tag},
+    storage::{BotStanding, bot_standing, crate_asset_name, provenance_asset_name, release_tag},
 };
 
 const INDEX_RETRIES: usize = 5;
@@ -522,7 +522,8 @@ async fn authorize(
 }
 
 /// Only people who can create releases in the owning repository may publish its crates, from CI too (SPEC §6.4):
-/// the workflow run's actor must have Write access to it now, unless they are a bot the owners file lists.
+/// the workflow run's actor must have Write access to it now, unless they are a bot the owners file lists by its
+/// account id.
 async fn check_actor(
     resolver: &Resolver<'_>,
     name: &CrateName,
@@ -531,28 +532,36 @@ async fn check_actor(
     repository_id: u64,
 ) -> Result<(), ApiError> {
     let actor = &claims.actor;
-    if owner.is_some_and(|o| o.allows_bot(actor)) {
-        return Ok(());
-    }
+    let actor_id = claims
+        .actor_id()
+        .ok_or_else(|| ApiError::OidcTokenInvalid {
+            reason: "the token has no valid actor_id".into(),
+        })?;
     let refuse = |advice: String| ApiError::ActorCannotRelease {
         actor: actor.clone(),
         name: name.to_string(),
         repository: claims.repository.clone(),
         advice,
     };
-    // A GitHub App's bot cannot be given Write access, so there is nothing to look up.
-    if actor.ends_with("[bot]") {
-        return Err(refuse(format!(
-            "Ask an administrator to list the bot in publish_bots in {} in the storage repository (a crate's \
-             first version must be published by a person)",
-            owner_path(name.as_str())
-        )));
+    match bot_standing(owner, actor, actor_id) {
+        // A GitHub App's bot cannot be given Write access, so a bot's standing is its listing alone.
+        BotStanding::Listed => return Ok(()),
+        BotStanding::Shared => {
+            return Err(refuse(format!(
+                "publish_bots in {} cannot allow {actor}, which acts for every workflow in every repository. \
+                 List your own GitHub App's bot there instead",
+                owner_path(name.as_str())
+            )));
+        }
+        BotStanding::NotListed => {
+            return Err(refuse(format!(
+                "Ask an administrator to add {{ login = \"{actor}\", id = {actor_id} }} to publish_bots in {} in \
+                 the storage repository (a crate's first version must be published by a person)",
+                owner_path(name.as_str())
+            )));
+        }
+        BotStanding::Person => {}
     }
-    let actor_id = claims
-        .actor_id()
-        .ok_or_else(|| ApiError::OidcTokenInvalid {
-            reason: "the token has no valid actor_id".into(),
-        })?;
     if resolver
         .actor_can_release(&claims.repository, repository_id, actor, actor_id)
         .await?
