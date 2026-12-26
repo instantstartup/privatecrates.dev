@@ -97,10 +97,28 @@ async fn sign_in_round_trip() {
 
     let logout = h.api_post("/auth/logout", &session).send().await.unwrap();
     assert_eq!(logout.status(), 204);
-    let cleared = cookie(&logout, "pc_session").unwrap();
-    assert_eq!(cleared, "pc_session=");
+    let cleared = cookie(&logout, "__Host-pc_session").unwrap();
+    assert_eq!(cleared, "__Host-pc_session=");
     let header = logout.headers()["set-cookie"].to_str().unwrap();
     assert!(header.contains("Max-Age=0"), "{header}");
+    assert_host_only(&logout);
+}
+
+/// Every cookie the response sets meets the `__Host-` prefix's rules, so browsers keep it to this host alone.
+fn assert_host_only(response: &reqwest::Response) {
+    let set_cookies: Vec<_> = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert!(!set_cookies.is_empty());
+    for set_cookie in set_cookies {
+        assert!(set_cookie.starts_with("__Host-"), "{set_cookie}");
+        assert!(set_cookie.contains("; Path=/; "), "{set_cookie}");
+        assert!(set_cookie.contains("; Secure"), "{set_cookie}");
+        assert!(!set_cookie.contains("Domain="), "{set_cookie}");
+    }
 }
 
 #[tokio::test]
@@ -148,7 +166,10 @@ async fn signing_out_everywhere_ends_every_device_and_nobody_elses() {
         .await
         .unwrap();
     assert_eq!(response.status(), 204);
-    assert_eq!(cookie(&response, "pc_session").unwrap(), "pc_session=");
+    assert_eq!(
+        cookie(&response, "__Host-pc_session").unwrap(),
+        "__Host-pc_session="
+    );
 
     // The stolen laptop's token stops working at once, without waiting for the cache or GitHub's webhook.
     let response = h.get("/index/config.json", Some(&laptop)).await;
@@ -198,18 +219,20 @@ async fn the_session_cookie_is_sealed() {
             ("code", h.fake.web_flow_code(&token).as_str()),
             ("state", &query["state"]),
         ])
-        .header("Cookie", cookie(&login, "pc_sign_in").unwrap())
+        .header("Cookie", cookie(&login, "__Host-pc_sign_in").unwrap())
         .send()
         .await
         .unwrap();
     assert_eq!(callback.status(), 302);
+    assert_host_only(&login);
+    assert_host_only(&callback);
     assert_eq!(callback.headers()["location"], "/account");
     let set_cookie = callback
         .headers()
         .get_all("set-cookie")
         .iter()
         .map(|v| v.to_str().unwrap().to_owned())
-        .find(|v| v.starts_with("pc_session="))
+        .find(|v| v.starts_with("__Host-pc_session="))
         .unwrap();
     for attribute in [
         "HttpOnly",
@@ -223,7 +246,7 @@ async fn the_session_cookie_is_sealed() {
     // The token is not readable in the cookie.
     assert!(!set_cookie.contains(&token));
 
-    let session = cookie(&callback, "pc_session").unwrap();
+    let session = cookie(&callback, "__Host-pc_session").unwrap();
     let mut tampered = session.clone().into_bytes();
     let last = tampered.len() - 2;
     tampered[last] = if tampered[last] == b'A' { b'B' } else { b'A' };
@@ -240,7 +263,7 @@ async fn the_session_cookie_is_sealed() {
     assert_eq!(error_code(response).await, "account::sign_in_required");
 
     // A session from another deployment (another secret) is not accepted either.
-    let forged = "pc_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let forged = "__Host-pc_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     let body: Value = h
         .api_get("/api/session", forged)
         .await
@@ -268,7 +291,7 @@ async fn the_sign_in_state_is_checked() {
         .unwrap()
         .1
         .into_owned();
-    let sign_in = cookie(&login, "pc_sign_in").unwrap();
+    let sign_in = cookie(&login, "__Host-pc_sign_in").unwrap();
     let callback = |state: String, cookie: Option<String>, code: String| {
         let mut request = h
             .client
@@ -288,7 +311,7 @@ async fn the_sign_in_state_is_checked() {
     assert_eq!(error_code(response).await, "account::sign_in_state_invalid");
     let response = callback(
         state.clone(),
-        Some("pc_sign_in=00000000000000000000000000000000".into()),
+        Some("__Host-pc_sign_in=00000000000000000000000000000000".into()),
         h.fake.web_flow_code(&token),
     )
     .await

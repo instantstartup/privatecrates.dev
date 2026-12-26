@@ -25,9 +25,11 @@ use crate::{
     sign_in_check::SecretState,
 };
 
-pub const SESSION_COOKIE: &str = "pc_session";
+/// The `__Host-` prefix makes browsers accept the cookie only from this host, `Secure`, with `Path=/` and no
+/// `Domain`, so no other host, a subdomain included, can set it. [`cookie`] writes every cookie that way.
+pub const SESSION_COOKIE: &str = "__Host-pc_session";
 /// Binds a sign-in to the browser that started it, so nobody can sign a victim in as themselves.
-const SIGN_IN_COOKIE: &str = "pc_sign_in";
+const SIGN_IN_COOKIE: &str = "__Host-pc_sign_in";
 const SIGN_IN_PATH: &str = "/auth/github";
 const SIGN_IN_TTL_SECS: u64 = 10 * 60;
 /// GitHub App user tokens expire after 8 hours; the session never outlives its token.
@@ -170,15 +172,15 @@ fn cookies<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'
         })
 }
 
-fn cookie(name: &str, value: &str, path: &str, max_age: u64) -> HeaderValue {
+fn cookie(name: &str, value: &str, max_age: u64) -> HeaderValue {
     HeaderValue::from_str(&format!(
-        "{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax"
+        "{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax"
     ))
     .expect("cookie values are base64url or hex")
 }
 
 pub fn clear_session_cookie() -> HeaderValue {
-    cookie(SESSION_COOKIE, "", "/", 0)
+    cookie(SESSION_COOKIE, "", 0)
 }
 
 /// A path on the website, and nothing that a browser could read as another site (`//evil.example`,
@@ -236,7 +238,7 @@ pub async fn login(
             ),
             (
                 header::SET_COOKIE,
-                cookie(SIGN_IN_COOKIE, &nonce, SIGN_IN_PATH, SIGN_IN_TTL_SECS),
+                cookie(SIGN_IN_COOKIE, &nonce, SIGN_IN_TTL_SECS),
             ),
         ],
     )
@@ -305,12 +307,9 @@ pub async fn callback(
     );
     headers.append(
         header::SET_COOKIE,
-        cookie(SESSION_COOKIE, &sealed, "/", lifetime),
+        cookie(SESSION_COOKIE, &sealed, lifetime),
     );
-    headers.append(
-        header::SET_COOKIE,
-        cookie(SIGN_IN_COOKIE, "", SIGN_IN_PATH, 0),
-    );
+    headers.append(header::SET_COOKIE, cookie(SIGN_IN_COOKIE, "", 0));
     Ok(response)
 }
 
@@ -418,9 +417,12 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.append(
             header::COOKIE,
-            HeaderValue::from_static("a=1; pc_session=x"),
+            HeaderValue::from_static("a=1; __Host-pc_session=x; pc_session=z"),
         );
-        headers.append(header::COOKIE, HeaderValue::from_static("pc_session=y"));
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("__Host-pc_session=y"),
+        );
         assert_eq!(
             cookies(&headers, SESSION_COOKIE).collect::<Vec<_>>(),
             ["x", "y"]

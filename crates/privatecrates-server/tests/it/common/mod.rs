@@ -242,7 +242,7 @@ impl Harness {
     }
 
     /// Signs in on the website as the user holding `token`, as a browser would, and returns the session cookie
-    /// (`pc_session=…`).
+    /// (`__Host-pc_session=…`).
     pub async fn sign_in(&self, token: &str) -> String {
         let response = self
             .client
@@ -259,7 +259,7 @@ impl Harness {
             .unwrap()
             .1
             .into_owned();
-        let sign_in = cookie(&response, "pc_sign_in").unwrap();
+        let sign_in = cookie(&response, "__Host-pc_sign_in").unwrap();
         let code = self.fake.web_flow_code(token);
         let response = self
             .client
@@ -271,7 +271,7 @@ impl Harness {
             .unwrap();
         assert_eq!(response.status(), 302, "{}", response.text().await.unwrap());
         assert_eq!(response.headers()["location"], "/account?org=acme");
-        cookie(&response, "pc_session").unwrap()
+        cookie(&response, "__Host-pc_session").unwrap()
     }
 
     /// A request to the account API, from the website: JSON, with the website's `Origin`.
