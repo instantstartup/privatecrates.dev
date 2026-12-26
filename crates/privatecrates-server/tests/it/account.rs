@@ -1138,7 +1138,24 @@ async fn a_registry_with_crates_stops_being_served_when_its_storage_app_moves() 
     assert_eq!(doc["steps"][2]["id"], "storage_app");
     assert_eq!(
         doc["steps"][2]["warning"],
-        "This registry's crates are in acme/crates-store. The storage App now sees acme/new-store."
+        "The storage App no longer sees the repository holding this registry's crates."
+    );
+    assert!(
+        doc["steps"][2]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("Put the storage App back on acme/crates-store only")
+    );
+    // A member is told the App moved, and neither repository's name.
+    let member_token = h.fake.add_user("bob", "ghu_", &[]);
+    h.fake.add_member(&member_token, &h.org, "member");
+    let member = h.sign_in(&member_token).await;
+    let response = h.api_get("/api/orgs/acme/onboarding", &member).await;
+    assert_eq!(response.status(), 200);
+    let step = response.json::<Value>().await.unwrap()["steps"][2].to_string();
+    assert!(
+        !step.contains("new-store") && !step.contains("crates-store"),
+        "{step}"
     );
 
     h.fake

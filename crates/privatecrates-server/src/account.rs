@@ -32,7 +32,7 @@ use crate::{
         Account, AppKind, FileWrite, GitHubError, InstallationRepos, Membership, Organization,
         Repo, User,
     },
-    records::{self, Acceptance, Via},
+    records::{self, Acceptance, StoredRepo, Via},
     session::{self, Session, clear_session_cookie},
     tenant::{SETTINGS_PATH, Scope, Tenant, slug_is_valid, storage_repo},
 };
@@ -431,6 +431,8 @@ struct Setup<'a> {
     /// Why the `privatecrates.toml` already in the storage repository made no registry.
     settings_problem: Option<String>,
     storage_readers: &'a StorageReaders,
+    /// The repository recorded as holding the registry's crates.
+    recorded: Option<&'a StoredRepo>,
 }
 
 /// The checklist's steps in the order an admin takes them; the first not done is the one to do next. Immutable
@@ -448,6 +450,7 @@ fn checklist(links: &Links<'_>, reader_install: &str, setup: Setup<'_>, plan: St
         published,
         settings_problem,
         storage_readers,
+        recorded,
     } = setup;
     let known_repo = known_storage_repo(registered, storage_app, suggested);
     let storage_ready = storage_app.ready();
@@ -477,7 +480,7 @@ fn checklist(links: &Links<'_>, reader_install: &str, setup: Setup<'_>, plan: St
         )
         .action(with_state(reader_install, &org.login)),
         storage_repo_step(links.github, org, storage_repo_made),
-        storage_app_step(links, org, personal, storage_app, suggested),
+        storage_app_step(links, org, personal, storage_app, suggested, recorded),
         storage_access_step(links.github, personal, known_repo, storage_readers),
         settings,
         plan,
@@ -561,6 +564,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             published,
             settings_problem,
             storage_readers,
+            recorded: stored_repo.as_ref(),
         },
         plan_step(
             state,
@@ -1280,6 +1284,7 @@ mod tests {
             published: false,
             settings_problem: None,
             storage_readers: &StorageReaders::Unknown,
+            recorded: None,
         }
     }
 
