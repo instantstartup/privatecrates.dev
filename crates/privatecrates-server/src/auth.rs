@@ -658,7 +658,7 @@ impl Resolver<'_> {
     /// Whether the actor of a workflow run can currently read a repository: any role (SPEC §6.4). Asked by the
     /// repository's ID, as an owners file records it, so that it is about the owning repository whatever it is
     /// called now; otherwise as [`Self::actor_can_release`].
-    async fn actor_can_read(
+    pub(crate) async fn actor_can_read(
         &self,
         repository_id: u64,
         actor: &str,

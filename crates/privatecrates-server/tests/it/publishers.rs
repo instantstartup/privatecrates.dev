@@ -40,13 +40,59 @@ async fn refused(response: reqwest::Response, code: &str) -> String {
     body["errors"][0]["detail"].as_str().unwrap().to_owned()
 }
 
+/// A user who can push to `other` and, when `reads`, read `existing`: their token, and their login and ID as a
+/// workflow run's actor.
+fn outsider(
+    h: &Harness,
+    other: u64,
+    existing: u64,
+    login: &str,
+    reads: bool,
+) -> (String, (String, u64)) {
+    let roles: &[(u64, bool)] = if reads {
+        &[(other, true), (existing, false)]
+    } else {
+        &[(other, true)]
+    };
+    let token = h.fake.add_user(login, "ghu_", roles);
+    let id = h.fake.user_id(&token);
+    (token, (login.to_owned(), id))
+}
+
+/// Publishes `krate` from `release.yml` in `acme/other`, run by `actor`.
+async fn publish_from_other(
+    h: &Harness,
+    other: u64,
+    krate: &Crate,
+    (login, id): &(String, u64),
+) -> reqwest::Response {
+    let claims = FakeGitHub::actions_claims_for(
+        &h.org,
+        "acme/other",
+        other,
+        "release.yml",
+        (login, *id),
+        "push",
+    );
+    publish(h, krate, &claims).await
+}
+
+/// Answered as for a crate the caller cannot read, without naming `hidden`.
+async fn not_found(response: reqwest::Response, hidden: &str) {
+    assert_eq!(response.status(), 404);
+    let body = response.text().await.unwrap();
+    assert!(body.contains("registry::not_found"), "{body}");
+    assert!(!body.contains(hidden), "{body}");
+}
+
 fn permission_lookups(h: &Harness, login: &str) -> usize {
     let path = format!("GET /repos/{REPO}/collaborators/{login}/permission");
     h.fake.calls().iter().filter(|c| **c == path).count()
 }
 
 /// Cargo takes `-` and `_` in a crate's name for one another, so a new crate may not differ from an existing one by
-/// those alone; the existing crate still publishes from its owning repository.
+/// those alone; the existing crate is named only to a run whose actor can read it, and still publishes from its
+/// owning repository.
 #[tokio::test]
 async fn a_new_crate_named_like_an_existing_one_but_for_dashes_is_refused() {
     let h = Harness::start().await;
@@ -57,9 +103,16 @@ async fn a_new_crate_named_like_an_existing_one_but_for_dashes_is_refused() {
 
     let other = h.repo("other");
     let krate = Crate::new("foo_bar", "0.1.0", "acme/other");
-    let token = h.publish_token("acme/other", other, "release.yml", &krate);
-    let detail = refused(h.publish(&krate, &token).await, "publish::name_taken").await;
+    let (_, reader) = outsider(&h, other, owning, "rita", true);
+    let response = publish_from_other(&h, other, &krate, &reader).await;
+    let detail = refused(response, "publish::name_taken").await;
     assert!(detail.contains("`foo-bar`"), "{detail}");
+    let (_, stranger) = outsider(&h, other, owning, "sam", false);
+    not_found(
+        publish_from_other(&h, other, &krate, &stranger).await,
+        "foo-bar",
+    )
+    .await;
     assert!(
         h.fake
             .file(h.org.storage_repo, "owners/foo_bar.toml")
@@ -68,6 +121,52 @@ async fn a_new_crate_named_like_an_existing_one_but_for_dashes_is_refused() {
 
     h.publish_from_ci("acme/foo-bar", owning, &existing("0.2.0"))
         .await;
+}
+
+#[tokio::test]
+async fn a_workflow_of_another_repository_is_told_the_owner_only_if_its_actor_can_read_it() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    h.publish_from_ci(REPO, repo, &krate("0.1.0")).await;
+
+    let other = h.repo("other");
+    let (_, reader) = outsider(&h, other, repo, "rita", true);
+    let response = publish_from_other(&h, other, &krate("0.2.0"), &reader).await;
+    let detail = refused(response, "publish::not_owning_repository").await;
+    assert!(detail.contains(REPO), "{detail}");
+    let (_, stranger) = outsider(&h, other, repo, "sam", false);
+    not_found(
+        publish_from_other(&h, other, &krate("0.2.0"), &stranger).await,
+        "story-engine",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_is_told_of_a_like_named_crate_only_if_they_can_read_it() {
+    let h = Harness::start().await;
+    let owning = h.repo("foo-bar");
+    h.publish_from_ci(
+        "acme/foo-bar",
+        owning,
+        &Crate::new("foo-bar", "0.1.0", "acme/foo-bar"),
+    )
+    .await;
+    h.fake.write_file(
+        h.org.storage_repo,
+        "privatecrates.toml",
+        "slug = \"acme\"\nallow_manual_publish = true\n",
+    );
+    h.refresh().await;
+    h.state.discover().await.unwrap();
+
+    let other = h.repo("other");
+    let krate = Crate::new("foo_bar", "0.1.0", "acme/other");
+    let (reader, _) = outsider(&h, other, owning, "rita", true);
+    let detail = refused(h.publish(&krate, &reader).await, "publish::name_taken").await;
+    assert!(detail.contains("`foo-bar`"), "{detail}");
+    let (stranger, _) = outsider(&h, other, owning, "sam", false);
+    not_found(h.publish(&krate, &stranger).await, "foo-bar").await;
 }
 
 #[tokio::test]
