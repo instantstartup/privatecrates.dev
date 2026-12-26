@@ -19,6 +19,7 @@ with GitHub's device flow through a Cargo credential provider; CI needs no store
 | [`crates/privatecrates-verify`](crates/privatecrates-verify) | Verifier customers run against their storage repository | MIT OR Apache-2.0 |
 | [`crates/privatecrates-auth`](crates/privatecrates-auth) | Device-flow sign-in and the token store, shared by the provider and `cargo privatecrates` | MIT OR Apache-2.0 |
 | [`crates/privatecrates-common`](crates/privatecrates-common) | Types and rules shared by the above | MIT OR Apache-2.0 |
+| [`crates/privatecrates-crate-file`](crates/privatecrates-crate-file) | Checks that an uploaded `.crate` is what its publish metadata says, for the server (not published) | MIT OR Apache-2.0 |
 | [`crates/privatecrates-testkit`](crates/privatecrates-testkit) | Fake GitHub and fixtures for the tests (not published) | MIT OR Apache-2.0 |
 | [`website/`](website) | SvelteKit static site, served by the server on the apex host | BUSL-1.1 |
 | [`status/`](status) | Status page: a Cloudflare Worker that probes the service from outside it | BUSL-1.1 |
