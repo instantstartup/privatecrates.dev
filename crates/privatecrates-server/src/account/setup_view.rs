@@ -210,7 +210,7 @@ pub(super) async fn read(
         None => StorageReaders::Unknown,
     };
     let storage_app = match storage {
-        Some((seen, _)) => StorageApp::Installed(seen),
+        Some((seen, _)) => StorageApp::Installed(Box::new(seen)),
         None => StorageApp::NotInstalled,
     };
     Ok(SetupView {

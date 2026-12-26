@@ -1252,14 +1252,15 @@ mod tests {
     }
 
     fn installed(names: &[&str]) -> StorageApp {
-        StorageApp::Installed(StorageSeen {
+        StorageApp::Installed(Box::new(StorageSeen {
             installation_id: 42,
             listing: InstallationRepos {
                 selection: RepositorySelection::Selected,
                 repos: names.iter().map(|name| repo(name)).collect(),
             },
+            moved_from: None,
             lookalike: None,
-        })
+        }))
     }
 
     /// An account whose reader App is installed, and nothing more, as its admin sees it.
@@ -1296,14 +1297,15 @@ mod tests {
         };
         let (acme, alice) = (account(7, "acme"), account(9, "alice"));
         let store = repo("crates-store");
-        let several = StorageApp::Installed(StorageSeen {
+        let several = StorageApp::Installed(Box::new(StorageSeen {
             installation_id: 42,
             listing: InstallationRepos {
                 selection: RepositorySelection::Selected,
                 repos: vec![repo("web"), repo("crates-store")],
             },
+            moved_from: None,
             lookalike: Some(repo("crates-store")),
-        });
+        }));
         let create = format!(
             "{GITHUB}/new?owner=acme&name=crates-store&visibility=private&description=PrivateCrates+registry+\
              storage%3A+the+index+and+crate+releases"

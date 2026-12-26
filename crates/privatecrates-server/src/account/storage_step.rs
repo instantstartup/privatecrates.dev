@@ -16,7 +16,7 @@ pub(super) enum StorageApp {
     /// The registry exists, so the App was set up; GitHub is not asked again.
     Registered,
     NotInstalled,
-    Installed(StorageSeen),
+    Installed(Box<StorageSeen>),
 }
 
 impl StorageApp {
@@ -225,7 +225,7 @@ mod tests {
         names: &[&str],
         lookalike: Option<&str>,
     ) -> StorageApp {
-        StorageApp::Installed(StorageSeen {
+        StorageApp::Installed(Box::new(StorageSeen {
             installation_id: 42,
             listing: InstallationRepos {
                 selection,
@@ -233,7 +233,7 @@ mod tests {
             },
             moved_from: None,
             lookalike: lookalike.map(|name| repo(99, name)),
-        })
+        }))
     }
 
     fn step(personal: bool, app: &StorageApp, suggested: Option<&Repo>) -> Value {
@@ -344,7 +344,7 @@ mod tests {
     #[test]
     fn a_moved_storage_app_names_the_old_repository_and_the_fix() {
         let moved = |names: &[&str]| {
-            StorageApp::Installed(StorageSeen {
+            StorageApp::Installed(Box::new(StorageSeen {
                 installation_id: 42,
                 listing: InstallationRepos {
                     selection: RepositorySelection::Selected,
@@ -352,7 +352,7 @@ mod tests {
                 },
                 moved_from: Some("acme/crates-store".into()),
                 lookalike: None,
-            })
+            }))
         };
         let detail = "Put the storage App back on acme/crates-store only. To give the storage repository another name, \
                       rename acme/crates-store on GitHub: the registry follows it.";
