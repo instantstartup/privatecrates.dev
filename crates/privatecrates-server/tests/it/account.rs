@@ -239,7 +239,41 @@ async fn signing_out_ends_this_session_and_no_other() {
     assert_eq!(calls.iter().filter(|c| **c == revoke_token).count(), 1);
     assert!(!calls.iter().any(|c| c.ends_with("/grant")), "{calls:?}");
 
+    // GitHub ended the copy's token already: signing it out still clears the cookie.
+    let response = h.api_post("/auth/logout", &copied).send().await.unwrap();
+    assert_eq!(response.status(), 204);
+    assert_eq!(
+        cookie(&response, "__Host-pc_session").unwrap(),
+        "__Host-pc_session="
+    );
+    let revokes = |calls: &[String]| calls.iter().filter(|c| **c == revoke_token).count();
+    assert_eq!(revokes(&h.fake.calls()), 2);
+
+    // A bearer token is the tool's own to end: the cookie beside it keeps its token.
+    let response = h
+        .api_post("/auth/logout", &browser_b)
+        .bearer_auth(&cli)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 204);
+    assert_eq!(revokes(&h.fake.calls()), 2);
+
+    // GitHub failing: the error is answered and the cookie kept, so signing out can be tried again.
+    h.fake.fail_next("/token", 502, &[], "");
+    let response = h.api_post("/auth/logout", &browser_b).send().await.unwrap();
+    assert!(!response.status().is_success(), "{}", response.status());
+    assert!(response.headers().get("set-cookie").is_none());
+    let doc: Value = h
+        .api_get("/api/session", &browser_b)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(doc["user"]["login"], "alice");
+
     // Signed out already: nothing to end.
+    let calls = h.fake.calls();
     let response = h.api_post("/auth/logout", "").send().await.unwrap();
     assert_eq!(response.status(), 204);
     assert_eq!(h.fake.calls().len(), calls.len());
