@@ -437,7 +437,7 @@ jobs:
     permissions:
       contents: read
       packages: read # pull the private image's manifest
-      attestations: read # read its attestation (the package is private)
+      attestations: read # read its attestation
     concurrency:
       group: deploy-production
       cancel-in-progress: false

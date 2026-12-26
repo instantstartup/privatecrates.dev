@@ -19,10 +19,11 @@ set -euo pipefail
 repository=ghcr.io/$GITHUB_REPOSITORY
 
 printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+trap 'docker logout ghcr.io' EXIT
 
 # The tag only finds the image; the attestation's commit decides whether it is this commit's.
 if ! digest=$(docker buildx imagetools inspect "$repository:$GITHUB_SHA" --format '{{json .Manifest}}' | jq -er .digest); then
-  echo "::error::No image tagged $GITHUB_SHA in $repository. Promote only a dev commit whose job \"Server image (build, push, attest)\" passed (docs/deploy.md §10)."
+  echo "::error::Could not resolve $repository:$GITHUB_SHA to a digest (no image tagged with it, or the registry refused the job's token; see the error above). Promote only a dev commit whose job \"Server image (build, push, attest)\" passed (docs/deploy.md §10)."
   exit 1
 fi
 if ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -38,8 +39,6 @@ if ! gh attestation verify "oci://$repository@$digest" \
   echo "::error::The image $repository@$digest has no build-provenance attestation from ci.yml on refs/heads/dev for commit $GITHUB_SHA; not deployed."
   exit 1
 fi
-
-docker logout ghcr.io
 
 echo "image=$repository@$digest" >>"$GITHUB_OUTPUT"
 echo "Found \`$repository@$digest\`, attested as built by ci.yml on dev from \`$GITHUB_SHA\`."
