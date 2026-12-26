@@ -23,7 +23,7 @@ credential-provider = ["cargo-credential-privatecrates"]
 ## Install
 
 ```sh
-cargo binstall cargo-credential-privatecrates   # prebuilt, attested binary
+cargo binstall cargo-credential-privatecrates   # prebuilt
 # or
 cargo install --locked cargo-credential-privatecrates
 ```

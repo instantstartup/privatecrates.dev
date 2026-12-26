@@ -25,7 +25,7 @@ repository = "https://github.com/${org}/story-engine"
 publish = ["${name}"]`;
 }
 
-export const installProvider = `cargo binstall cargo-credential-privatecrates   # prebuilt, checksummed and attested
+export const installProvider = `cargo binstall cargo-credential-privatecrates   # prebuilt
 # without cargo-binstall, it builds from source:
 cargo install cargo-credential-privatecrates --locked`;
 
@@ -247,7 +247,7 @@ export const STORAGE_REPO = 'crates-store';
 const INSTALL_CLI =
 	'cargo binstall cargo-privatecrates (or, without cargo-binstall, cargo install cargo-privatecrates --locked)';
 
-export const installCli = `cargo binstall cargo-privatecrates   # prebuilt, checksummed and attested
+export const installCli = `cargo binstall cargo-privatecrates   # prebuilt
 # without cargo-binstall, it builds from source:
 cargo install cargo-privatecrates --locked`;
 
