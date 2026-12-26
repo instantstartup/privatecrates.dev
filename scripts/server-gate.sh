@@ -1,5 +1,6 @@
 #!/bin/sh
-# The server workspace's gate, as CI's `server` job runs it (.github/workflows/ci.yml): fmt, clippy, tests.
+# The server workspace's gate, as CI's `server` job runs it (.github/workflows/ci.yml): module check, fmt, clippy,
+# tests.
 # crates/privatecrates-server is its own workspace, so the root workspace's build commands never reach it. It
 # builds in its own target dir, crates/privatecrates-server/target, whatever CARGO_TARGET_DIR the caller exports
 # (review copies and build slots export the root's), so the root workspace's cache is never touched; the client
@@ -10,6 +11,9 @@
 set -u
 
 cd "$(dirname "$0")/../crates/privatecrates-server" || exit 1
+
+echo "server: scripts/check-server-modules.sh"
+sh ../../scripts/check-server-modules.sh || exit 1
 
 export CARGO_TARGET_DIR="$PWD/target"
 export CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-never}"

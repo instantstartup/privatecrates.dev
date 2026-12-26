@@ -61,6 +61,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Every server module uses the server, or is listed
+        working-directory: .
+        run: sh scripts/check-server-modules-test.sh && sh scripts/check-server-modules.sh
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-09
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
