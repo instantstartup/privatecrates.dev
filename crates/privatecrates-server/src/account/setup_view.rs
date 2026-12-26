@@ -1,6 +1,14 @@
 //! What the set-up checklist learns from GitHub about an account. Reading it takes up to about fifteen GitHub calls, so
 //! it is kept in [`AppState::setup_views`] and shared by every member's view of the checklist.
 
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
 use bytes::Bytes;
 use futures_util::future::try_join_all;
 
@@ -18,7 +26,7 @@ use crate::{
 
 /// What GitHub holds about an account's set-up, whoever asks: the collaborator list is read with the storage App's
 /// token, and only shown to admins.
-pub(crate) struct SetupView {
+pub(super) struct SetupView {
     /// Whether the reader App is installed.
     pub(super) reader: bool,
     pub(super) storage_app: StorageApp,
@@ -28,6 +36,63 @@ pub(crate) struct SetupView {
     /// storage App is installed.
     pub(super) suggested_repo: Option<Repo>,
     pub(super) storage_readers: StorageReaders,
+}
+
+/// How many generations accounts are counted in. Accounts share one by their ID's remainder, so forgetting one account
+/// can make another read GitHub again early, never late.
+const GENERATIONS: u64 = 4096;
+
+/// The set-up checklist's reads of GitHub, shared by every view of an account's checklist for 30 seconds.
+pub(crate) struct SetupViews {
+    /// By account, whether it has a registry, and the account's generation when the read started. A read still under
+    /// way when its account is forgotten lands under a generation no view asks for again.
+    views: moka::future::Cache<(u64, bool, u64), Arc<SetupView>>,
+    generations: Box<[AtomicU64]>,
+}
+
+impl Default for SetupViews {
+    fn default() -> Self {
+        Self {
+            views: moka::future::Cache::builder()
+                .max_capacity(10_000)
+                .time_to_live(Duration::from_secs(30))
+                .build(),
+            generations: (0..GENERATIONS).map(|_| AtomicU64::new(0)).collect(),
+        }
+    }
+}
+
+impl SetupViews {
+    fn generation(&self, account: u64) -> &AtomicU64 {
+        let index =
+            usize::try_from(account % GENERATIONS).expect("a remainder of 4096 fits a usize");
+        &self.generations[index]
+    }
+
+    /// Makes the next view of `account`'s checklist read GitHub again, with a registry or without, even when a read
+    /// is under way.
+    pub(crate) fn forget(&self, account: u64) {
+        self.generation(account).fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The account's view, and whether `read` made it just now. Views asked for at once share one `read`; an error
+    /// is not kept.
+    pub(super) async fn get(
+        &self,
+        account: u64,
+        registry: bool,
+        read: impl Future<Output = Result<SetupView, ApiError>>,
+    ) -> Result<(Arc<SetupView>, bool), ApiError> {
+        let generation = self.generation(account).load(Ordering::Relaxed);
+        let entry = self
+            .views
+            .entry((account, registry, generation))
+            .or_try_insert_with(async { read.await.map(Arc::new) })
+            .await
+            .map_err(Arc::unwrap_or_clone)?;
+        let fresh = entry.is_fresh();
+        Ok((entry.into_value(), fresh))
+    }
 }
 
 /// Reads the account's set-up from GitHub: from the registry's storage repository when `tenant` is its registry, and

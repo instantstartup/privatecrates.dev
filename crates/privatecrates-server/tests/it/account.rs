@@ -860,6 +860,34 @@ async fn a_webhook_about_the_account_reads_github_again() {
 }
 
 #[tokio::test]
+async fn a_webhook_during_a_read_of_github_reads_it_again() {
+    let h = Harness::start().await;
+    let (globex, session) = globex_on_all_repositories(&h).await;
+    let storage_app = || async {
+        let doc: Value = h
+            .api_get("/api/orgs/globex/onboarding", &session)
+            .await
+            .json()
+            .await
+            .unwrap();
+        doc["steps"][2]["status"].clone()
+    };
+    // The read that started before the change ends after its webhook.
+    let hold = h.fake.hold("/repos/globex/web/");
+    let change = async {
+        hold.until_held(1).await;
+        h.fake
+            .set_storage_selection(&globex, StorageSelection::StorageRepo);
+        h.account_webhook(&globex, "installation_repositories", "d-1")
+            .await;
+        hold.release();
+    };
+    let (before, ()) = tokio::join!(storage_app(), change);
+    assert_eq!(before, "todo");
+    assert_eq!(storage_app().await, "done");
+}
+
+#[tokio::test]
 async fn all_repositories_is_not_a_storage_installation() {
     let h = Harness::start().await;
     // Its one repository is the storage repository, yet "All repositories" would cover every one created later.

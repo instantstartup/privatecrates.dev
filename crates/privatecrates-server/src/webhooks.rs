@@ -356,7 +356,7 @@ async fn read_payload(state: &AppState, body: &[u8]) -> Result<Payload, ApiError
             reason: e.to_string(),
         })?;
     if let Some(account) = payload.account_id() {
-        state.forget_setup_views(account).await;
+        state.setup_views.forget(account);
     }
     Ok(payload)
 }
