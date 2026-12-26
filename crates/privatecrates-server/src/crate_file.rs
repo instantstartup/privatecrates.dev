@@ -1,10 +1,18 @@
 //! Checks that a `.crate` is what its publish metadata says it is (SPEC §4.4, validation 5).
 
-use std::io::Read;
+use std::{
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    io::Read,
+};
 
 use apollo_errors::Error;
 use flate2::read::GzDecoder;
 use miette::Diagnostic;
+use privatecrates_common::{
+    index::{PublishDep, PublishMetadata},
+    is_crates_io,
+};
+use semver::VersionReq;
 
 /// Upper bound on the decompressed size we are willing to read, against decompression bombs.
 const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
@@ -27,6 +35,11 @@ pub enum CrateFileError {
     #[error("the .crate file's Cargo.toml says {found}, but the upload is for {expected}")]
     #[diagnostic(code(crate_file::mismatch))]
     Mismatch { found: String, expected: String },
+    #[error(
+        "the .crate file's Cargo.toml and the publish metadata differ on {field}; publish with `cargo publish`, which sends both from the same manifest"
+    )]
+    #[diagnostic(code(crate_file::index_mismatch))]
+    IndexMismatch { field: String },
 }
 
 /// What a `.crate`'s `Cargo.toml` says about it, for search (SPEC §9.1).
@@ -36,8 +49,14 @@ pub struct Metadata {
     pub keywords: Vec<String>,
 }
 
-pub fn check(bytes: &[u8], name: &str, version: &str) -> Result<(), CrateFileError> {
-    read(bytes, name, version).map(drop)
+/// Checks that a `.crate` is the one `meta` describes: its `Cargo.toml` agrees with the metadata on everything the
+/// index line carries. `own_index` is this registry's index URL, as its clients configure it.
+pub fn check(bytes: &[u8], meta: &PublishMetadata, own_index: &str) -> Result<(), CrateFileError> {
+    let (manifest, _) = read(bytes, &meta.name, &meta.vers)?;
+    match index_mismatch(&manifest, meta, own_index) {
+        Some(field) => Err(CrateFileError::IndexMismatch { field }),
+        None => Ok(()),
+    }
 }
 
 /// Where Cargo says a `.crate` was packaged from: `.cargo_vcs_info.json`, which `cargo package` writes when the crate
@@ -77,7 +96,8 @@ pub fn vcs(bytes: &[u8], name: &str, version: &str) -> Result<Vcs, CrateFileErro
 
 /// Reads the description and keywords of a `.crate`, checking it as [`check`] does.
 pub fn metadata(bytes: &[u8], name: &str, version: &str) -> Result<Metadata, CrateFileError> {
-    let (package, _) = read(bytes, name, version)?;
+    let (manifest, _) = read(bytes, name, version)?;
+    let package = &manifest.package;
     Ok(Metadata {
         description: package
             .get("description")
@@ -93,13 +113,33 @@ pub fn metadata(bytes: &[u8], name: &str, version: &str) -> Result<Metadata, Cra
     })
 }
 
-/// The `[package]` table of a `.crate`'s `Cargo.toml`, once the archive's layout and the name and version check,
-/// and its `.cargo_vcs_info.json`, if it has one.
+/// A `.crate`'s `Cargo.toml`: its `[package]` table, and the rest of it.
+struct Manifest {
+    package: toml::Table,
+    rest: toml::Table,
+}
+
+impl Manifest {
+    fn parse(text: &str) -> Result<Self, CrateFileError> {
+        let mut rest: toml::Table = toml::from_str(text).map_err(|e| CrateFileError::Manifest {
+            reason: e.to_string(),
+        })?;
+        let Some(toml::Value::Table(package)) = rest.remove("package") else {
+            return Err(CrateFileError::Manifest {
+                reason: "no [package] table".into(),
+            });
+        };
+        Ok(Self { package, rest })
+    }
+}
+
+/// A `.crate`'s `Cargo.toml`, once the archive's layout and the name and version check, and its
+/// `.cargo_vcs_info.json`, if it has one.
 fn read(
     bytes: &[u8],
     name: &str,
     version: &str,
-) -> Result<(toml::Table, Option<String>), CrateFileError> {
+) -> Result<(Manifest, Option<String>), CrateFileError> {
     let prefix = format!("{name}-{version}/");
     let manifest_path = format!("{prefix}Cargo.toml");
     let vcs_path = format!("{prefix}.cargo_vcs_info.json");
@@ -152,15 +192,8 @@ fn read(
     let manifest = manifest.ok_or(CrateFileError::NoManifest {
         path: manifest_path,
     })?;
-    let mut manifest: toml::Table =
-        toml::from_str(&manifest).map_err(|e| CrateFileError::Manifest {
-            reason: e.to_string(),
-        })?;
-    let Some(toml::Value::Table(package)) = manifest.remove("package") else {
-        return Err(CrateFileError::Manifest {
-            reason: "no [package] table".into(),
-        });
-    };
+    let manifest = Manifest::parse(&manifest)?;
+    let package = &manifest.package;
     let found_name = package.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let found_version = package
         .get("version")
@@ -172,7 +205,227 @@ fn read(
             expected: format!("{name} {version}"),
         });
     }
-    Ok((package, vcs))
+    Ok((manifest, vcs))
+}
+
+/// The index line is built from the metadata, so it describes the crate only when the metadata says what the
+/// packaged manifest says. Returns the first field on which they differ in meaning (not in spelling), or `None`.
+///
+/// Cargo writes both sides from one manifest. The packaged `Cargo.toml` names a dependency's registry by
+/// `registry-index`, and names none for crates.io; the metadata leaves it out for the registry published to and
+/// gives the index URL otherwise. Both leave out dev-dependencies without a version.
+fn index_mismatch(manifest: &Manifest, meta: &PublishMetadata, own_index: &str) -> Option<String> {
+    let package = &manifest.package;
+    // Absent is `None`, a value that is not a string `Some(None)`, which equals nothing sent.
+    let text = |key: &str| package.get(key).map(toml::Value::as_str);
+    if text("rust-version") != meta.rust_version.as_deref().map(Some) {
+        return Some("rust-version".into());
+    }
+    if text("links") != meta.links.as_deref().map(Some) {
+        return Some("links".into());
+    }
+    let features = match manifest.rest.get("features") {
+        None => Some(BTreeMap::new()),
+        Some(features) => features.as_table().and_then(|features| {
+            features
+                .iter()
+                .map(|(name, values)| Some((name.as_str(), string_set(values)?)))
+                .collect()
+        }),
+    };
+    let sent_features = meta
+        .features
+        .iter()
+        .map(|(name, values)| (name.as_str(), values.iter().map(String::as_str).collect()))
+        .collect();
+    if features != Some(sent_features) {
+        return Some("features".into());
+    }
+    let Some(packaged) = packaged_deps(&manifest.rest, own_index) else {
+        return Some("dependencies".into());
+    };
+    let mut sent = Deps::new();
+    for dep in &meta.deps {
+        let name = dep.explicit_name_in_toml.as_deref().unwrap_or(&dep.name);
+        let target = dep.target.as_deref().map(target_key);
+        insert(
+            &mut sent,
+            (dep.kind.as_str(), target, name),
+            sent_dep(dep, own_index),
+        );
+    }
+    packaged
+        .keys()
+        .chain(sent.keys())
+        .find(|key| match (packaged.get(*key), sent.get(*key)) {
+            (Some(Some(packaged)), Some(Some(sent))) => packaged != sent,
+            _ => true,
+        })
+        .map(|(_, _, name)| format!("dependency `{name}`"))
+}
+
+/// The metadata's dependency kinds, each with the manifest tables that hold it.
+const KINDS: [(&str, &[&str]); 3] = [
+    ("normal", &["dependencies"]),
+    ("build", &["build-dependencies", "build_dependencies"]),
+    ("dev", &["dev-dependencies", "dev_dependencies"]),
+];
+
+#[derive(Debug, PartialEq, Eq)]
+enum Registry<'a> {
+    This,
+    CratesIo,
+    Other(&'a str),
+}
+
+/// What the index line says of a dependency.
+#[derive(Debug, PartialEq, Eq)]
+struct Dep<'a> {
+    package: &'a str,
+    req: VersionReq,
+    features: BTreeSet<&'a str>,
+    optional: bool,
+    default_features: bool,
+    registry: Registry<'a>,
+}
+
+/// Dependencies by kind, target and name as written in the manifest. `None` is one that cannot match: unreadable,
+/// or given twice.
+type Deps<'a> = BTreeMap<(&'a str, Option<String>, &'a str), Option<Dep<'a>>>;
+
+fn insert<'a>(deps: &mut Deps<'a>, key: (&'a str, Option<String>, &'a str), dep: Option<Dep<'a>>) {
+    match deps.entry(key) {
+        Entry::Vacant(entry) => {
+            entry.insert(dep);
+        }
+        Entry::Occupied(mut entry) => {
+            entry.insert(None);
+        }
+    }
+}
+
+/// The manifest's dependencies, `manifest` without its `[package]`, or `None` when a dependency table is not a table.
+fn packaged_deps<'a>(manifest: &'a toml::Table, own_index: &str) -> Option<Deps<'a>> {
+    let mut tables = vec![(None, manifest)];
+    if let Some(targets) = manifest.get("target") {
+        for (target, table) in targets.as_table()? {
+            tables.push((Some(target_key(target)), table.as_table()?));
+        }
+    }
+    let mut deps = Deps::new();
+    for (target, table) in tables {
+        for (kind, sections) in KINDS {
+            for section in sections.iter().filter_map(|section| table.get(*section)) {
+                for (name, value) in section.as_table()? {
+                    let dep = packaged_dep(name, value, own_index);
+                    insert(&mut deps, (kind, target.clone(), name.as_str()), dep);
+                }
+            }
+        }
+    }
+    Some(deps)
+}
+
+fn packaged_dep<'a>(name: &'a str, value: &'a toml::Value, own_index: &str) -> Option<Dep<'a>> {
+    let table = match value {
+        toml::Value::String(req) => {
+            return Some(Dep {
+                package: name,
+                req: VersionReq::parse(req).ok()?,
+                features: BTreeSet::new(),
+                optional: false,
+                default_features: true,
+                registry: Registry::CratesIo,
+            });
+        }
+        toml::Value::Table(table) => table,
+        _ => return None,
+    };
+    let flag = |keys: &[&str], default: bool| match keys.iter().find_map(|key| table.get(*key)) {
+        None => Some(default),
+        Some(value) => value.as_bool(),
+    };
+    // Cargo packages a registry named in `registry` as its `registry-index`; a name left is one nothing resolves.
+    if table.contains_key("registry") {
+        return None;
+    }
+    Some(Dep {
+        package: match table.get("package") {
+            None => name,
+            Some(package) => package.as_str()?,
+        },
+        req: match table.get("version") {
+            None => VersionReq::STAR,
+            Some(req) => VersionReq::parse(req.as_str()?).ok()?,
+        },
+        features: match table.get("features") {
+            None => BTreeSet::new(),
+            Some(features) => string_set(features)?,
+        },
+        optional: flag(&["optional"], false)?,
+        default_features: flag(&["default-features", "default_features"], true)?,
+        registry: match table.get("registry-index") {
+            None => Registry::CratesIo,
+            Some(index) => registry(index.as_str()?, own_index),
+        },
+    })
+}
+
+fn sent_dep<'a>(dep: &'a PublishDep, own_index: &str) -> Option<Dep<'a>> {
+    Some(Dep {
+        package: &dep.name,
+        req: VersionReq::parse(&dep.version_req).ok()?,
+        features: dep.features.iter().map(String::as_str).collect(),
+        optional: dep.optional,
+        default_features: dep.default_features,
+        registry: match &dep.registry {
+            None => Registry::This,
+            Some(index) => registry(index, own_index),
+        },
+    })
+}
+
+fn registry<'a>(index: &'a str, own_index: &str) -> Registry<'a> {
+    if index == own_index {
+        Registry::This
+    } else if is_crates_io(index) {
+        Registry::CratesIo
+    } else {
+        Registry::Other(index)
+    }
+}
+
+/// A target as Cargo writes it in the metadata, which respaces a `cfg(…)`: whitespace beside `(`, `)`, `,` or `=`
+/// outside quotes means nothing, and is dropped; any other is part of a name, and kept.
+fn target_key(target: &str) -> String {
+    const SEPARATORS: [char; 4] = ['(', ')', ',', '='];
+    let mut key = String::with_capacity(target.len());
+    // The whitespace run outside quotes since the last character kept, decided on at the next one: one pass, as a
+    // target is outside input of up to the manifest's or the request's size.
+    let mut run = String::new();
+    let mut quoted = false;
+    for c in target.chars() {
+        if !quoted && c.is_whitespace() {
+            run.push(c);
+            continue;
+        }
+        if !key.ends_with(SEPARATORS) && !SEPARATORS.contains(&c) {
+            key.push_str(&run);
+        }
+        run.clear();
+        if c == '"' {
+            quoted = !quoted;
+        }
+        key.push(c);
+    }
+    if !key.ends_with(SEPARATORS) {
+        key.push_str(&run);
+    }
+    key
+}
+
+fn string_set(value: &toml::Value) -> Option<BTreeSet<&str>> {
+    value.as_array()?.iter().map(toml::Value::as_str).collect()
 }
 
 /// Builds a `.crate` for tests.
@@ -196,9 +449,37 @@ pub(crate) fn build(entries: &[(&str, &str)]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
     const MANIFEST: &str = "[package]\nname = \"story_engine\"\nversion = \"0.2.0\"\n";
+    const OWN: &str = "sparse+https://acme.privatecrates.dev/index/";
+
+    /// Publish metadata for `a 1.0.0` with no dependencies or features, `fields` replacing what they name.
+    fn sent(fields: Value) -> PublishMetadata {
+        let mut meta = json!({"name": "a", "vers": "1.0.0", "deps": [], "features": {}});
+        meta.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        serde_json::from_value(meta).unwrap()
+    }
+
+    fn named(name: &str, version: &str) -> PublishMetadata {
+        sent(json!({"name": name, "vers": version}))
+    }
+
+    /// A dependency on crates.io's `name ^1.0` as Cargo sends it, `fields` replacing what they name.
+    fn dep(name: &str, fields: Value) -> Value {
+        let mut dep = json!({
+            "name": name, "version_req": "^1.0", "features": [], "optional": false, "default_features": true,
+            "target": null, "kind": "normal", "registry": "https://github.com/rust-lang/crates.io-index",
+        });
+        dep.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        dep
+    }
 
     #[test]
     fn accepts_a_matching_crate() {
@@ -206,7 +487,216 @@ mod tests {
             ("story_engine-0.2.0/Cargo.toml", MANIFEST),
             ("story_engine-0.2.0/src/lib.rs", ""),
         ]);
-        assert_eq!(check(&bytes, "story_engine", "0.2.0"), Ok(()));
+        assert_eq!(check(&bytes, &named("story_engine", "0.2.0"), OWN), Ok(()));
+        let mut more = named("story_engine", "0.2.0");
+        more.deps = sent(json!({"deps": [dep("story", json!({}))]})).deps;
+        assert_eq!(
+            check(&bytes, &more, OWN),
+            Err(CrateFileError::IndexMismatch {
+                field: "dependency `story`".into()
+            })
+        );
+    }
+
+    #[test]
+    fn index_mismatch_compares_meanings() {
+        let story = || dep("story", json!({}));
+        let differs = Some("dependency `story`");
+        let rows = [
+            (
+                "identical",
+                "rust-version = \"1.70\"\nlinks = \"z\"\n[dependencies]\nstory = \"^1.0\"\n[features]\ndefault = [\"fast\"]\nfast = []\n",
+                sent(json!({
+                    "deps": [story()], "features": {"default": ["fast"], "fast": []}, "links": "z", "rust_version": "1.70",
+                })),
+                None,
+            ),
+            (
+                "a bare requirement is a caret one",
+                "[dependencies]\nstory = \"1.0\"\n",
+                sent(json!({"deps": [story()]})),
+                None,
+            ),
+            (
+                "features in another order",
+                "[features]\nall = [\"b\", \"a\"]\na = []\nb = []\n",
+                sent(json!({"features": {"a": [], "all": ["a", "b"], "b": []}})),
+                None,
+            ),
+            (
+                "renamed",
+                "[dependencies]\nfoo = { package = \"bar\", version = \"1.0\" }\n",
+                sent(json!({"deps": [dep("bar", json!({"explicit_name_in_toml": "foo"}))]})),
+                None,
+            ),
+            (
+                "a target, spaced otherwise",
+                "[target.'cfg(target_os=\"linux\")'.build-dependencies]\nstory = \"1.0\"\n",
+                sent(
+                    json!({"deps": [dep("story", json!({"target": "cfg(target_os = \"linux\")", "kind": "build"}))]}),
+                ),
+                None,
+            ),
+            (
+                "this registry",
+                "[dependencies]\nstory = { version = \"1.0\", registry-index = \"sparse+https://acme.privatecrates.dev/index/\" }\n",
+                sent(json!({"deps": [dep("story", json!({"registry": null}))]})),
+                None,
+            ),
+            (
+                "another registry",
+                "[dependencies]\nstory = { version = \"1.0\", registry-index = \"sparse+https://other.example/index/\" }\n",
+                sent(
+                    json!({"deps": [dep("story", json!({"registry": "sparse+https://other.example/index/"}))]}),
+                ),
+                None,
+            ),
+            (
+                "a dev-dependency's features and default features",
+                "[dev-dependencies]\nstory = { version = \"1.0\", features = [\"b\", \"a\"], default_features = false }\n",
+                sent(
+                    json!({"deps": [dep("story", json!({"kind": "dev", "features": ["a", "b"], "default_features": false}))]}),
+                ),
+                None,
+            ),
+            (
+                "the underscore spellings",
+                "[dev_dependencies]\nstory = \"1.0\"\n[build_dependencies]\nplot = \"1.0\"\n",
+                sent(
+                    json!({"deps": [dep("story", json!({"kind": "dev"})), dep("plot", json!({"kind": "build"}))]}),
+                ),
+                None,
+            ),
+            (
+                "given under both spellings",
+                "[dev-dependencies]\nstory = \"1.0\"\n[dev_dependencies]\nstory = \"1.0\"\n",
+                sent(json!({"deps": [dep("story", json!({"kind": "dev"}))]})),
+                differs,
+            ),
+            (
+                "a packaged dependency still naming its registry",
+                "[dependencies]\nstory = { version = \"1.0\", registry = \"acme\" }\n",
+                sent(json!({"deps": [story()]})),
+                differs,
+            ),
+            (
+                "a target with a space inside a name",
+                "[target.'cfg(unix)'.dependencies]\nstory = \"1.0\"\n",
+                sent(json!({"deps": [dep("story", json!({"target": "cfg(un ix)"}))]})),
+                differs,
+            ),
+            (
+                "a target with a long run of spaces, read in one pass",
+                "[target.'cfg(unix)'.dependencies]\nstory = \"1.0\"\n",
+                sent(
+                    json!({"deps": [dep("story", json!({"target": format!("cfg({}unix)", " ".repeat(1 << 20))}))]}),
+                ),
+                None,
+            ),
+            (
+                "crates.io by an index URL Cargo does not send",
+                "[dependencies]\nstory = \"1.0\"\n",
+                sent(
+                    json!({"deps": [dep("story", json!({"registry": "sparse+https://index.crates.io"}))]}),
+                ),
+                differs,
+            ),
+            (
+                "only in the metadata",
+                "",
+                sent(json!({"deps": [story()]})),
+                differs,
+            ),
+            (
+                "only in the manifest",
+                "[dependencies]\nstory = \"1.0\"\n",
+                sent(json!({})),
+                differs,
+            ),
+            (
+                "sent twice",
+                "[dependencies]\nstory = \"1.0\"\n",
+                sent(json!({"deps": [story(), story()]})),
+                differs,
+            ),
+            (
+                "another requirement",
+                "[dependencies]\nstory = \"2.0\"\n",
+                sent(json!({"deps": [story()]})),
+                differs,
+            ),
+            (
+                "another kind",
+                "[build-dependencies]\nstory = \"1.0\"\n",
+                sent(json!({"deps": [story()]})),
+                differs,
+            ),
+            (
+                "optional",
+                "[dependencies]\nstory = { version = \"1.0\", optional = true }\n",
+                sent(json!({"deps": [story()]})),
+                differs,
+            ),
+            (
+                "default features",
+                "[dependencies]\nstory = { version = \"1.0\", default-features = false }\n",
+                sent(json!({"deps": [story()]})),
+                differs,
+            ),
+            (
+                "a dependency's features",
+                "[dependencies]\nstory = { version = \"1.0\", features = [\"fast\"] }\n",
+                sent(json!({"deps": [story()]})),
+                differs,
+            ),
+            (
+                "another crate under the name",
+                "[dependencies]\nstory = { package = \"tale\", version = \"1.0\" }\n",
+                sent(json!({"deps": [story()]})),
+                differs,
+            ),
+            (
+                "crates.io sent as this registry",
+                "[dependencies]\nstory = \"1.0\"\n",
+                sent(json!({"deps": [dep("story", json!({"registry": null}))]})),
+                differs,
+            ),
+            (
+                "an extra feature",
+                "[features]\nfast = []\n",
+                sent(json!({"features": {"fast": [], "slow": []}})),
+                Some("features"),
+            ),
+            (
+                "a feature's values",
+                "[features]\nfast = [\"story\"]\n",
+                sent(json!({"features": {"fast": ["story/fast"]}})),
+                Some("features"),
+            ),
+            (
+                "links",
+                "links = \"z\"\n",
+                sent(json!({"links": "y"})),
+                Some("links"),
+            ),
+            (
+                "rust-version",
+                "rust-version = \"1.70\"\n",
+                sent(json!({})),
+                Some("rust-version"),
+            ),
+        ];
+        for (case, snippet, meta, expected) in rows {
+            let manifest = Manifest::parse(&format!(
+                "[package]\nname = \"a\"\nversion = \"1.0.0\"\n{snippet}"
+            ))
+            .unwrap();
+            assert_eq!(
+                index_mismatch(&manifest, &meta, OWN).as_deref(),
+                expected,
+                "{case}"
+            );
+        }
     }
 
     #[test]
@@ -233,7 +723,7 @@ mod tests {
     fn rejects_a_mismatch() {
         let bytes = build(&[("story_engine-0.2.0/Cargo.toml", MANIFEST)]);
         assert!(matches!(
-            check(&bytes, "story_engine", "0.3.0"),
+            check(&bytes, &named("story_engine", "0.3.0"), OWN),
             Err(CrateFileError::OutsidePrefix { .. })
         ));
         let bytes = build(&[(
@@ -241,7 +731,7 @@ mod tests {
             "[package]\nname = \"story_engine\"\nversion = \"0.2.0\"\n",
         )]);
         assert!(matches!(
-            check(&bytes, "story_engine", "0.3.0"),
+            check(&bytes, &named("story_engine", "0.3.0"), OWN),
             Err(CrateFileError::Mismatch { .. })
         ));
     }
@@ -253,7 +743,7 @@ mod tests {
             ("other/evil.rs", ""),
         ]);
         assert!(matches!(
-            check(&bytes, "story_engine", "0.2.0"),
+            check(&bytes, &named("story_engine", "0.2.0"), OWN),
             Err(CrateFileError::OutsidePrefix { .. })
         ));
     }
@@ -261,12 +751,12 @@ mod tests {
     #[test]
     fn rejects_garbage_and_missing_manifests() {
         assert!(matches!(
-            check(b"not gzip", "a", "1.0.0"),
+            check(b"not gzip", &sent(json!({})), OWN),
             Err(CrateFileError::Archive { .. })
         ));
         let bytes = build(&[("a-1.0.0/src/lib.rs", "")]);
         assert!(matches!(
-            check(&bytes, "a", "1.0.0"),
+            check(&bytes, &sent(json!({})), OWN),
             Err(CrateFileError::NoManifest { .. })
         ));
     }

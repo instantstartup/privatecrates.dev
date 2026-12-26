@@ -165,12 +165,9 @@ pub async fn publish(
     }
     // Unpacked only now, for a caller allowed to publish here (an anonymous upload is never decompressed), and off
     // the async workers, since a large archive takes a while to read.
-    let (bytes, crate_name, version) = (
-        upload.crate_bytes.clone(),
-        meta.name.clone(),
-        meta.vers.clone(),
-    );
-    tokio::task::spawn_blocking(move || crate_file::check(&bytes, &crate_name, &version))
+    let (bytes, sent) = (upload.crate_bytes.clone(), meta.clone());
+    let own_index = state.config.tenant_index_url(&tenant.slug);
+    tokio::task::spawn_blocking(move || crate_file::check(&bytes, &sent, &own_index))
         .await
         .map_err(|_| ApiError::internal("reading the .crate file failed"))?
         .map_err(|e| ApiError::CrateFileInvalid {

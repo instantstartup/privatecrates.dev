@@ -499,10 +499,10 @@ pub async fn login_page(
     State(state): State<Arc<AppState>>,
     TenantHost(tenant): TenantHost,
 ) -> impl IntoResponse {
-    let base = state.config.tenant_base_url(&tenant.slug);
     let apex = state.config.apex_url();
     // The same page for every name, registry or not, and without the organisation's name (SPEC §6.7).
     let slug = &tenant.slug;
+    let index = state.config.tenant_index_url(slug);
     let install = privatecrates_common::install::ci_action_step("cargo-credential-privatecrates");
     let checkout = privatecrates_common::install::CHECKOUT_ACTION;
     let headers = [
@@ -532,7 +532,7 @@ project using this registry. To sign in before building (for example, before ope
 <pre>cargo login --registry {slug}</pre>
 <p>A project that does not use the registry yet needs it in <code>.cargo/config.toml</code>:</p>
 <pre>[registries.{slug}]
-index = "sparse+{base}/index/"
+index = "{index}"
 credential-provider = ["cargo-credential-privatecrates"]</pre>
 <p>and dependencies that name it, in <code>Cargo.toml</code>:</p>
 <pre>my_crate = {{ version = "1", registry = "{slug}" }}</pre>

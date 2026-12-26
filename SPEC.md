@@ -437,7 +437,8 @@ Validation, rejected with Cargo's error format `{"errors":[{"detail":"…"}]}` a
 3. **Version:** valid semver, and not already in the index. Versions are immutable; a yanked version cannot be
    re-published.
 4. **Size:** the `.crate` is at most `MAX_CRATE_BYTES` (default 20 MiB).
-5. **Metadata:** the `.crate` is a gzip tar whose `Cargo.toml` name and version match the metadata.
+5. **Metadata:** the `.crate` is a gzip tar whose `Cargo.toml` agrees with the metadata on name, version,
+   dependencies, features, `links` and `rust-version`.
 6. **Dependencies:** each one is either in this registry (and readable by the publisher) or from crates.io. Any
    other registry is refused.
 

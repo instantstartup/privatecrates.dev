@@ -864,13 +864,15 @@ async fn dependencies_must_be_here_or_on_crates_io() {
     )
     .await;
 
-    let bad = Crate::new("story_engine", "0.1.0", "acme/story-engine").dep("missing", "^1", None);
+    let bad =
+        Crate::new("story_engine", "0.1.0", "acme/story-engine").dep(&h, "missing", "^1", None);
     let token = h.publish_token("acme/story-engine", repo, "release.yml", &bad);
     let response = h.publish(&bad, &token).await;
     assert_eq!(response.status(), 400);
     assert!(error_detail(response).await.contains("missing"));
 
     let foreign = Crate::new("story_engine", "0.1.0", "acme/story-engine").dep(
+        &h,
         "x",
         "^1",
         Some("sparse+https://other.example/index/"),
@@ -879,8 +881,9 @@ async fn dependencies_must_be_here_or_on_crates_io() {
     assert_eq!(h.publish(&foreign, &token).await.status(), 400);
 
     let good = Crate::new("story_engine", "0.1.0", "acme/story-engine")
-        .dep("story_core", "^0.1", None)
+        .dep(&h, "story_core", "^0.1", None)
         .dep(
+            &h,
             "serde",
             "^1",
             Some("https://github.com/rust-lang/crates.io-index"),
@@ -896,6 +899,42 @@ async fn dependencies_must_be_here_or_on_crates_io() {
     assert_eq!(
         line["deps"][1]["registry"],
         "https://github.com/rust-lang/crates.io-index"
+    );
+}
+
+#[tokio::test]
+async fn a_dependency_the_crate_file_lacks_is_refused() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    h.publish_from_ci(
+        "acme/story-engine",
+        repo,
+        &Crate::new("story_core", "0.1.0", "acme/story-engine"),
+    )
+    .await;
+    let mut krate = Crate::new("story_engine", "0.1.0", "acme/story-engine").dep(
+        &h,
+        "story_core",
+        "^0.1",
+        None,
+    );
+    krate.manifest_deps.clear();
+    let commits = h.fake.commits(h.org.storage_repo).len();
+    let token = h.publish_token("acme/story-engine", repo, "release.yml", &krate);
+    let response = h.publish(&krate, &token).await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["errors"][0]["code"], "publish::crate_file_invalid");
+    let detail = body["errors"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("differ on dependency `story_core`"),
+        "{detail}"
+    );
+    assert_eq!(h.fake.commits(h.org.storage_repo).len(), commits);
+    assert!(
+        h.fake
+            .file(h.org.storage_repo, "index/st/or/story_engine")
+            .is_none()
     );
 }
 
@@ -1255,7 +1294,8 @@ async fn registry_token_without_actor_reads_nothing_under_same_access() {
 async fn workflow_publish_refuses_a_dependency_its_actor_cannot_read() {
     let h = Harness::start().await;
     let (owning, other) = owning_and_other(&h).await;
-    let krate = Crate::new("website", "0.1.0", "acme/website").dep("story_engine", "^0.1", None);
+    let krate =
+        Crate::new("website", "0.1.0", "acme/website").dep(&h, "story_engine", "^0.1", None);
     let publish = async |krate: &Crate, (login, id): (&str, u64)| {
         let claims = FakeGitHub::actions_claims_for(
             &h.org,
@@ -1281,7 +1321,8 @@ async fn workflow_publish_refuses_a_dependency_its_actor_cannot_read() {
         "publish::workflow_dependency_not_found"
     );
     // A crate that does not exist gets the same answer, so the refusal never says which it is.
-    let absent = Crate::new("website", "0.1.0", "acme/website").dep("no_such_crate", "^0.1", None);
+    let absent =
+        Crate::new("website", "0.1.0", "acme/website").dep(&h, "no_such_crate", "^0.1", None);
     let absent = publish(&absent, ("outsider", h.fake.user_id(&outsider))).await;
     assert_eq!(absent.status(), 400);
     let absent: Value = absent.json().await.unwrap();
@@ -1317,7 +1358,8 @@ async fn organisation_workflow_publish_of_a_missing_dependency_is_dependency_not
     );
     h.state.discover().await.unwrap();
     let outsider = h.fake.add_user("outsider", "ghu_", &[(other, true)]);
-    let krate = Crate::new("website", "0.1.0", "acme/website").dep("no_such_crate", "^0.1", None);
+    let krate =
+        Crate::new("website", "0.1.0", "acme/website").dep(&h, "no_such_crate", "^0.1", None);
     let claims = FakeGitHub::actions_claims_for(
         &h.org,
         "acme/website",
@@ -1385,7 +1427,7 @@ async fn a_listed_bots_publish_refuses_a_dependency_from_another_repository() {
     };
 
     let dependent =
-        Crate::new("website", "0.2.0", "acme/website").dep("story_engine", "^0.1", None);
+        Crate::new("website", "0.2.0", "acme/website").dep(&h, "story_engine", "^0.1", None);
     let response = publish(&dependent).await;
     assert_eq!(response.status(), 400);
     assert_eq!(

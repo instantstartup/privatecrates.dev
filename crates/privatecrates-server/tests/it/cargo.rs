@@ -47,8 +47,8 @@ impl<'a> Cargo<'a> {
         std::fs::write(
             dir.path().join(".cargo/config.toml"),
             format!(
-                "[registries.acme]\nindex = \"sparse+{}/index/\"\ncredential-provider = \"cargo:token\"\n",
-                self.h.base()
+                "[registries.acme]\nindex = \"{}\"\ncredential-provider = \"cargo:token\"\n",
+                self.h.index()
             ),
         )
         .unwrap();
@@ -56,6 +56,34 @@ impl<'a> Cargo<'a> {
         std::fs::write(dir.path().join("src/lib.rs"), format!("//! {name}\n")).unwrap();
         dir
     }
+}
+
+/// Commits everything in `dir` to a new git repository, as a crate's checkout.
+fn commit_all(dir: &Path, message: &str) {
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    std::fs::write(dir.join(".gitignore"), "/target\n").unwrap();
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", message]);
+}
+
+/// Lets `alice`, who can push to the crate's repository, publish `story_engine` with `cargo publish`.
+fn allow_manual_publish(h: &Harness, repo: u64) {
+    h.fake.write_file(
+        h.org.storage_repo,
+        "owners/story_engine.toml",
+        &format!(
+            "repository_id = {repo}\nrepository = \"acme/story-engine\"\npublish_workflows = [\"release.yml\"]\nallow_manual_publish = true\n"
+        ),
+    );
 }
 
 #[tokio::test]
@@ -100,13 +128,7 @@ async fn cargo_consumes_publishes_and_yanks() {
     assert!(stderr.contains("story_engine"), "{stderr}");
 
     // With manual publishing allowed, `cargo publish` from a machine works.
-    h.fake.write_file(
-        h.org.storage_repo,
-        "owners/story_engine.toml",
-        &format!(
-            "repository_id = {repo}\nrepository = \"acme/story-engine\"\npublish_workflows = [\"release.yml\"]\nallow_manual_publish = true\n"
-        ),
-    );
+    allow_manual_publish(&h, repo);
     h.refresh().await;
     let krate = cargo.project(
         "story_engine",
@@ -129,19 +151,7 @@ async fn cargo_consumes_publishes_and_yanks() {
     assert!(!ok);
     assert!(stderr.contains("clean git checkout"), "{stderr}");
     // From a committed checkout, it is published, recording the commit.
-    let git = |args: &[&str]| {
-        let status = std::process::Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-            .args(args)
-            .current_dir(krate.path())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
-    std::fs::write(krate.path().join(".gitignore"), "/target\n").unwrap();
-    git(&["init", "-q"]);
-    git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "story_engine 0.2.0"]);
+    commit_all(krate.path(), "story_engine 0.2.0");
     let (ok, stderr) = cargo
         .run(
             krate.path(),
@@ -187,6 +197,105 @@ async fn cargo_consumes_publishes_and_yanks() {
         .file(h.org.storage_repo, "index/st/or/story_engine")
         .unwrap();
     assert!(index.lines().next().unwrap().contains("\"yanked\":true"));
+}
+
+/// What `cargo publish` sends as metadata agrees with the manifest it packages, for every shape of dependency.
+#[tokio::test]
+async fn cargo_publishes_every_dependency_shape() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    for name in [
+        "story_engine",
+        "plot",
+        "scene",
+        "cast",
+        "props",
+        "lore",
+        "chapter",
+    ] {
+        h.publish_from_ci(
+            "acme/story-engine",
+            repo,
+            &Crate::new(name, "0.1.0", "acme/story-engine"),
+        )
+        .await;
+    }
+    let pusher = h.fake.add_user("alice", "ghu_", &[(repo, true)]);
+    allow_manual_publish(&h, repo);
+    h.refresh().await;
+    let cargo = Cargo::new(&h);
+    let krate = cargo.project(
+        "story_engine",
+        "[package]\nname = \"story_engine\"\nversion = \"0.2.0\"\nedition = \"2024\"\nlicense = \"MIT\"\n\
+         description = \"Stories\"\nrepository = \"https://github.com/acme/story-engine\"\n\
+         rust-version = \"1.85\"\nlinks = \"story\"\n\n\
+         [dependencies]\n\
+         chapter = \"0.1\"\n\
+         tale = { package = \"plot\", version = \"0.1\", registry = \"acme\" }\n\
+         scene = { version = \"0.1\", registry = \"acme\", optional = true, default-features = false }\n\n\
+         [features]\nstaging = [\"dep:scene\"]\n\n\
+         [target.'cfg(unix)'.dependencies]\ncast = { version = \"0.1\", registry = \"acme\" }\n\n\
+         [build-dependencies]\nprops = { version = \"0.1\", registry = \"acme\" }\n\n\
+         [dev-dependencies]\nlore = { version = \"0.1\", registry = \"acme\" }\nhelper = { path = \"helper\" }\n",
+    );
+    // `chapter` is a crates.io dependency to Cargo, which resolves it from this registry with no network.
+    let config = krate.path().join(".cargo/config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[source.crates-io]\nreplace-with = \"acme\"\n");
+    std::fs::write(&config, text).unwrap();
+    std::fs::write(krate.path().join("build.rs"), "fn main() {}\n").unwrap();
+    std::fs::create_dir_all(krate.path().join("helper/src")).unwrap();
+    std::fs::write(
+        krate.path().join("helper/Cargo.toml"),
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(krate.path().join("helper/src/lib.rs"), "").unwrap();
+    commit_all(krate.path(), "story_engine 0.2.0");
+
+    let (ok, stderr) = cargo
+        .run(
+            krate.path(),
+            &pusher,
+            &["publish", "--registry", "acme", "--no-verify"],
+        )
+        .await;
+    assert!(ok, "publish failed:\n{stderr}");
+    let index = h
+        .fake
+        .file(h.org.storage_repo, "index/st/or/story_engine")
+        .unwrap();
+    let line: serde_json::Value = serde_json::from_str(index.lines().last().unwrap()).unwrap();
+    let mut deps: Vec<(&str, &str)> = line["deps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|dep| (dep["kind"].as_str().unwrap(), dep["name"].as_str().unwrap()))
+        .collect();
+    deps.sort();
+    // The dev-dependency without a version is left out on both sides.
+    assert_eq!(
+        deps,
+        [
+            ("build", "props"),
+            ("dev", "lore"),
+            ("normal", "cast"),
+            ("normal", "chapter"),
+            ("normal", "scene"),
+            ("normal", "tale"),
+        ]
+    );
+    // Cargo sends crates.io by its git index URL, whatever replaces it.
+    let chapter = line["deps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dep| dep["name"] == "chapter")
+        .unwrap();
+    assert_eq!(
+        chapter["registry"],
+        "https://github.com/rust-lang/crates.io-index"
+    );
 }
 
 #[tokio::test]

@@ -240,6 +240,11 @@ impl Harness {
         format!("{}{path}", self.base())
     }
 
+    /// The index URL clients configure for the registry.
+    pub fn index(&self) -> String {
+        privatecrates_common::audience::index_url(&self.base())
+    }
+
     /// The website's URL, on the apex host.
     pub fn apex(&self, path: &str) -> String {
         format!("http://localhost:{}{path}", self.port)
@@ -372,6 +377,8 @@ pub struct Crate {
     pub version: String,
     pub repository: Option<String>,
     pub deps: Vec<Value>,
+    /// The `[dependencies]` lines of the `.crate`'s `Cargo.toml`, as `cargo package` writes `deps`.
+    pub manifest_deps: Vec<String>,
     /// Extra files in the archive, to vary the bytes.
     pub extra: String,
     pub description: Option<String>,
@@ -394,6 +401,7 @@ impl Crate {
             version: version.into(),
             repository: Some(format!("https://github.com/{repository}")),
             deps: Vec::new(),
+            manifest_deps: Vec::new(),
             extra: String::new(),
             description: None,
             keywords: Vec::new(),
@@ -437,11 +445,20 @@ impl Crate {
         self
     }
 
-    pub fn dep(mut self, name: &str, req: &str, registry: Option<&str>) -> Self {
+    /// A dependency on `name` in `registry`'s index, or in `h`'s when `None`.
+    pub fn dep(mut self, h: &Harness, name: &str, req: &str, registry: Option<&str>) -> Self {
         self.deps.push(json!({
             "name": name, "version_req": req, "features": [], "optional": false,
             "default_features": true, "target": null, "kind": "normal", "registry": registry,
         }));
+        // The packaged manifest names crates.io by naming no registry.
+        self.manifest_deps.push(match registry {
+            Some("https://github.com/rust-lang/crates.io-index") => format!("{name} = {req:?}"),
+            _ => format!(
+                "{name} = {{ version = {req:?}, registry-index = {:?} }}",
+                registry.map_or_else(|| h.index(), str::to_owned)
+            ),
+        });
         self
     }
 
@@ -464,6 +481,12 @@ impl Crate {
         }
         if !self.keywords.is_empty() {
             manifest.push_str(&format!("keywords = {:?}\n", self.keywords));
+        }
+        if !self.manifest_deps.is_empty() {
+            manifest.push_str("[dependencies]\n");
+            for line in &self.manifest_deps {
+                manifest.push_str(&format!("{line}\n"));
+            }
         }
         let vcs = self
             .vcs
