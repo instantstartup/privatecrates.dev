@@ -1,11 +1,6 @@
 <!-- What each App's installation can reach, read-only: every change is made on GitHub. Admins only. -->
 <script lang="ts">
-	import type {
-		AppInstallation,
-		Installations,
-		StorageRepository,
-		UnlistedInstallation
-	} from '$lib/api';
+	import type { AppInstallation, Installations, StorageRepository, UnlistedInstallation } from '$lib/api';
 	import { flagText, notListed, reachText } from './installations';
 
 	let {
@@ -60,14 +55,14 @@
 				<p>
 					<code>{storageRepository.full_name}</code> holds this registry's crates, so the storage repository
 					can't change: builds check each crate's history there. To give it another name,
-					<a href={storageRepository.settings_url} target="_blank" rel="noopener noreferrer"
-						>rename it on GitHub</a
-					>; the registry follows it.
+					<a href={storageRepository.settings_url} target="_blank" rel="noopener noreferrer">
+						rename it on GitHub
+					</a>; the registry follows it.
 				</p>
 			{:else}
 				<p>
-					To use another repository, open the storage App's settings (Configure on GitHub) and select
-					only the new one. The checklist then checks it as at first setup: its
+					To use another repository, open the storage App's settings (Configure on GitHub) and select only the
+					new one. The checklist then checks it as at first setup: its
 					<code>privatecrates.toml</code>, immutable releases, and who can read it.
 				</p>
 			{/if}
