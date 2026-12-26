@@ -243,8 +243,7 @@ export function handWrittenExceptions(text) {
 function rustFiles(dir) {
 	return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
 		const path = `${dir}/${entry.name}`;
-		if (entry.isDirectory())
-			return ['target', 'node_modules'].includes(entry.name) ? [] : rustFiles(path);
+		if (entry.isDirectory()) return ['target', 'node_modules'].includes(entry.name) ? [] : rustFiles(path);
 		return entry.isFile() && entry.name.endsWith('.rs') ? [path] : [];
 	});
 }
@@ -263,9 +262,7 @@ export function readSummarySources() {
 		.filter((name) => name.endsWith('.md'))
 		.map((name) => read(`docs/${name}`));
 	const spec = { name: 'SPEC.md', text: outsideTrustBoundary(readFileSync(SPEC, 'utf8')) };
-	const rust = rustFiles('crates')
-		.sort()
-		.map((name) => ({ name, text: rustProse(read(name).text) }));
+	const rust = rustFiles('crates').sort().map((name) => ({ name, text: rustProse(read(name).text) }));
 	return [...website, spec, ...docs, ...rust];
 }
 
