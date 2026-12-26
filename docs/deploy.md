@@ -879,7 +879,13 @@ Each release:
    the dev site now hands out workflows that install X.Y.Z.
 4. **Promote** `dev` to `main` (§10). Production gets the pages and the pin together, both naming a published release.
 
-Verify an artefact with `gh attestation verify <file> --repo instantstartup/privatecrates.dev`.
+Verify an artefact with the command below, which accepts only an attestation made by the release workflow at that
+version's tag:
+
+```sh
+gh attestation verify <file> --repo instantstartup/privatecrates.dev \
+  --signer-workflow instantstartup/privatecrates.dev/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z
+```
 
 The tag is annotated, not signed. What protects a release is the `v*` tag ruleset of setup step 4, under which only
 maintainers and admins create, change or delete a `v*` tag, together with GitHub's build-provenance attestations on

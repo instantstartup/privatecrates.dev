@@ -26,8 +26,13 @@ cargo binstall privatecrates-verify   # or: cargo install privatecrates-verify -
 privatecrates-verify --registry https://acme.privatecrates.dev   # in a clone of the storage repository
 ```
 
-`privatecrates-verify --help` lists every option. Release binaries carry GitHub build provenance; check one with
-`gh attestation verify <file> --repo instantstartup/privatecrates.dev`.
+`privatecrates-verify --help` lists every option. Release binaries carry GitHub build provenance. Check one with the
+command below, which accepts only an attestation made by the release workflow at that version's tag:
+
+```sh
+gh attestation verify <file> --repo instantstartup/privatecrates.dev \
+  --signer-workflow instantstartup/privatecrates.dev/.github/workflows/release.yml --source-ref refs/tags/v<version>
+```
 
 ## Licence
 
