@@ -939,6 +939,29 @@ async fn a_dependency_the_crate_file_lacks_is_refused() {
 }
 
 #[tokio::test]
+async fn a_crate_file_that_unpacks_past_its_bound_is_refused() {
+    let h = Harness::start().await;
+    let repo = h.repo("story-engine");
+    let mut krate = Crate::new("story_engine", "0.1.0", "acme/story-engine");
+    // Compresses to tens of KiB, so its bound is the 16 MiB floor.
+    krate.extra = "\0".repeat(17 << 20);
+    let commits = h.fake.commits(h.org.storage_repo).len();
+    let token = h.publish_token("acme/story-engine", repo, "release.yml", &krate);
+    let response = h.publish(&krate, &token).await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["errors"][0]["code"], "publish::crate_file_invalid");
+    let detail = body["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("unpacks to more than"), "{detail}");
+    assert_eq!(h.fake.commits(h.org.storage_repo).len(), commits);
+    assert!(
+        h.fake
+            .file(h.org.storage_repo, "index/st/or/story_engine")
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn yank_and_unyank_need_push() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");

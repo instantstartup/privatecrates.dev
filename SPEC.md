@@ -438,7 +438,8 @@ Validation, rejected with Cargo's error format `{"errors":[{"detail":"…"}]}` a
    re-published.
 4. **Size:** the `.crate` is at most `MAX_CRATE_BYTES` (default 20 MiB).
 5. **Metadata:** the `.crate` is a gzip tar whose `Cargo.toml` agrees with the metadata on name, version,
-   dependencies, features, `links` and `rust-version`.
+   dependencies, features, `links` and `rust-version`. Its entries are regular files and directories only, and it
+   unpacks to at most 100 times its compressed size (at least 16 MiB, at most 512 MiB).
 6. **Dependencies:** each one is either in this registry (and readable by the publisher) or from crates.io. Any
    other registry is refused.
 
