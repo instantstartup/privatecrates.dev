@@ -171,7 +171,7 @@ Can wait:
 | Roll back; what `/healthz` says while starting | [deploy.md §11](deploy.md#11-roll-back) |
 | Migrations (run by the server at start-up) and backups | [deploy.md §6.3](deploy.md#63-the-database-and-its-backups) |
 | Status page and its probes | [deploy.md §14](deploy.md#14-status-page) |
-| Alerts to the owner | [deploy.md §14.5](deploy.md#145-alerts-ntfy-and-email), [§14.6](deploy.md#146-railway-notifications) |
+| Alerts to the owner | [deploy.md §14.5](deploy.md#145-alerts-ntfy-and-email), [§14.6](deploy.md#146-railway-notifications), [§14.7](deploy.md#147-scheduled-health-check) |
 
 What scaling adds, to watch as organisations grow:
 

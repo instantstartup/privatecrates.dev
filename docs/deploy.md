@@ -1147,6 +1147,8 @@ address, when a deployment **crashes** after reaching its restart limit [R3], an
 - a process that dies after a successful deploy and is restarted sends nothing [R8]; the status page pages for that
   if it lasts two minutes.
 
+### 14.7 Scheduled health check
+
 `.github/workflows/health.yml` asks both environments' `/healthz` every 15 minutes from GitHub's runners,
 independently of the status Worker: each fails when `/healthz` does not answer 200 within 10 s, three tries 20 s
 apart. A failed run is red in the repository's Actions tab, and GitHub e-mails the account that last changed the
