@@ -4,8 +4,14 @@
 #
 #   1. build binaries for five targets on native runners, with a read-only token; then, in a separate job that runs
 #      none of the project's code, attest their build provenance;
-#   2. create the GitHub release `vX.Y.Z` with the archives and SHA256SUMS (the URLs cargo-binstall uses);
-#   3. publish the five crates to crates.io with trusted publishing (no stored token).
+#   2. sign each archive with a minisign key pair made for this run alone, in a job that runs none of the project's
+#      code and deletes the private key; the public key is the job's output;
+#   3. create the GitHub release `vX.Y.Z` with the archives, their signatures and SHA256SUMS (the URLs cargo-binstall
+#      uses, and the signatures it checks);
+#   4. check that cargo-binstall installs each binary from the release with this run's public key, and refuses it
+#      with another key;
+#   5. publish the five crates to crates.io with trusted publishing (no stored token), each binary crate's manifest
+#      carrying this run's public key.
 #
 # The server is not released here: dev runs the image ci.yml builds from `dev`, and Railway builds production from
 # `main` (docs/deploy.md).
@@ -194,9 +200,45 @@ jobs:
             dist/*
             bin/*
 
+  # Makes a key pair for this run alone and signs every archive with it, for cargo-binstall to check. It checks out
+  # nothing and runs none of the files it downloads. The private key is only ever in this job's runner temp, and is
+  # deleted at the end; only the signatures and the public key leave the job.
+  sign:
+    name: Sign the archives
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    outputs:
+      pubkey: ${{ steps.sign.outputs.pubkey }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      # apt checks the package against Ubuntu's signed index.
+      - run: sudo apt-get install -y --no-install-recommends minisign
+      - id: sign
+        run: |
+          minisign -G -W -p "$RUNNER_TEMP/minisign.pub" -s "$RUNNER_TEMP/minisign.key"
+          for f in dist/*; do
+            minisign -S -s "$RUNNER_TEMP/minisign.key" -m "$f" -x "$f.sig"
+          done
+          echo "pubkey=$(tail -n 1 "$RUNNER_TEMP/minisign.pub")" >> "$GITHUB_OUTPUT"
+          ls -l dist
+      - name: Delete the private key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/minisign.key"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigs
+          path: dist/*.sig
+          if-no-files-found: error
+
   release:
     name: GitHub release
-    needs: [check, attest]
+    needs: [check, attest, sign]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -206,6 +248,10 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigs
+          path: sigs
       - name: Checksums
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
@@ -226,17 +272,77 @@ jobs:
 
           It checks the file's SHA-256 digest against its signed provenance and fails unless the file was built by this repository's release workflow from tag $TAG. SHA256SUMS lists the same digests, for \`sha256sum --check --ignore-missing SHA256SUMS\` or \`shasum -a 256 --check --ignore-missing SHA256SUMS\` where those exist.
 
+          Each archive also has a minisign signature, \`<file>.sig\`, made with a key used only for this release. Its public key is in each binary crate's Cargo.toml on crates.io at this version, under \`[package.metadata.binstall.signing]\`; \`cargo binstall\` checks the signature on install.
+
           To build from source on crates.io instead: \`cargo install <crate> --locked\`.
           EOF
-          gh release create "$TAG" dist/* \
+          gh release create "$TAG" dist/* sigs/* \
             --verify-tag \
             --title "$TAG" \
             --generate-notes \
             --notes-file notes.md
 
+  # Installs each binary from the release as a user's `cargo binstall` would, from the manifest the next job
+  # publishes: with this run's public key it must succeed, and with another key it must fail. The command is the same
+  # both times; only the key differs.
+  signed:
+    name: Check cargo binstall accepts the signatures, and only with this release's key
+    needs: [check, sign, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-09
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      # --version and --locked fix the tool and its dependencies; cargo checks each download against the crates.io
+      # index's checksum.
+      - run: cargo install cargo-binstall --version 1.31.0 --locked
+      # apt checks the package against Ubuntu's signed index.
+      - run: sudo apt-get install -y --no-install-recommends minisign
+      # cargo-binstall below fetches one target's archive; this checks every archive the release serves.
+      - name: Check every release archive's signature against this release's key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          PUBKEY: ${{ needs.sign.outputs.pubkey }}
+        run: |
+          gh release download "$TAG" --dir "$RUNNER_TEMP/release"
+          for f in "$RUNNER_TEMP/release"/*; do
+            case "$f" in *.sig | */SHA256SUMS) continue ;; esac
+            minisign -V -P "$PUBKEY" -m "$f" -x "$f.sig"
+          done
+      - name: Install with this release's key, then refuse with another
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PUBKEY: ${{ needs.sign.outputs.pubkey }}
+        run: |
+          binstall() {
+            cargo binstall --manifest-path "crates/$1" --only-signed --disable-strategies quick-install,compile \
+              --no-confirm --force --root "$2" "$1"
+          }
+          deploy/release/binstall-signing.sh "$PUBKEY" $BINARIES
+          for bin in $BINARIES; do
+            binstall "$bin" "$RUNNER_TEMP/ok"
+          done
+          git checkout -- crates
+          minisign -G -W -p "$RUNNER_TEMP/wrong.pub" -s "$RUNNER_TEMP/wrong.key"
+          deploy/release/binstall-signing.sh "$(tail -n 1 "$RUNNER_TEMP/wrong.pub")" $BINARIES
+          for bin in $BINARIES; do
+            if binstall "$bin" "$RUNNER_TEMP/bad"; then
+              echo "::error::binstall accepted $bin with a wrong public key"
+              exit 1
+            fi
+          done
+
   publish:
     name: Publish to crates.io
-    needs: [check, release]
+    needs: [check, sign, release, signed]
     runs-on: ubuntu-24.04
     # Configure this environment (Settings -> Environments) and name it in each crate's trusted publisher on
     # crates.io. It requires a reviewer's approval before anything is published (docs/deploy.md §13).
@@ -251,6 +357,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-09
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Write this release's public key into the binary crates' manifests
+        env:
+          PUBKEY: ${{ needs.sign.outputs.pubkey }}
+        run: deploy/release/binstall-signing.sh "$PUBKEY" $BINARIES
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
       - name: Publish (in dependency order; skips versions already on crates.io, so re-runs are safe)
@@ -266,5 +376,6 @@ jobs:
               echo "$crate $VERSION is already on crates.io"
               continue
             fi
-            cargo publish --locked -p "$crate"
+            # --allow-dirty: the binary crates' signing table is the one difference from the tagged commit.
+            cargo publish --locked --allow-dirty -p "$crate"
           done

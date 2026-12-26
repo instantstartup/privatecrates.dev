@@ -188,7 +188,10 @@ GitHub may set `PRIVATECRATES_TRUST_REGISTRY_GITHUB_URL` to take a loopback regi
 
 Installing it: `cargo binstall cargo-credential-privatecrates` on a developer's machine, or `cargo install
 cargo-credential-privatecrates --locked` without cargo-binstall. Prebuilt, checksummed binaries are published with
-every release (`SHA256SUMS`), built by the release workflow with GitHub artifact attestations. In CI, the workflows
+every release (`SHA256SUMS`), built by the release workflow with GitHub artifact attestations. Each archive also
+carries a minisign signature (`<archive>.sig`), made with a key pair the release run generates for that release alone
+and deletes once it has signed; the public key is in each binary crate's `[package.metadata.binstall.signing]` on
+crates.io at that version, and `cargo binstall` checks the signature before it installs. In CI, the workflows
 we write use our composite action (§3.2), which downloads the binary for the runner, pinned to a version, and checks
 it against `SHA256SUMS` and with `gh attestation verify` before installing it: seconds rather than a compile. The
 other way is the same check as a plain-shell step (`privatecrates_common::install::ci_step`).

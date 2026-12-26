@@ -59,7 +59,7 @@ Every command takes `--domain` for another deployment (`--domain dev.privatecrat
 ## Install
 
 ```sh
-cargo binstall cargo-privatecrates   # prebuilt, attested binary
+cargo binstall cargo-privatecrates   # prebuilt
 # or
 cargo install --locked cargo-privatecrates
 ```
