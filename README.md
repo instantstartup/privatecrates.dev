@@ -14,6 +14,7 @@ with GitHub's device flow through a Cargo credential provider; CI needs no store
 | Path | What | Licence |
 |---|---|---|
 | [`crates/privatecrates-server`](crates/privatecrates-server) | The hosted service: registry, website and account API, webhooks. Its own Cargo workspace | BUSL-1.1 |
+| [`crates/privatecrates-keyed-lock`](crates/privatecrates-keyed-lock) | Locks by key for the server: an entry lives while someone holds or awaits it (not published) | BUSL-1.1 |
 | [`crates/cargo-credential-privatecrates`](crates/cargo-credential-privatecrates) | Cargo credential provider (device flow, Actions OIDC) | MIT OR Apache-2.0 |
 | [`crates/cargo-privatecrates`](crates/cargo-privatecrates) | `cargo privatecrates`: sign in, onboard an organisation, configure crate repositories, check them | MIT OR Apache-2.0 |
 | [`crates/privatecrates-verify`](crates/privatecrates-verify) | Verifier customers run against their storage repository | MIT OR Apache-2.0 |
