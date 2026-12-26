@@ -111,7 +111,7 @@ manager: Railway is where they live, but it is not a backup.
 | Name | Generate with | Notes |
 |---|---|---|
 | `REGISTRY_TOKEN_PRIVATE_KEY` | `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256` | For local development only: the EC P-256 key, PKCS #8 PEM, that signs read-only registry tokens (`pcr_…`, ES256). A deployment names a Cloud KMS key version in `REGISTRY_TOKEN_KMS_KEY` instead (§7). Each environment has its own key; never copy one environment's to another. |
-| `SESSION_SECRET` | `openssl rand -base64 48` | Encrypts the `__Host-pc_session` cookie (AES-256-GCM): for local development, or in a deployment until `SESSION_KEY_WRAPPED` (§7) holds the key instead. Rotating it signs everyone out. |
+| `SESSION_SECRET` | `openssl rand -base64 48` | For local development only: encrypts the `__Host-pc_session` cookie (AES-256-GCM). A deployment refuses it and takes the key from `SESSION_KEY_WRAPPED` instead (§7). Rotating it signs everyone out. |
 | `WEBHOOK_SECRET` | `openssl rand -hex 32` | Verifies GitHub webhook deliveries. It takes one or more values separated by commas (no value may contain a comma) and accepts a delivery signed with any of them. Set **both** Apps of an environment to the same value (§4.3); §12 says how to rotate it using two values. |
 
 For example:
@@ -119,8 +119,7 @@ For example:
 ```sh
 umask 077; mkdir -p ~/privatecrates-secrets/dev ~/privatecrates-secrets/production
 for env in dev production; do
-  openssl rand -base64 48 | tr -d '\n' > ~/privatecrates-secrets/$env/SESSION_SECRET
-  openssl rand -hex 32    | tr -d '\n' > ~/privatecrates-secrets/$env/WEBHOOK_SECRET
+  openssl rand -hex 32 | tr -d '\n' > ~/privatecrates-secrets/$env/WEBHOOK_SECRET
 done
 ```
 
@@ -173,7 +172,8 @@ jq '{id, slug, name, client_id, html_url}' dev-reader.json
 
 The conversion needs no authentication (the code is the credential) and returns `id`, `slug`, `client_id`,
 `client_secret`, `webhook_secret` and `pem` (the private key) [G2]. The key cannot be downloaded again; if it is lost,
-generate a new one in the App's settings.
+generate a new one in the App's settings. The `pem` is imported into the environment's Cloud KMS key (§6.2), never
+set on Railway: a deployment refuses `READER_APP_PRIVATE_KEY` and `STORAGE_APP_PRIVATE_KEY`.
 
 If GitHub gives an App a different slug than expected (for example because the name is taken), use the name it
 accepted everywhere below: the slug goes into `READER_APP_SLUG` / `STORAGE_APP_SLUG`, and the storage App's bot login
@@ -372,16 +372,17 @@ railway variable set -e $E -s $S --skip-deploys BASE_DOMAIN=dev.privatecrates.de
 # A reference to the environment's own Postgres service, resolved by Railway (single quotes: no shell expansion)
 railway variable set -e $E -s $S --skip-deploys 'DATABASE_URL=${{Postgres.DATABASE_URL}}'
 railway variable set -e $E -s $S --skip-deploys REGISTRY_TOKEN_KMS_KEY=<key version name>
-railway variable set -e $E -s $S --skip-deploys SESSION_SECRET        --stdin < $D/$E/SESSION_SECRET
+railway variable set -e $E -s $S --skip-deploys READER_APP_KMS_KEY=<key version name> STORAGE_APP_KMS_KEY=<key version name>
+railway variable set -e $E -s $S --skip-deploys SESSION_KEY_KMS=<key name>
+railway variable set -e $E -s $S --skip-deploys SESSION_KEY_WRAPPED   --stdin < $D/$E/SESSION_KEY_WRAPPED
+railway variable set -e $E -s $S --skip-deploys KMS_CREDENTIALS       --stdin < $D/$E/kms-credentials.json
 railway variable set -e $E -s $S --skip-deploys WEBHOOK_SECRET        --stdin < $D/$E/WEBHOOK_SECRET
 
 # From the manifest conversions (§4.1)
 R=$D/dev-reader.json T=$D/dev-storage.json
 railway variable set -e $E -s $S --skip-deploys READER_APP_ID="$(jq -r .id $R)" READER_APP_SLUG="$(jq -r .slug $R)" READER_APP_CLIENT_ID="$(jq -r .client_id $R)"
 jq -r .client_secret $R | tr -d '\n' | railway variable set -e $E -s $S --skip-deploys READER_APP_CLIENT_SECRET --stdin
-jq -r .pem $R           | railway variable set -e $E -s $S --skip-deploys READER_APP_PRIVATE_KEY --stdin
 railway variable set -e $E -s $S --skip-deploys STORAGE_APP_ID="$(jq -r .id $T)" STORAGE_APP_SLUG="$(jq -r .slug $T)"
-jq -r .pem $T           | railway variable set -e $E -s $S --skip-deploys STORAGE_APP_PRIVATE_KEY --stdin
 
 # From scripts/stripe-setup.sh (§5)
 railway variable set -e $E -s $S --skip-deploys STRIPE_PRICE_ID=<price_…>
@@ -389,8 +390,16 @@ printf '%s' '<whsec_…>'        | railway variable set -e $E -s $S --skip-deplo
 printf '%s' "$STRIPE_SECRET_KEY" | railway variable set -e $E -s $S STRIPE_SECRET_KEY --stdin   # this one deploys
 ```
 
-For production, repeat with `E=production`, `BASE_DOMAIN=privatecrates.dev`, the `prod-*.json` conversions and the
-live-mode Stripe values. Check with `railway variable list -e $E -s $S` (it prints values: mind your screen).
+Each environment has its own Cloud KMS key ring, `privatecrates-<env>`, holding four keys: `reader-app` and
+`storage-app` (`RSA_SIGN_PKCS1_2048_SHA256`, each the App's conversion `pem` imported), `registry-token`
+(`EC_SIGN_P256_SHA256`) and `session-key` (symmetric, which encrypts the 32-byte key in `SESSION_KEY_WRAPPED`).
+`KMS_CREDENTIALS` is the JSON key of the environment's service account, granted `roles/cloudkms.signer` on the three
+signing keys, `roles/cloudkms.publicKeyViewer` on `registry-token` and `roles/cloudkms.cryptoKeyDecrypter` on
+`session-key`, and nothing else.
+
+For production, repeat with `E=production`, `BASE_DOMAIN=privatecrates.dev`, the `prod-*.json` conversions, its own
+key ring and the live-mode Stripe values. Check with `railway variable list -e $E -s $S` (it prints values: mind your
+screen).
 
 Once the variables are in, delete the local copies of the private keys and client secrets, or move them into the
 password manager.
@@ -521,22 +530,22 @@ secrets must never be logged, committed or shared).
 |---|---|---|---|---|
 | `BASE_DOMAIN` | no | `dev.privatecrates.dev` | `privatecrates.dev` | Apex host; tenants are `{slug}.BASE_DOMAIN`. |
 | `DATABASE_URL` | **yes** | `${{Postgres.DATABASE_URL}}` | `${{Postgres.DATABASE_URL}}` | §6.3. A Railway reference to the environment's Postgres; the durable records (SPEC §10.1). Required: the server refuses to start without it (except for local development over `http`). |
-| `REGISTRY_TOKEN_PRIVATE_KEY` | **yes** | unset | unset | PEM, multi-line; the EC P-256 key that signs `pcr_` tokens (ES256). For local development (§3); or set `REGISTRY_TOKEN_KMS_KEY` instead, never both. |
+| `REGISTRY_TOKEN_PRIVATE_KEY` | **yes** | unset (refused) | unset (refused) | PEM, multi-line; the EC P-256 key that signs `pcr_` tokens (ES256). For local development only (§3); a deployment refuses to start with it. |
 | `REGISTRY_TOKEN_KMS_KEY` | no | key version name | key version name | In place of `REGISTRY_TOKEN_PRIVATE_KEY`: the Cloud KMS key version, of algorithm `EC_SIGN_P256_SHA256`, that signs `pcr_` tokens, `projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N`. Its public half is fetched once at start and verifies every token; a key of another algorithm, or a failed fetch, stops the start. The server never holds the private key. |
-| `SESSION_SECRET` | **yes** | generated, until `SESSION_KEY_WRAPPED` is set, then unset | generated, until `SESSION_KEY_WRAPPED` is set, then unset | §3. Encrypts the `__Host-pc_session` cookie. Set it or `SESSION_KEY_WRAPPED`, never both. |
-| `SESSION_KEY_WRAPPED` | **yes** | wrapped key, once the KMS key exists | wrapped key, once the KMS key exists | In place of `SESSION_SECRET`: the base64 of a 32-byte key encrypted by `SESSION_KEY_KMS`; decrypted once at start, so a page view never calls KMS. A failed decrypt stops the start. |
+| `SESSION_SECRET` | **yes** | unset (refused) | unset (refused) | §3. Encrypts the `__Host-pc_session` cookie. For local development only; a deployment refuses to start with it. |
+| `SESSION_KEY_WRAPPED` | **yes** | wrapped key | wrapped key | In place of `SESSION_SECRET`: the base64 of a 32-byte key encrypted by `SESSION_KEY_KMS`; decrypted once at start, so a page view never calls KMS. A failed decrypt stops the start. |
 | `SESSION_KEY_KMS` | no | key name | key name | Required with `SESSION_KEY_WRAPPED`: the Cloud KMS symmetric key that decrypts it, `projects/…/locations/…/keyRings/…/cryptoKeys/…`. |
 | `WEBHOOK_SECRET` | **yes** | generated | generated | §3. GitHub webhook signatures; set on both Apps. |
 | `READER_APP_ID` | no | conversion `id` | conversion `id` | Reader App ID. |
 | `READER_APP_SLUG` | no | `privatecrates-dev-reader` | `privatecrates-reader` | Conversion `slug`; builds `https://github.com/apps/{slug}/installations/new`. |
 | `READER_APP_CLIENT_ID` | no | conversion `client_id` | conversion `client_id` | Web sign-in and the credential provider's device flow. |
 | `READER_APP_CLIENT_SECRET` | **yes** | conversion `client_secret` | conversion `client_secret` | Web sign-in code exchange. |
-| `READER_APP_PRIVATE_KEY` | **yes** | conversion `pem` until `READER_APP_KMS_KEY` is set, then unset | conversion `pem` until `READER_APP_KMS_KEY` is set, then unset | PEM, multi-line; signs the App's JWTs. For local development; or set `READER_APP_KMS_KEY` instead, never both. |
-| `READER_APP_KMS_KEY` | no | key version name, once the KMS key exists | key version name, once the KMS key exists | In place of `READER_APP_PRIVATE_KEY`: the Cloud KMS key version that signs the App's JWTs, `projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N`. The server never holds the private key. |
+| `READER_APP_PRIVATE_KEY` | **yes** | unset (refused) | unset (refused) | PEM, multi-line; signs the App's JWTs. For local development only; a deployment refuses to start with it. |
+| `READER_APP_KMS_KEY` | no | key version name | key version name | In place of `READER_APP_PRIVATE_KEY`: the Cloud KMS key version that signs the App's JWTs, `projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/N`. The server never holds the private key. |
 | `STORAGE_APP_ID` | no | conversion `id` | conversion `id` | Storage App ID. |
 | `STORAGE_APP_SLUG` | no | `privatecrates-dev-storage` | `privatecrates-storage` | Conversion `slug`; install link in onboarding. |
-| `STORAGE_APP_PRIVATE_KEY` | **yes** | conversion `pem` until `STORAGE_APP_KMS_KEY` is set, then unset | conversion `pem` until `STORAGE_APP_KMS_KEY` is set, then unset | PEM, multi-line; signs the App's JWTs. For local development; or set `STORAGE_APP_KMS_KEY` instead, never both. |
-| `STORAGE_APP_KMS_KEY` | no | key version name, once the KMS key exists | key version name, once the KMS key exists | In place of `STORAGE_APP_PRIVATE_KEY`, as `READER_APP_KMS_KEY`. |
+| `STORAGE_APP_PRIVATE_KEY` | **yes** | unset (refused) | unset (refused) | PEM, multi-line; signs the App's JWTs. For local development only; a deployment refuses to start with it. |
+| `STORAGE_APP_KMS_KEY` | no | key version name | key version name | In place of `STORAGE_APP_PRIVATE_KEY`, as `READER_APP_KMS_KEY`. |
 | `KMS_CREDENTIALS` | **yes** | service account JSON key | service account JSON key | Required when any `*_KMS_KEY` or `SESSION_KEY_KMS` is set. The key of a service account granted only `roles/cloudkms.signer` on the Apps' keys and the registry-token key, `roles/cloudkms.publicKeyViewer` on the registry-token key, and `roles/cloudkms.cryptoKeyDecrypter` on the session key: it can ask KMS to sign or decrypt with them, never read them. |
 | `STRIPE_SECRET_KEY` | **yes** | `sk_test_…` / `rk_test_…` | `sk_live_…` / `rk_live_…` | Stripe API key (§5). |
 | `STRIPE_WEBHOOK_SECRET` | **yes** | `whsec_…` (test endpoint) | `whsec_…` (live endpoint) | From `stripe-setup.sh`. |
@@ -820,8 +829,8 @@ succeeded, they answer 503 at once. Until the first discovery succeeds, `/health
 | --- | --- | --- |
 | `ok` (200) | Tenants discovered | Nothing |
 | `discovering tenants` | The first discovery has not finished | Wait |
-| `GitHub refused the Reader App` | GitHub answered 401 to the Reader App's JWT | Check `READER_APP_ID` and `READER_APP_PRIVATE_KEY` (or `READER_APP_KMS_KEY`) |
-| `GitHub refused the Storage App` | GitHub answered 401 to the Storage App's JWT | Check `STORAGE_APP_ID` and `STORAGE_APP_PRIVATE_KEY` (or `STORAGE_APP_KMS_KEY`) |
+| `GitHub refused the Reader App` | GitHub answered 401 to the Reader App's JWT | Check `READER_APP_ID` and `READER_APP_KMS_KEY` (`READER_APP_PRIVATE_KEY` in local development) |
+| `GitHub refused the Storage App` | GitHub answered 401 to the Storage App's JWT | Check `STORAGE_APP_ID` and `STORAGE_APP_KMS_KEY` (`STORAGE_APP_PRIVATE_KEY` in local development) |
 | `tenant discovery failed; see the log` | GitHub did not answer in time, limited our rate, or answered with an error | Read the `tenant discovery failed; retrying` line in the log for which; once GitHub answers, it recovers by itself |
 
 The log says the same at `error` level, with the App's id and the variables to check, never their values. A deploy
@@ -833,10 +842,9 @@ has succeeded, a later failure leaves `/healthz` at `ok` and the last known tena
 | Secret | How | Effect |
 |---|---|---|
 | `REGISTRY_TOKEN_KMS_KEY` | create a new key version (`EC_SIGN_P256_SHA256`), set its name, deploy | outstanding `pcr_` tokens stop working once the deploy is live; CI jobs re-exchange |
-| `SESSION_SECRET` | new value, set, deploy | everyone is signed out of the website |
 | `SESSION_KEY_WRAPPED` | encrypt a new 32-byte key with `SESSION_KEY_KMS`, set its base64, deploy | everyone is signed out of the website |
 | `WEBHOOK_SECRET` | it takes several values separated by commas: add the new value beside the old (`old,new`), deploy; set the new value on both Apps; then remove the old value and deploy again | none |
-| App private key | App settings → *Generate a private key*; set; deploy; then delete the old key in the App settings | none |
+| App private key | App settings → *Generate a private key*; import it as a new key version of the App's Cloud KMS key; set `*_APP_KMS_KEY` to that version; deploy; then delete the old key in the App settings | none |
 | `READER_APP_CLIENT_SECRET` | App settings → *Generate a new client secret*; set; deploy; delete the old one | none if the new secret is set and deployed before the old one is deleted; deleting or revoking the one in use at GitHub breaks sign-in at once (registries, discovery and `/healthz` carry on) |
 | `STRIPE_WEBHOOK_SECRET` | Dashboard → webhook → *Roll secret* (Stripe keeps the old one valid for a period you choose) | none |
 | `STRIPE_SECRET_KEY` | Dashboard → API keys → *Roll key* | none if set before the old key expires |

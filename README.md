@@ -70,12 +70,14 @@ The server is configured from the environment only. It needs, at minimum, `BASE_
 (`READER_APP_ID`, `READER_APP_CLIENT_ID`, `READER_APP_CLIENT_SECRET`, `READER_APP_PRIVATE_KEY`, `READER_APP_SLUG`,
 `STORAGE_APP_ID`, `STORAGE_APP_PRIVATE_KEY`, `STORAGE_APP_SLUG`), `REGISTRY_TOKEN_PRIVATE_KEY` (or, in a deployment,
 `REGISTRY_TOKEN_KMS_KEY`: the Cloud KMS key version that signs registry tokens), `SESSION_SECRET` (or, in a
-deployment, `SESSION_KEY_WRAPPED` and `SESSION_KEY_KMS`: the session key, decrypted by Cloud KMS at start),
-`WEBHOOK_SECRET` and the Stripe settings (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`). It
-listens on `PORT` (default 8080), serves the static website from `WEBSITE_DIR`, and answers `GET /healthz`:
-200 once it has discovered its tenants on GitHub, 503 with the reason before that.
-For local testing, `PUBLIC_SCHEME=http` and a `BASE_DOMAIN` such as `localhost:8080` let tenants be reached at
-`{slug}.localhost:8080`.
+deployment, `SESSION_KEY_WRAPPED` and `SESSION_KEY_KMS`: the session key, decrypted by Cloud KMS at start). A
+deployment names its App keys in Cloud KMS too (`READER_APP_KMS_KEY`, `STORAGE_APP_KMS_KEY`, with
+`KMS_CREDENTIALS`), and refuses to start with any `*_PRIVATE_KEY` or `SESSION_SECRET` set: they are for local
+development only. It also needs `WEBHOOK_SECRET` and the Stripe settings (`STRIPE_SECRET_KEY`,
+`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`). It listens on `PORT` (default 8080), serves the static website from
+`WEBSITE_DIR`, and answers `GET /healthz`: 200 once it has discovered its tenants on GitHub, 503 with the reason
+before that. For local testing, `PUBLIC_SCHEME=http` and a `BASE_DOMAIN` such as `localhost:8080` let tenants be
+reached at `{slug}.localhost:8080`.
 
 Every variable, what it is for and how to generate it, and the full deployment on Railway with Cloudflare DNS,
 GitHub Apps and Stripe, is in [`docs/deploy.md`](docs/deploy.md).

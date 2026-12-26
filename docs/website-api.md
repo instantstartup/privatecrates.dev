@@ -97,10 +97,11 @@ website nor the CLI fills it in on the admin's behalf.
 
 - Sign-in uses the **reader App's web flow** (needs `READER_APP_CLIENT_SECRET`). The resulting user access token is
   kept only in an encrypted, `HttpOnly`, `Secure`, `SameSite=Lax` cookie `__Host-pc_session` (AES-256-GCM, with the
-  session key: `SESSION_SECRET` locally, or in a deployment the key Cloud KMS decrypts from `SESSION_KEY_WRAPPED` at
-  start), valid until the token expires (8 hours) or the user signs out. Nothing is stored server-side. The
-  `__Host-` prefix makes browsers take the cookie only from this host, with `Secure`, `Path=/` and no `Domain`, so
-  no other host, a subdomain included, can set it; the sign-in cookie `__Host-pc_sign_in` is set the same way.
+  session key: `SESSION_SECRET` locally, or in a deployment, which refuses `SESSION_SECRET`, the key Cloud KMS
+  decrypts from `SESSION_KEY_WRAPPED` at start), valid until the token expires (8 hours) or the user signs out. Nothing
+  is stored server-side. The `__Host-` prefix makes browsers take the cookie only from this host, with `Secure`,
+  `Path=/` and no `Domain`, so no other host, a subdomain included, can set it; the sign-in cookie `__Host-pc_sign_in`
+  is set the same way.
 - State-changing requests (`POST`) must send `Content-Type: application/json` and an `Origin` equal to the apex URL;
   otherwise 403. This is the CSRF protection.
 - **Bearer tokens, for tools and agents.** `/api/session` and `/api/orgs/{org}/…` also accept
