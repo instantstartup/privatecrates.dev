@@ -28,7 +28,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 hex = "0.4.3"
 hmac = "0.13.0"
 http = "1.5.0"
-hyper = { version = "1.11.1", features = ["http1", "http2", "server"] }
+hyper = "1.11.1"
 hyper-util = { version = "0.1.21", features = ["http1", "http2", "server-auto", "service", "tokio"] }
 jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"] }
 log = { version = "0.4.34", features = ["kv"] }

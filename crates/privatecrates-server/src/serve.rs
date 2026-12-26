@@ -340,15 +340,20 @@ mod tests {
         assert!(answer.ends_with("\r\n\r\nok"), "{answer}");
     }
 
-    /// The connection is closed with no HTTP response; an HTTP/2 server's own settings frame may come first.
-    async fn assert_closed_unanswered(stream: &mut (impl AsyncRead + Unpin), within: Duration) {
+    /// The connection, which `what` names in a failure, is closed with no HTTP response; an HTTP/2 server's own
+    /// settings frame may come first.
+    async fn assert_closed_unanswered(
+        stream: &mut (impl AsyncRead + Unpin),
+        within: Duration,
+        what: &str,
+    ) {
         match read_to_close(stream, within).await {
             Ok(answer) => assert!(
                 !answer.starts_with(b"HTTP/"),
-                "{}",
+                "{what}: {}",
                 String::from_utf8_lossy(&answer)
             ),
-            Err(e) => assert_eq!(e.kind(), io::ErrorKind::ConnectionReset),
+            Err(e) => assert_eq!(e.kind(), io::ErrorKind::ConnectionReset, "{what}"),
         }
     }
 
@@ -375,10 +380,10 @@ mod tests {
 
         tokio::time::advance(Duration::from_secs(11)).await;
         for (prefix, stream) in prefixes.iter().zip(&mut slow) {
-            println!("prefix: {:?}", String::from_utf8_lossy(prefix));
             // A connection past HTTP/2's whole preface is told with a GOAWAY, which this client never answers, so
             // it is cut off only a timeout later.
-            assert_closed_unanswered(stream, Duration::from_secs(11)).await;
+            let what = format!("after {:?}", String::from_utf8_lossy(prefix));
+            assert_closed_unanswered(stream, Duration::from_secs(11), &what).await;
         }
     }
 
@@ -389,7 +394,7 @@ mod tests {
         held.write_all(HALF_HEADERS).await.unwrap();
         let mut refused = TcpStream::connect(addr).await.unwrap();
         refused.write_all(REQUEST).await.unwrap();
-        assert_closed_unanswered(&mut refused, PROMPTLY).await;
+        assert_closed_unanswered(&mut refused, PROMPTLY, "past the cap").await;
 
         // The held connection is still served, and once it ends its place is free again.
         held.write_all(REST_OF_HEADERS).await.unwrap();
@@ -409,7 +414,7 @@ mod tests {
             tokio::time::advance(Duration::from_secs(9)).await;
         }
         tokio::time::advance(Duration::from_secs(2)).await;
-        assert_closed_unanswered(&mut kept, PROMPTLY).await;
+        assert_closed_unanswered(&mut kept, PROMPTLY, "idle").await;
         tokio::time::timeout(PROMPTLY, served)
             .await
             .expect("the server kept serving the connection")
