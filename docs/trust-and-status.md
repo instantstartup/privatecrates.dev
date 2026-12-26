@@ -136,9 +136,9 @@ would hide from them.
 ```
 
 - **Integrity** reuses the verifier's checks (`privatecrates-verify`'s library: release present and immutable, digest
-  matches `cksum`, provenance signed by GitHub for the right repository, workflow and environment), run server-side
-  and cached per version forever once passed (releases are immutable). The customer's own verifier remains the
-  independent check; the dashboard says so.
+  matches `cksum`, provenance signed by GitHub for the right repository, workflow, environment and ref), run
+  server-side and cached per version forever once passed (releases are immutable). The customer's own verifier
+  remains the independent check; the dashboard says so.
 - **Audit** comes from the storage repository's commit history (publish, yank, unyank, owners and settings changes),
   newest first, paginated (`?before=`), and `GET /api/orgs/{org}/compliance/audit.csv` for auditors.
 - **Risks**: crates.io name clashes, crates allowing manual publishing, versions without provenance, and whether a

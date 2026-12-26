@@ -991,8 +991,8 @@ The pitch this supports: "don't trust us, verify us."
    - publish body parsing, including truncated and oversized bodies;
    - metadata and `.crate` consistency;
    - permission decisions from repository sets, including outside collaborators;
-   - OIDC validation: signature, audience, expiry, wrong organisation, trusted-publishing workflow and environment
-     matching, the first-publish rule;
+   - OIDC validation: signature, audience, expiry, wrong organisation, trusted-publishing workflow, environment
+     and ref matching, the first-publish rule;
    - bound publish tokens: refused when the uploaded bytes, crate or version differ from the audience;
    - manual publishing refused unless the crate allows it;
    - registry token signing and verification;
