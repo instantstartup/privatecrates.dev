@@ -1,9 +1,8 @@
 name: Publish probe
 
 # A hand run, or a push to dev that changes ci/publish-probe or this file, publishes ci/publish-probe to the dev
-# registry and reads it back; the daily run reads the latest release. GitHub registers schedules and hand runs from
-# the default branch only, so the push trigger is what runs it while dev is ahead of main. A failed scheduled run
-# e-mails the account that last changed the cron line below.
+# registry and reads it back; the daily run reads the latest release. Schedules and hand runs come from the default
+# branch, dev. A failed scheduled run e-mails the account that last changed the cron line below.
 on:
   schedule:
     - cron: "41 5 * * *"

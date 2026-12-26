@@ -1,10 +1,11 @@
 name: Health
 
-# Asks each environment's /healthz from GitHub's runners. Runs from the default branch only (GitHub's rule for
-# schedules). A failed scheduled run e-mails the account that last changed the cron line below.
+# Asks each environment's /healthz from GitHub's runners every 15 minutes, at odd minutes because GitHub delays or
+# drops scheduled runs at busy ones. Schedules run from the default branch, dev. A failed scheduled run e-mails the
+# account that last changed the cron line below.
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
