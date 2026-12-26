@@ -27,7 +27,7 @@ use crate::{
     metrics::{Metrics, Outcome},
 };
 
-use crate::capped_download::{Cap, CappedDownload, TooLarge};
+use privatecrates_capped_download::{Cap, CappedDownload, TooLarge};
 
 const USER_AGENT: &str = "privatecrates (https://privatecrates.dev)";
 /// The largest repository archive read. A storage repository holds small text files; one past this is refused rather

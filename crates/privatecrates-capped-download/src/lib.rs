@@ -7,20 +7,20 @@ use bytes::{Buf, Bytes};
 
 /// A download past its cap: the caller's error type takes it in through `From`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TooLarge {
-    pub(crate) max_bytes: u64,
+pub struct TooLarge {
+    pub max_bytes: u64,
 }
 
 /// What a download has received against its cap: every capped read counts its bytes through this.
 #[derive(Debug)]
-pub(crate) struct Cap {
+pub struct Cap {
     max_bytes: u64,
     received: u64,
 }
 
 impl Cap {
     /// A download of `declared` bytes, when its response said, refused at once when that is past `max_bytes`.
-    pub(crate) fn new(declared: Option<u64>, max_bytes: u64) -> Result<Self, TooLarge> {
+    pub fn new(declared: Option<u64>, max_bytes: u64) -> Result<Self, TooLarge> {
         if declared.is_some_and(|n| n > max_bytes) {
             return Err(TooLarge { max_bytes });
         }
@@ -32,7 +32,7 @@ impl Cap {
 
     /// Counts `n` more bytes received, refused once they pass the cap: the bytes received are what count, whatever
     /// length was declared.
-    pub(crate) fn take(&mut self, n: usize) -> Result<(), TooLarge> {
+    pub fn take(&mut self, n: usize) -> Result<(), TooLarge> {
         self.received = self.received.saturating_add(n as u64);
         if self.received > self.max_bytes {
             return Err(TooLarge {
@@ -47,7 +47,7 @@ impl Cap {
 type NextChunk<E> = Box<dyn FnMut() -> Result<Option<Bytes>, E> + Send>;
 
 /// A capped download whose chunks fail with `E`, the cap among its failures through `E: From<TooLarge>`.
-pub(crate) struct CappedDownload<E> {
+pub struct CappedDownload<E> {
     next_chunk: NextChunk<E>,
     cap: Cap,
     pending: Bytes,
@@ -58,7 +58,7 @@ pub(crate) struct CappedDownload<E> {
 
 impl<E: From<TooLarge>> CappedDownload<E> {
     /// A download of `declared` bytes, when its response said, refused at once when that is past `max_bytes`.
-    pub(crate) fn new(
+    pub fn new(
         declared: Option<u64>,
         max_bytes: u64,
         next_chunk: impl FnMut() -> Result<Option<Bytes>, E> + Send + 'static,
@@ -72,7 +72,7 @@ impl<E: From<TooLarge>> CappedDownload<E> {
     }
 
     /// Why a read failed, when the download failed rather than what read it: the call, or the cap.
-    pub(crate) fn into_error(self) -> Option<E> {
+    pub fn into_error(self) -> Option<E> {
         self.error
     }
 }

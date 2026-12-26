@@ -1,0 +1,20 @@
+[package]
+name = "privatecrates-rate"
+version = "0.1.0"
+publish = false
+description = "Rate limits for the PrivateCrates server: a token bucket, the admission of new tokens, and the pace of crates.io requests."
+license = "BUSL-1.1"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+moka = { version = "0.12.16", features = ["future"] }
+tokio = { version = "1.53.3", features = ["sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.53.3", features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

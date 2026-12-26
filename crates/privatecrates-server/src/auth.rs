@@ -14,9 +14,11 @@ use crate::{
     config::Config,
     error::ApiError,
     github::{AppKind, CollaboratorPermission, GitHub, GitHubError, RepoRef},
-    new_tokens::{Answer, NewTokens},
     oidc::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
     tenant::Tenant,
+};
+use privatecrates_rate::{
+    new_tokens::{Answer, NewTokens},
     token_bucket::TokenBucketConfig,
 };
 

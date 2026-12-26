@@ -1,7 +1,5 @@
 //! The two crates.io lookups we need: does a name exist there (SPEC §9.3), and search (SPEC §9.2).
 
-mod pacer;
-
 use std::{sync::Arc, time::Duration};
 
 use apollo_errors::Error;
@@ -10,8 +8,8 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::{error::CONTACT_EMAIL, http_error::HttpError};
-pub use pacer::Priority;
-use pacer::{Busy, Pacer};
+pub use privatecrates_rate::pacer::Priority;
+use privatecrates_rate::pacer::{Busy, Pacer};
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum CratesIoError {

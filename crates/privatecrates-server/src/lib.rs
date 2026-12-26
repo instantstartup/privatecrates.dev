@@ -3,7 +3,6 @@
 pub mod account;
 pub mod auth;
 pub mod billing;
-mod capped_download;
 pub mod compliance;
 pub mod config;
 pub mod crates_io;
@@ -19,7 +18,6 @@ pub mod kms;
 mod log_chain;
 pub mod members;
 pub mod metrics;
-mod new_tokens;
 pub mod oidc;
 pub mod pricing;
 pub mod publish;
@@ -36,7 +34,6 @@ pub mod status;
 mod storage_archive;
 pub mod telemetry;
 pub mod tenant;
-pub mod token_bucket;
 pub mod webhooks;
 pub mod website;
 

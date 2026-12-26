@@ -9,13 +9,13 @@ use std::{
 
 use bytes::Bytes;
 use privatecrates_common::{TERMS_VERSION, audience, sha256_hex};
+use privatecrates_rate::token_bucket::TokenBucketConfig;
 use privatecrates_server::{
     AppState,
     config::{self, AppConfig, AppKey, Config, SessionKey, StripeConfig, StripeMode},
     records::{self, Acceptance, Via},
     router, spawn_discovery,
     tenant::{DiscoveryError, Scope},
-    token_bucket::TokenBucketConfig,
 };
 use privatecrates_testkit::{FakeGitHub, Org, READER_APP_ID, STORAGE_APP_ID, stripe::FakeStripe};
 use serde_json::{Value, json};

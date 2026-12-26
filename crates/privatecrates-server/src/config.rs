@@ -7,11 +7,9 @@ use base64::Engine;
 use miette::Diagnostic;
 use url::Url;
 
-use crate::{
-    kms::{KmsCredentials, KmsKey, KmsKeyVersion},
-    token_bucket::TokenBucketConfig,
-};
+use crate::kms::{KmsCredentials, KmsKey, KmsKeyVersion};
 use privatecrates_common::settings::is_reserved;
+use privatecrates_rate::token_bucket::TokenBucketConfig;
 
 /// The production apex; any other `BASE_DOMAIN` is kept out of search engines.
 const PRODUCTION_DOMAIN: &str = "privatecrates.dev";

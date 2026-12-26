@@ -2538,6 +2538,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "privatecrates-capped-download"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+]
+
+[[package]]
 name = "privatecrates-common"
 version = "0.4.0"
 dependencies = [
@@ -2572,6 +2579,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "privatecrates-rate"
+version = "0.1.0"
+dependencies = [
+ "moka",
+ "tokio",
+]
+
+[[package]]
 name = "privatecrates-server"
 version = "0.1.0"
 dependencies = [
@@ -2595,9 +2610,11 @@ dependencies = [
  "miette",
  "moka",
  "opentelemetry",
+ "privatecrates-capped-download",
  "privatecrates-common",
  "privatecrates-crate-file",
  "privatecrates-keyed-lock",
+ "privatecrates-rate",
  "privatecrates-testkit",
  "privatecrates-verify",
  "reqwest",
