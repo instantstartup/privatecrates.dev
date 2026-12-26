@@ -256,11 +256,16 @@ impl Payload {
             })
     }
 
-    /// The account the event is about: the one the installation belongs to, or else the owner of the repository.
+    /// The account the event is about: the one the installation belongs to, else the owner of the repository, else the
+    /// organisation. GitHub names the installation's account only in `installation` and `installation_repositories`
+    /// events.
     fn account_id(&self) -> Option<u64> {
         let installed = self.installation.as_ref().and_then(|i| i.account.as_ref());
         let owner = self.repository.as_ref().and_then(|r| r.owner.as_ref());
-        installed.or(owner).map(|account| account.id)
+        installed
+            .or(owner)
+            .or(self.organization.as_ref())
+            .map(|account| account.id)
     }
 
     /// What a discovery the event calls for loads: the event's account; every organisation when the payload names

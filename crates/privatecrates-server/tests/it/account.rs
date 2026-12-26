@@ -888,6 +888,21 @@ async fn a_webhook_during_a_read_of_github_reads_it_again() {
 }
 
 #[tokio::test]
+async fn an_organization_webhook_reads_github_again() {
+    let h = Harness::start().await;
+    let (globex, session) = globex_on_all_repositories(&h).await;
+    let view = || h.api_get("/api/orgs/globex/onboarding", &session);
+    assert_eq!(view().await.status(), 200);
+    h.fake.clear_calls();
+    assert_eq!(view().await.status(), 200);
+    assert_eq!(setup_reads(&h), Vec::<String>::new());
+
+    h.account_webhook(&globex, "organization", "d-1").await;
+    assert_eq!(view().await.status(), 200);
+    assert_ne!(setup_reads(&h), Vec::<String>::new());
+}
+
+#[tokio::test]
 async fn all_repositories_is_not_a_storage_installation() {
     let h = Harness::start().await;
     // Its one repository is the storage repository, yet "All repositories" would cover every one created later.

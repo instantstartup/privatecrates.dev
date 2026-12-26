@@ -364,16 +364,29 @@ impl Harness {
             .unwrap()
     }
 
-    /// Delivers the reader App's webhook `event` about `org`, as GitHub sends one when the account changes: an App
-    /// installed or given other repositories, a collaborator added. `delivery` is new to the server.
+    /// Delivers the reader App's webhook `event` about `org`, shaped as GitHub sends it when the account changes: an
+    /// App installed or given other repositories, a collaborator added to its storage repository, a member or team
+    /// changed. `delivery` is new to the server.
     pub async fn account_webhook(&self, org: &Org, event: &str, delivery: &str) {
-        let payload = json!({
-            "action": "added",
-            "installation": {
-                "id": org.reader_installation,
-                "account": { "login": org.login, "id": org.id },
-            },
-        });
+        let account = json!({ "login": org.login, "id": org.id });
+        let installation = org.reader_installation;
+        let payload = match event {
+            "installation" | "installation_repositories" => json!({
+                "action": "added",
+                "installation": { "id": installation, "account": account },
+            }),
+            "member" | "repository" => json!({
+                "action": "added",
+                "installation": { "id": installation },
+                "repository": { "id": org.storage_repo, "owner": account },
+            }),
+            "organization" | "membership" | "team" => json!({
+                "action": "added",
+                "installation": { "id": installation },
+                "organization": account,
+            }),
+            _ => panic!("no account webhook of event `{event}`"),
+        };
         let response = self
             .github_webhook(READER_WEBHOOK_SECRET, event, delivery, &payload)
             .await;
