@@ -12,7 +12,7 @@ use privatecrates_common::{TERMS_VERSION, audience, sha256_hex};
 use privatecrates_rate::token_bucket::TokenBucketConfig;
 use privatecrates_server::{
     AppState,
-    config::{self, AppConfig, AppKey, Config, SessionKey, StripeConfig, StripeMode},
+    config::{self, AppConfig, Config, SessionKey, SigningKey, StripeConfig, StripeMode},
     records::{self, Acceptance, Via},
     router, spawn_discovery,
     tenant::{DiscoveryError, Scope},
@@ -146,11 +146,11 @@ impl Harness {
             storage_app_slug: "privatecrates-storage".into(),
             reader_app: AppConfig {
                 id: READER_APP_ID,
-                key: AppKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
+                key: SigningKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
             },
             storage_app: AppConfig {
                 id: STORAGE_APP_ID,
-                key: AppKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
+                key: SigningKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
             },
             registry_token_secret: REGISTRY_TOKEN_SECRET.to_vec(),
             webhook_secrets: vec![

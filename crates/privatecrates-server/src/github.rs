@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::{
-    config::{AppConfig, AppKey, Config},
+    config::{AppConfig, Config, SigningKey},
     http_error::HttpError,
     kms::{Kms, KmsError, KmsKeyVersion},
     metrics::{Metrics, Outcome},
@@ -243,8 +243,8 @@ impl App {
     /// `http` carries KMS's calls, for a key in KMS.
     fn new(config: &AppConfig, http: &reqwest::Client) -> Result<Self, GitHubError> {
         let signer = match &config.key {
-            AppKey::Pem(pem) => AppSigner::Local(EncodingKey::from_rsa_pem(pem)?),
-            AppKey::Kms { version, kms } => AppSigner::Kms(
+            SigningKey::Pem(pem) => AppSigner::Local(EncodingKey::from_rsa_pem(pem)?),
+            SigningKey::Kms { version, kms } => AppSigner::Kms(
                 Box::new(Kms::new(
                     http.clone(),
                     kms.api.clone(),
@@ -1966,8 +1966,8 @@ pub(crate) mod tests {
         config.github_api = fake.url.parse().unwrap();
         config.github_web = fake.url.parse().unwrap();
         let key = privatecrates_testkit::app_private_key().as_bytes().to_vec();
-        config.reader_app.key = AppKey::Pem(key.clone());
-        config.storage_app.key = AppKey::Pem(key);
+        config.reader_app.key = SigningKey::Pem(key.clone());
+        config.storage_app.key = SigningKey::Pem(key);
         GitHub::new(&config).unwrap()
     }
 

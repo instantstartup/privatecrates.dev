@@ -5,7 +5,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use http::StatusCode;
 use privatecrates_server::{
     AppState, StartError,
-    config::{AppKey, Config, KmsConfig, SessionKey},
+    config::{Config, KmsConfig, SessionKey, SigningKey},
     github::{AppKind, GitHubError},
     kms::{KmsCredentials, KmsError, KmsKey, KmsKeyVersion},
     tenant::DiscoveryError,
@@ -47,7 +47,7 @@ fn signed_by(kms: &FakeKms, config: &mut Config) {
         (&mut config.storage_app, STORAGE_KEY),
     ] {
         kms.register_app_key(name);
-        app.key = AppKey::Kms {
+        app.key = SigningKey::Kms {
             version: KmsKeyVersion::parse(name).unwrap(),
             kms: Box::new(settings.clone()),
         };
@@ -62,7 +62,7 @@ async fn app_calls_are_signed_by_kms() {
     discovered.unwrap();
 
     for app in [&h.state.config.reader_app, &h.state.config.storage_app] {
-        assert!(matches!(app.key, AppKey::Kms { .. }), "no PEM is held");
+        assert!(matches!(app.key, SigningKey::Kms { .. }), "no PEM is held");
     }
     assert_eq!(h.state.tenants.status(), Ok(()));
     assert!(kms.sign_calls() >= 1);
