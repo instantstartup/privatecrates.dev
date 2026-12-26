@@ -499,7 +499,6 @@ pub async fn login_page(
     State(state): State<Arc<AppState>>,
     TenantHost(tenant): TenantHost,
 ) -> impl IntoResponse {
-    let base = state.config.tenant_base_url(&tenant.slug);
     let apex = state.config.apex_url();
     // The same page for every name, registry or not, and without the organisation's name (SPEC §6.7).
     let slug = &tenant.slug;
