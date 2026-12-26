@@ -1177,7 +1177,7 @@ async fn registry_token_without_actor_reads_nothing_under_same_access() {
         .unwrap()
         .as_secs();
     let claims = json!({
-        "iss": "privatecrates",
+        "iss": h.state.config.apex_url(),
         "aud": "acme",
         "sub": other.to_string(),
         "org_id": h.org.id,

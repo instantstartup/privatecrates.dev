@@ -178,7 +178,7 @@ impl AppState {
                 config.new_tokens_per_organisation,
             ),
             oidc: Oidc::new(config.oidc_issuer.clone(), config.oidc_jwks_url.clone()),
-            registry_tokens: RegistryTokens::new(&config.registry_token_secret)?,
+            registry_tokens: RegistryTokens::new(&config.registry_token_secret, config.apex_url())?,
             crates_io: CratesIo::new(config.crates_io_api.clone()),
             asset_ids: moka::future::Cache::builder()
                 .max_capacity(1_000_000)
