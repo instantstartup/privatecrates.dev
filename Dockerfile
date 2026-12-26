@@ -61,13 +61,16 @@ RUN cd crates/privatecrates-server \
 
 # ---- Runtime: glibc + CA certificates, non-root, no shell ------------------------------------------
 FROM ${RUNTIME_IMAGE} AS runtime
+# The commit CI built the image from, which /api/status reports; declared here so the build stages stay cached.
+ARG PRIVATECRATES_COMMIT=
 WORKDIR /app
 COPY --from=server /out/privatecrates-server /app/privatecrates-server
 COPY --from=website /website/build /app/website
 # PORT is overridden by Railway at run time; the server binds 0.0.0.0:$PORT.
 ENV PORT=8080 \
     WEBSITE_DIR=/app/website \
-    RUST_LOG=info
+    RUST_LOG=info \
+    PRIVATECRATES_COMMIT=${PRIVATECRATES_COMMIT}
 EXPOSE 8080
 # distroless ":nonroot" runs as uid/gid 65532.
 USER nonroot:nonroot

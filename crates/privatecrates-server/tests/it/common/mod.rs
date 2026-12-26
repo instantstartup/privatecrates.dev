@@ -184,6 +184,7 @@ impl Harness {
             first_discovery_wait: config::FIRST_DISCOVERY_WAIT,
             discovery_interval: Duration::ZERO,
             demand_wait: config::DEMAND_WAIT,
+            commit: None,
         };
         prepare(&fake, &mut config);
         let state = Arc::new(AppState::new(config).await.unwrap());

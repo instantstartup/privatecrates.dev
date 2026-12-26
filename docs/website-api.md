@@ -435,6 +435,7 @@ Unauthenticated, `Cache-Control: no-store`: the server's own health, for the sta
 ```json
 {
   "version": "0.1.0",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
   "started_at": "2026-09-27T14:13:23Z",
   "github": {
     "window_seconds": 300,
@@ -446,7 +447,8 @@ Unauthenticated, `Cache-Control: no-store`: the server's own health, for the sta
   "tenants": 14
 }
 ```
-- `version` is the server's crate version; `started_at` when the process started; `tenants` how many organisations
+- `version` is the server's crate version; `commit` the commit the running image was built from, `null` in an
+  image CI didn't build; `started_at` when the process started; `tenants` how many organisations
   are served.
 - `github` counts every call the server made to GitHub (API, sign-in and release downloads) in the last 5 minutes
   (to within 10 seconds), by outcome: `errors` are calls with no answer or a 5xx; `rate_limited` are 429s and 403s

@@ -29,6 +29,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Response {
     let refused = state.webhook_refusals.snapshot();
     let mut response = Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
+        "commit": state.config.commit,
         "started_at": rfc3339(Some(state.started_at)),
         "github": {
             "window_seconds": WINDOW.as_secs(),
