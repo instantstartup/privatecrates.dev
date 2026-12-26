@@ -3,6 +3,7 @@
 use crate::common::{
     Crate, DiscoverAll, Harness, READER_WEBHOOK_SECRET, STORAGE_WEBHOOK_SECRET, error_code,
 };
+use crate::status::status;
 use serde_json::{Value, json};
 
 /// Delivers a webhook from the reader App, which sends most events.
@@ -14,18 +15,7 @@ async fn webhook(h: &Harness, event: &str, delivery: &str, payload: &Value) -> r
 #[tokio::test]
 async fn refused_deliveries_are_counted_in_the_status() {
     let h = Harness::start().await;
-    let webhooks = || async {
-        let status: Value = h
-            .client
-            .get(h.apex("/api/status"))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        status["webhooks"].clone()
-    };
+    let webhooks = || async { status(&h).await["webhooks"].clone() };
     let zen = json!({ "zen": "Approachable is better than simple." });
 
     let accepted = webhook(&h, "ping", "d-1", &zen).await;

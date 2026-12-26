@@ -98,29 +98,19 @@ async fn the_status_reports_the_commit() {
     })
     .await;
     discovered.unwrap();
-    let status: Value = h
-        .client
-        .get(h.apex("/api/status"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(status["commit"], commit);
+    assert_eq!(status(&h).await["commit"], commit);
 }
 
-async fn sign_in_status(h: &Harness) -> Value {
-    let status: Value = h
-        .client
+/// `GET /api/status`'s body.
+pub(crate) async fn status(h: &Harness) -> Value {
+    h.client
         .get(h.apex("/api/status"))
         .send()
         .await
         .unwrap()
         .json()
         .await
-        .unwrap();
-    status["sign_in"].clone()
+        .unwrap()
 }
 
 /// Whether GitHub accepts the Reader App's client secret is reported, and a refused one takes down neither
@@ -134,12 +124,12 @@ async fn the_status_reports_the_sign_in_secret() {
         .await;
         discovered.unwrap();
         assert_eq!(
-            sign_in_status(&h).await,
+            status(&h).await["sign_in"],
             json!({ "state": "unknown", "checked_at": null })
         );
 
         sign_in_check::check_once(&h.state).await;
-        let sign_in = sign_in_status(&h).await;
+        let sign_in = status(&h).await["sign_in"].clone();
         assert_eq!(sign_in["state"], state, "{secret}");
         assert!(sign_in["checked_at"].as_str().unwrap().ends_with('Z'));
         assert!(!sign_in.to_string().contains(secret));
@@ -157,7 +147,7 @@ async fn a_sign_in_records_that_the_secret_is_accepted() {
     let h = Harness::start().await;
     let token = h.fake.add_user("alice", "ghu_", &[]);
     h.sign_in(&token).await;
-    assert_eq!(sign_in_status(&h).await["state"], "ok");
+    assert_eq!(status(&h).await["sign_in"]["state"], "ok");
 }
 
 #[tokio::test]
@@ -168,15 +158,7 @@ async fn stripe_calls_are_counted() {
         ..Options::default()
     })
     .await;
-    let status: Value = h
-        .client
-        .get(h.apex("/api/status"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let status = status(&h).await;
     // Subscriptions were listed at start-up.
     assert_eq!(status["stripe"]["configured"], true);
     assert_eq!(status["stripe"]["requests"], 1);
