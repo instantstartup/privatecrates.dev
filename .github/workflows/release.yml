@@ -218,14 +218,13 @@ jobs:
           # gh uploads the assets to a draft and then publishes it, which also works with immutable releases.
           # --notes-file is combined with the generated notes.
           cat > notes.md <<EOF
-          Binaries of cargo-credential-privatecrates, cargo-privatecrates and privatecrates-verify, one archive each named \`<binary>-<target>\`: \`.tgz\` for x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, aarch64-apple-darwin and x86_64-apple-darwin, \`.zip\` for x86_64-pc-windows-msvc.
+          Binaries of cargo-credential-privatecrates, cargo-privatecrates and privatecrates-verify, one archive per binary and target, named \`<binary>-<target>.tgz\` (\`.zip\` on Windows) and listed below.
 
-          Check an archive before you unpack it, in the directory holding it and SHA256SUMS:
+          Check an archive before you unpack it, on any system with the GitHub CLI:
 
-          - \`sha256sum --check --ignore-missing SHA256SUMS\`
-          - \`gh attestation verify <file> --repo $GH_REPO --signer-workflow $GH_REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG\`
+          \`gh attestation verify <file> --repo $GH_REPO --signer-workflow $GH_REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG\`
 
-          The attestation check works on every system and fails unless the file was built by this repository's release workflow from tag $TAG.
+          It checks the file's SHA-256 digest against its signed provenance and fails unless the file was built by this repository's release workflow from tag $TAG. SHA256SUMS lists the same digests, for \`sha256sum --check --ignore-missing SHA256SUMS\` or \`shasum -a 256 --check --ignore-missing SHA256SUMS\` where those exist.
 
           To build from source on crates.io instead: \`cargo install <crate> --locked\`.
           EOF
