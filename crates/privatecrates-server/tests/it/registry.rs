@@ -373,7 +373,7 @@ async fn first_publish_must_come_from_the_declared_repository() {
 }
 
 #[tokio::test]
-async fn later_publishes_must_use_an_allowed_workflow_and_environment() {
+async fn later_publishes_must_use_an_allowed_workflow_environment_and_ref() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");
     h.publish_from_ci(
@@ -413,6 +413,31 @@ async fn later_publishes_must_use_an_allowed_workflow_and_environment() {
         &audience::publish(&h.base(), &next.name, &next.version, &next.cksum()),
         &claims,
     );
+    assert_eq!(h.publish(&next, &token).await.status(), 200);
+
+    // An administrator limits publishing to tags.
+    h.fake.write_file(
+        h.org.storage_repo,
+        "owners/story_engine.toml",
+        &format!(
+            "repository_id = {repo}\nrepository = \"acme/story-engine\"\npublish_workflows = [\"release.yml\"]\npublish_environment = \"crates\"\npublish_refs = [\"refs/tags/*\"]\n"
+        ),
+    );
+    h.refresh().await;
+    let next = Crate::new("story_engine", "0.3.0", "acme/story-engine");
+    let audience = audience::publish(&h.base(), &next.name, &next.version, &next.cksum());
+    claims["ref"] = "refs/heads/feature".into();
+    let response = h
+        .publish(&next, &h.fake.oidc_token(&audience, &claims))
+        .await;
+    assert_eq!(response.status(), 403);
+    let detail = error_detail(response).await;
+    assert!(
+        detail.contains("refs/heads/feature") && detail.contains("publish_refs"),
+        "{detail}"
+    );
+    claims["ref"] = "refs/tags/v0.3.0".into();
+    let token = h.fake.oidc_token(&audience, &claims);
     assert_eq!(h.publish(&next, &token).await.status(), 200);
 }
 

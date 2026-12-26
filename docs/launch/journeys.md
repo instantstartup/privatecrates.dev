@@ -437,6 +437,7 @@ applies, by design:
 | `publish::workflow_elsewhere` | the publishing workflow must be defined in the crate's own repository | what decided it, what to do |
 | `publish::not_owning_repository` | {name} is owned by {owner}; it cannot be published from {repository} | what to do (an admin edits the owners file); answered only when the run's actor can read the owning repository, `registry::not_found` otherwise |
 | `publish::environment_required` | {name} can only be published from a job in the `{environment}` GitHub environment | what to do (`environment:` on the job) |
+| `publish::ref_not_allowed` | {name} cannot be published from {git_ref}: {owners_file} allows only {allowed} | what decided it, what to do |
 | `publish::first_publish_repository` | … must come from the repository in its `package.repository` … | what to do |
 | `publish::published_concurrently` | {name} {version} was published concurrently | what to do |
 | `publish::dependency_not_found` | the dependency {name} is not in this registry | what to do (publish it first) |

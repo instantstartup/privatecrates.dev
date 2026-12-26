@@ -366,6 +366,14 @@ async fn authorize(
                             environment: env.clone(),
                         });
                     }
+                    if !owner.allows_ref(&claims.git_ref) {
+                        return Err(ApiError::RefNotAllowed {
+                            name: name.to_string(),
+                            git_ref: claims.git_ref.clone(),
+                            allowed: owner.publish_refs.join(", "),
+                            owners_file: owner_path(name.as_str()),
+                        });
+                    }
                     None
                 }
                 None => {
@@ -384,6 +392,7 @@ async fn authorize(
                         repository: claims.repository.clone(),
                         publish_workflows: vec![workflow.to_owned()],
                         publish_environment: None,
+                        publish_refs: Vec::new(),
                         allow_manual_publish: false,
                         publish_bots: Vec::new(),
                     })
@@ -472,6 +481,7 @@ async fn authorize(
                         repository: repo.full_name.clone(),
                         publish_workflows: Vec::new(),
                         publish_environment: None,
+                        publish_refs: Vec::new(),
                         allow_manual_publish: false,
                         publish_bots: Vec::new(),
                     };
