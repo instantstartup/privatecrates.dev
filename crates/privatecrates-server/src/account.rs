@@ -519,7 +519,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         existing_settings,
         suggested_repo,
         storage_readers,
-    } = &view;
+    } = &*view;
     let reader = *reader;
     // Only an admin is told who can read the storage repository.
     let storage_readers = if admin {
