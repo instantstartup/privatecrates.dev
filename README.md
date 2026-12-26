@@ -78,9 +78,10 @@ GitHub Apps and Stripe, is in [`docs/deploy.md`](docs/deploy.md).
 ## Licences
 
 - The server (`crates/privatecrates-server`) and its .crate checks (`crates/privatecrates-crate-file`), the website
-  and the status page are source-available under the [Business Source License 1.1](LICENSE-BSL): you may read, modify and self-host it to run a private registry for
-  your own organisation(s), but not offer it as a hosted registry service to third parties. Each version becomes
-  available under the Apache License 2.0 four years after its first public release.
+  and the status page are source-available under the [Business Source License 1.1](LICENSE-BSL): you may read,
+  modify and self-host it to run a private registry for your own organisation(s), but not offer it as a hosted
+  registry service to third parties. Each version becomes available under the Apache License 2.0 four years after
+  its first public release.
 - Everything else, including the credential provider and the verifier that run on customers' machines and CI, is
   licensed under either of the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your
   option.
