@@ -44,6 +44,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates/privatecrates-server/Cargo.toml crates/privatecrates-server/Cargo.lock crates/privatecrates-server/
 # Path dependencies outside the server's workspace, which cargo-chef does not stub: small, so copied whole.
 COPY crates/privatecrates-common crates/privatecrates-common
+COPY crates/privatecrates-crate-file crates/privatecrates-crate-file
 COPY crates/privatecrates-verify crates/privatecrates-verify
 COPY crates/privatecrates-testkit crates/privatecrates-testkit
 COPY --from=planner /src/recipe.json recipe.json

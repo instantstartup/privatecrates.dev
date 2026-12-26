@@ -18,7 +18,6 @@ use crate::{
     AppState,
     auth::{Caller, Resolver},
     billing::Standing,
-    crate_file,
     crates_io::{CratesIoError, Priority},
     error::ApiError,
     github::{AppKind, FileWrite, GitHubError, Release},
@@ -31,6 +30,7 @@ use privatecrates_common::{
     settings::NameClash,
     storage::{BotStanding, bot_standing, crate_asset_name, provenance_asset_name, release_tag},
 };
+use privatecrates_crate_file as crate_file;
 
 const INDEX_RETRIES: usize = 5;
 /// How long a first publish waits for crates.io to say whether its name is taken there.
