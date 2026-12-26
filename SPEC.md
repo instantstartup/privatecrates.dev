@@ -554,6 +554,9 @@ crates' repositories, could write to all of them. So there are two:
 | **reader** | all repositories (or those owning crates) | metadata read; organisation members read | user sign-in (device flow), permission lookups, most webhooks |
 | **storage** | the storage repository only | contents read and write | index and release reads and writes, signed download URLs, push webhooks |
 
+The account page shows admins each App's installation, its selected repositories and a link to configure it on GitHub,
+and warns when the storage App reaches anything other than the storage repository alone.
+
 A developer's `ghu_` token comes from the reader App, so on GitHub it can list repository metadata and nothing more.
 The registry accepts it as that developer's credential: it reads every crate the developer can read, yanks where
 they have push, and publishes where the crate allows manual publishing and they have push (§3.4). It expires after
