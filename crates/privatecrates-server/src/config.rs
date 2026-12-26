@@ -325,7 +325,7 @@ impl Config {
     /// The index URL clients configure for a tenant's registry, e.g. `sparse+https://acme.privatecrates.dev/index/`: a
     /// packaged manifest names its dependencies on the registry by it.
     pub fn tenant_index_url(&self, slug: &str) -> String {
-        format!("sparse+{}/index/", self.tenant_base_url(slug))
+        privatecrates_common::audience::index_url(&self.tenant_base_url(slug))
     }
 
     /// The website's URL, e.g. `https://privatecrates.dev`: also the only `Origin` its API accepts.

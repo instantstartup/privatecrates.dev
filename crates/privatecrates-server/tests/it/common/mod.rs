@@ -242,7 +242,7 @@ impl Harness {
 
     /// The index URL clients configure for the registry.
     pub fn index(&self) -> String {
-        format!("sparse+{}/index/", self.base())
+        privatecrates_common::audience::index_url(&self.base())
     }
 
     /// The website's URL, on the apex host.

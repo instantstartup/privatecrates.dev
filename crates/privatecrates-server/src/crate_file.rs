@@ -400,19 +400,26 @@ fn registry<'a>(index: &'a str, own_index: &str) -> Registry<'a> {
 fn target_key(target: &str) -> String {
     const SEPARATORS: [char; 4] = ['(', ')', ',', '='];
     let mut key = String::with_capacity(target.len());
+    // The whitespace run outside quotes since the last character kept, decided on at the next one: one pass, as a
+    // target is outside input of up to the manifest's or the request's size.
+    let mut run = String::new();
     let mut quoted = false;
-    let mut chars = target.chars();
-    while let Some(c) = chars.next() {
+    for c in target.chars() {
+        if !quoted && c.is_whitespace() {
+            run.push(c);
+            continue;
+        }
+        if !key.ends_with(SEPARATORS) && !SEPARATORS.contains(&c) {
+            key.push_str(&run);
+        }
+        run.clear();
         if c == '"' {
             quoted = !quoted;
         }
-        if !quoted && c.is_whitespace() {
-            let next = chars.clone().find(|c| !c.is_whitespace());
-            if key.ends_with(SEPARATORS) || next.is_some_and(|next| SEPARATORS.contains(&next)) {
-                continue;
-            }
-        }
         key.push(c);
+    }
+    if !key.ends_with(SEPARATORS) {
+        key.push_str(&run);
     }
     key
 }
@@ -577,6 +584,14 @@ mod tests {
                 "[target.'cfg(unix)'.dependencies]\nstory = \"1.0\"\n",
                 sent(json!({"deps": [dep("story", json!({"target": "cfg(un ix)"}))]})),
                 differs,
+            ),
+            (
+                "a target with a long run of spaces, read in one pass",
+                "[target.'cfg(unix)'.dependencies]\nstory = \"1.0\"\n",
+                sent(
+                    json!({"deps": [dep("story", json!({"target": format!("cfg({}unix)", " ".repeat(1 << 20))}))]}),
+                ),
+                None,
             ),
             (
                 "crates.io by an index URL Cargo does not send",
