@@ -4,6 +4,7 @@
 capped_download.rs
 crates_io/pacer.rs
 git_blob.rs
+http_error.rs
 log_chain.rs
 pricing.rs
 telemetry.rs
