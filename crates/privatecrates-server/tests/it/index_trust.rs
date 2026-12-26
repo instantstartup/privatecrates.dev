@@ -123,7 +123,8 @@ async fn an_index_file_edited_outside_the_registry_is_not_served() {
     }
     // Nor does it feed search, or stand as a dependency.
     assert_eq!(searched(&h, &reader).await, Vec::<String>::new());
-    let dependent = Crate::new("story_tools", "0.1.0", "acme/story-engine").dep(name, "^0.1", None);
+    let dependent =
+        Crate::new("story_tools", "0.1.0", "acme/story-engine").dep(&h, name, "^0.1", None);
     let token = h.publish_token("acme/story-engine", repo, "release.yml", &dependent);
     let refused = h.publish(&dependent, &token).await;
     assert_eq!(refused.status(), 409);
