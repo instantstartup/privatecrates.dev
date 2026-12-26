@@ -510,7 +510,8 @@ impl Records for Postgres {
             "insert into storage_repositories (org_id, repo_id, repo_full_name) values ($1, $2, $3) \
              on conflict (org_id) do update \
              set repo_full_name = excluded.repo_full_name, recorded_at = now() \
-             where storage_repositories.repo_id = excluded.repo_id",
+             where storage_repositories.repo_id = excluded.repo_id \
+             and storage_repositories.repo_full_name is distinct from excluded.repo_full_name",
         )
         .bind(org_id.cast_signed())
         .bind(repo_id.cast_signed())
