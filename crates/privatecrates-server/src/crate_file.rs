@@ -8,7 +8,10 @@ use std::{
 use apollo_errors::Error;
 use flate2::read::GzDecoder;
 use miette::Diagnostic;
-use privatecrates_common::index::{PublishDep, PublishMetadata};
+use privatecrates_common::{
+    index::{PublishDep, PublishMetadata},
+    is_crates_io,
+};
 use semver::VersionReq;
 
 /// Upper bound on the decompressed size we are willing to read, against decompression bombs.
@@ -94,14 +97,14 @@ pub fn vcs(bytes: &[u8], name: &str, version: &str) -> Result<Vcs, CrateFileErro
 /// Reads the description and keywords of a `.crate`, checking it as [`check`] does.
 pub fn metadata(bytes: &[u8], name: &str, version: &str) -> Result<Metadata, CrateFileError> {
     let (manifest, _) = read(bytes, name, version)?;
-    let package = manifest.get("package").and_then(toml::Value::as_table);
+    let package = &manifest.package;
     Ok(Metadata {
         description: package
-            .and_then(|p| p.get("description"))
+            .get("description")
             .and_then(|v| v.as_str())
             .map(str::to_owned),
         keywords: package
-            .and_then(|p| p.get("keywords"))
+            .get("keywords")
             .and_then(|v| v.as_array())
             .into_iter()
             .flatten()
@@ -110,13 +113,33 @@ pub fn metadata(bytes: &[u8], name: &str, version: &str) -> Result<Metadata, Cra
     })
 }
 
+/// A `.crate`'s `Cargo.toml`: its `[package]` table, and the rest of it.
+struct Manifest {
+    package: toml::Table,
+    rest: toml::Table,
+}
+
+impl Manifest {
+    fn parse(text: &str) -> Result<Self, CrateFileError> {
+        let mut rest: toml::Table = toml::from_str(text).map_err(|e| CrateFileError::Manifest {
+            reason: e.to_string(),
+        })?;
+        let Some(toml::Value::Table(package)) = rest.remove("package") else {
+            return Err(CrateFileError::Manifest {
+                reason: "no [package] table".into(),
+            });
+        };
+        Ok(Self { package, rest })
+    }
+}
+
 /// A `.crate`'s `Cargo.toml`, once the archive's layout and the name and version check, and its
-/// `.cargo_vcs_info.json`, if it has one. The manifest holds a `[package]` table.
+/// `.cargo_vcs_info.json`, if it has one.
 fn read(
     bytes: &[u8],
     name: &str,
     version: &str,
-) -> Result<(toml::Table, Option<String>), CrateFileError> {
+) -> Result<(Manifest, Option<String>), CrateFileError> {
     let prefix = format!("{name}-{version}/");
     let manifest_path = format!("{prefix}Cargo.toml");
     let vcs_path = format!("{prefix}.cargo_vcs_info.json");
@@ -169,15 +192,8 @@ fn read(
     let manifest = manifest.ok_or(CrateFileError::NoManifest {
         path: manifest_path,
     })?;
-    let manifest: toml::Table =
-        toml::from_str(&manifest).map_err(|e| CrateFileError::Manifest {
-            reason: e.to_string(),
-        })?;
-    let Some(toml::Value::Table(package)) = manifest.get("package") else {
-        return Err(CrateFileError::Manifest {
-            reason: "no [package] table".into(),
-        });
-    };
+    let manifest = Manifest::parse(&manifest)?;
+    let package = &manifest.package;
     let found_name = package.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let found_version = package
         .get("version")
@@ -198,14 +214,8 @@ fn read(
 /// Cargo writes both sides from one manifest. The packaged `Cargo.toml` names a dependency's registry by
 /// `registry-index`, and names none for crates.io; the metadata leaves it out for the registry published to and
 /// gives the index URL otherwise. Both leave out dev-dependencies without a version.
-fn index_mismatch(
-    manifest: &toml::Table,
-    meta: &PublishMetadata,
-    own_index: &str,
-) -> Option<String> {
-    let Some(package) = manifest.get("package").and_then(toml::Value::as_table) else {
-        return Some("package".into());
-    };
+fn index_mismatch(manifest: &Manifest, meta: &PublishMetadata, own_index: &str) -> Option<String> {
+    let package = &manifest.package;
     // Absent is `None`, a value that is not a string `Some(None)`, which equals nothing sent.
     let text = |key: &str| package.get(key).map(toml::Value::as_str);
     if text("rust-version") != meta.rust_version.as_deref().map(Some) {
@@ -214,7 +224,7 @@ fn index_mismatch(
     if text("links") != meta.links.as_deref().map(Some) {
         return Some("links".into());
     }
-    let features = match manifest.get("features") {
+    let features = match manifest.rest.get("features") {
         None => Some(BTreeMap::new()),
         Some(features) => features.as_table().and_then(|features| {
             features
@@ -231,7 +241,7 @@ fn index_mismatch(
     if features != Some(sent_features) {
         return Some("features".into());
     }
-    let Some(packaged) = packaged_deps(manifest, own_index) else {
+    let Some(packaged) = packaged_deps(&manifest.rest, own_index) else {
         return Some("dependencies".into());
     };
     let mut sent = Deps::new();
@@ -259,12 +269,6 @@ const KINDS: [(&str, &[&str]); 3] = [
     ("normal", &["dependencies"]),
     ("build", &["build-dependencies", "build_dependencies"]),
     ("dev", &["dev-dependencies", "dev_dependencies"]),
-];
-
-/// The index URLs Cargo gives crates.io by.
-const CRATES_IO: [&str; 2] = [
-    "https://github.com/rust-lang/crates.io-index",
-    "sparse+https://index.crates.io",
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -300,7 +304,7 @@ fn insert<'a>(deps: &mut Deps<'a>, key: (&'a str, Option<String>, &'a str), dep:
     }
 }
 
-/// The manifest's dependencies, or `None` when a dependency table is not a table.
+/// The manifest's dependencies, `manifest` without its `[package]`, or `None` when a dependency table is not a table.
 fn packaged_deps<'a>(manifest: &'a toml::Table, own_index: &str) -> Option<Deps<'a>> {
     let mut tables = vec![(None, manifest)];
     if let Some(targets) = manifest.get("target") {
@@ -382,28 +386,35 @@ fn sent_dep<'a>(dep: &'a PublishDep, own_index: &str) -> Option<Dep<'a>> {
 }
 
 fn registry<'a>(index: &'a str, own_index: &str) -> Registry<'a> {
-    let index = index.trim_end_matches('/');
-    if index == own_index.trim_end_matches('/') {
+    if index == own_index {
         Registry::This
-    } else if CRATES_IO.contains(&index) {
+    } else if is_crates_io(index) {
         Registry::CratesIo
     } else {
         Registry::Other(index)
     }
 }
 
-/// A target as Cargo writes it in the metadata, which respaces a `cfg(…)`: whitespace outside quotes means nothing.
+/// A target as Cargo writes it in the metadata, which respaces a `cfg(…)`: whitespace beside `(`, `)`, `,` or `=`
+/// outside quotes means nothing, and is dropped; any other is part of a name, and kept.
 fn target_key(target: &str) -> String {
+    const SEPARATORS: [char; 4] = ['(', ')', ',', '='];
+    let mut key = String::with_capacity(target.len());
     let mut quoted = false;
-    target
-        .chars()
-        .filter(|&c| {
-            if c == '"' {
-                quoted = !quoted;
+    let mut chars = target.chars();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        if !quoted && c.is_whitespace() {
+            let next = chars.clone().find(|c| !c.is_whitespace());
+            if key.ends_with(SEPARATORS) || next.is_some_and(|next| SEPARATORS.contains(&next)) {
+                continue;
             }
-            quoted || !c.is_whitespace()
-        })
-        .collect()
+        }
+        key.push(c);
+    }
+    key
 }
 
 fn string_set(value: &toml::Value) -> Option<BTreeSet<&str>> {
@@ -542,6 +553,40 @@ mod tests {
                 None,
             ),
             (
+                "the underscore spellings",
+                "[dev_dependencies]\nstory = \"1.0\"\n[build_dependencies]\nplot = \"1.0\"\n",
+                sent(
+                    json!({"deps": [dep("story", json!({"kind": "dev"})), dep("plot", json!({"kind": "build"}))]}),
+                ),
+                None,
+            ),
+            (
+                "given under both spellings",
+                "[dev-dependencies]\nstory = \"1.0\"\n[dev_dependencies]\nstory = \"1.0\"\n",
+                sent(json!({"deps": [dep("story", json!({"kind": "dev"}))]})),
+                differs,
+            ),
+            (
+                "a packaged dependency still naming its registry",
+                "[dependencies]\nstory = { version = \"1.0\", registry = \"acme\" }\n",
+                sent(json!({"deps": [story()]})),
+                differs,
+            ),
+            (
+                "a target with a space inside a name",
+                "[target.'cfg(unix)'.dependencies]\nstory = \"1.0\"\n",
+                sent(json!({"deps": [dep("story", json!({"target": "cfg(un ix)"}))]})),
+                differs,
+            ),
+            (
+                "crates.io by an index URL Cargo does not send",
+                "[dependencies]\nstory = \"1.0\"\n",
+                sent(
+                    json!({"deps": [dep("story", json!({"registry": "sparse+https://index.crates.io"}))]}),
+                ),
+                differs,
+            ),
+            (
                 "only in the metadata",
                 "",
                 sent(json!({"deps": [story()]})),
@@ -627,7 +672,7 @@ mod tests {
             ),
         ];
         for (case, snippet, meta, expected) in rows {
-            let manifest: toml::Table = toml::from_str(&format!(
+            let manifest = Manifest::parse(&format!(
                 "[package]\nname = \"a\"\nversion = \"1.0.0\"\n{snippet}"
             ))
             .unwrap();

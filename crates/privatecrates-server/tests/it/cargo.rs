@@ -204,7 +204,15 @@ async fn cargo_consumes_publishes_and_yanks() {
 async fn cargo_publishes_every_dependency_shape() {
     let h = Harness::start().await;
     let repo = h.repo("story-engine");
-    for name in ["story_engine", "plot", "scene", "cast", "props", "lore"] {
+    for name in [
+        "story_engine",
+        "plot",
+        "scene",
+        "cast",
+        "props",
+        "lore",
+        "chapter",
+    ] {
         h.publish_from_ci(
             "acme/story-engine",
             repo,
@@ -222,6 +230,7 @@ async fn cargo_publishes_every_dependency_shape() {
          description = \"Stories\"\nrepository = \"https://github.com/acme/story-engine\"\n\
          rust-version = \"1.85\"\nlinks = \"story\"\n\n\
          [dependencies]\n\
+         chapter = \"0.1\"\n\
          tale = { package = \"plot\", version = \"0.1\", registry = \"acme\" }\n\
          scene = { version = \"0.1\", registry = \"acme\", optional = true, default-features = false }\n\n\
          [features]\nstaging = [\"dep:scene\"]\n\n\
@@ -229,6 +238,11 @@ async fn cargo_publishes_every_dependency_shape() {
          [build-dependencies]\nprops = { version = \"0.1\", registry = \"acme\" }\n\n\
          [dev-dependencies]\nlore = { version = \"0.1\", registry = \"acme\" }\nhelper = { path = \"helper\" }\n",
     );
+    // `chapter` is a crates.io dependency to Cargo, which resolves it from this registry with no network.
+    let config = krate.path().join(".cargo/config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[source.crates-io]\nreplace-with = \"acme\"\n");
+    std::fs::write(&config, text).unwrap();
     std::fs::write(krate.path().join("build.rs"), "fn main() {}\n").unwrap();
     std::fs::create_dir_all(krate.path().join("helper/src")).unwrap();
     std::fs::write(
@@ -266,9 +280,21 @@ async fn cargo_publishes_every_dependency_shape() {
             ("build", "props"),
             ("dev", "lore"),
             ("normal", "cast"),
+            ("normal", "chapter"),
             ("normal", "scene"),
             ("normal", "tale"),
         ]
+    );
+    // Cargo sends crates.io by its git index URL, whatever replaces it.
+    let chapter = line["deps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dep| dep["name"] == "chapter")
+        .unwrap();
+    assert_eq!(
+        chapter["registry"],
+        "https://github.com/rust-lang/crates.io-index"
     );
 }
 
