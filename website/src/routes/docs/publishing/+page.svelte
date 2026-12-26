@@ -130,7 +130,12 @@ cargo yank --registry acme --version 0.2.0 --undo story_engine`;
 	</li>
 	<li>
 		<code>publish_environment</code> requires the job to run in a GitHub environment, so its protection rules apply:
-		a required reviewer gives you a two-person rule, enforced by GitHub.
+		a required reviewer gives you a two-person rule, enforced by GitHub. It is the setting that needs a second person.
+	</li>
+	<li>
+		<code>publish_refs</code> limits publishing to workflow runs on the listed refs, such as
+		<code>refs/tags/*</code>. An entry ending in <code>*</code> matches every ref that starts with what comes before
+		it.
 	</li>
 </ul>
 

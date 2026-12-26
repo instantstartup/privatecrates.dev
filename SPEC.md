@@ -293,9 +293,9 @@ exact `.crate` it is about to upload. The provider requests an Actions OIDC toke
 cacheable and valid for this operation only.
 
 The service accepts the publish only if the audience matches the uploaded bytes, the token's `repository_id` is the
-crate's owning repository, its workflow (and environment, if configured) is allowed in `owners/{name}.toml` (§5),
-the run was triggered by `push`, `release` or `workflow_dispatch`, and the person who started it can create releases
-in the owning repository (§6.4). A workflow of another repository is told which repository owns the crate
+crate's owning repository, its workflow (and environment and ref, if configured) is allowed in
+`owners/{name}.toml` (§5), the run was triggered by `push`, `release` or `workflow_dispatch`, and the person who
+started it can create releases in the owning repository (§6.4). A workflow of another repository is told which repository owns the crate
 (`publish::not_owning_repository`) only when the run's actor can read that repository; otherwise the answer is not
 found, as for a crate it cannot read. The token is stored with the release as its provenance (§10.3). Because it names one immutable version and
 checksum, it cannot be replayed for anything else. Publishing a whole workspace works the same way: Cargo asks for
@@ -512,12 +512,15 @@ repository_id = 123456789                        # authoritative; survives renam
 repository = "worldbuilding-dev/story-engine"    # for humans, updated on rename (§7)
 publish_workflows = ["release.yml"]              # trusted publishing: allowed workflow files in that repository
 publish_environment = "crates"                   # optional: require this GitHub environment (e.g. with reviewers)
+publish_refs = ["refs/tags/*"]                   # optional: git refs whose workflow runs may publish
 allow_manual_publish = false                     # default; true allows `cargo publish` from machines, without provenance
 publish_bots = ["release-please[bot]"]           # optional: bots whose workflow runs may publish (§6.4)
 ```
 
 `publish_environment` lets a customer require GitHub's environment protection rules, such as a required reviewer,
-before a version can be published: a two-person rule enforced by GitHub, not by us.
+before a version can be published: a two-person rule enforced by GitHub, not by us. `publish_refs` limits publishing
+to runs on those refs, such as release tags; without `publish_environment`, anyone with Write access who can push a
+matching ref can still publish.
 
 - **Crate files:** one immutable GitHub Release per crate version, tagged `{name}-{version}` (e.g.
   `story_engine-0.2.0`), with the asset `{name}-{version}.crate` and, for trusted publishes,
@@ -623,6 +626,8 @@ audience, `{base_url}/publish/{name}/{version}/{sha256}`, must match the request
 - `repository_id` must equal the owners file's (or satisfy the first-publish rule, §6.2);
 - the workflow file from `job_workflow_ref` must be listed in `publish_workflows`;
 - if `publish_environment` is set, the token's `environment` claim must equal it;
+- if `publish_refs` is set, the token's `ref` must match one of its entries (an entry ending in `*` matches by
+  prefix), or the publish is refused with `publish::ref_not_allowed`;
 - `event_name` must be `push`, `release` or `workflow_dispatch`, which only someone with Write access to the
   repository can cause. Anything else is refused with `publish::trigger_not_allowed`: `pull_request_target`,
   `issue_comment`, `pull_request`, `workflow_run`, `schedule`, `merge_group`, `repository_dispatch` and the rest can
@@ -910,7 +915,7 @@ Threats this design has to survive, and how:
   - any version whose release is missing, not immutable, or whose `.crate` digest differs from the index `cksum`;
   - any version whose provenance is missing (unless the crate allows manual publishing, in which case the version is
     listed as a manual publish), has an invalid GitHub signature, has an audience that does not name that crate,
-    version and checksum, or names a repository, workflow or environment that the owners file did not allow at
+    version and checksum, or names a repository, workflow, environment or ref that the owners file did not allow at
     the time, or a trigger other than `push`, `release` or `workflow_dispatch` (the actor's permission at the
     time cannot be re-checked, §6.4);
   - any version whose provenance or `.crate` release asset is larger than the verifier reads; that version is left
@@ -1023,7 +1028,7 @@ The pitch this supports: "don't trust us, verify us."
    - an App-authored change to an existing owners file or `privatecrates.toml`;
    - a version with no provenance, a forged or re-signed provenance token, and a genuine token reused for another
      version or checksum;
-   - a provenance token from a workflow or environment the owners file did not allow;
+   - a provenance token from a workflow, environment or ref the owners file did not allow;
    - a deleted or mutable release.
 4. **Load test against the fake GitHub:** start-up time, memory and GitHub calls from 10 to 10,000 organisations and
    for one organisation of 1,000 developers and 5,000 crates, serving during start-up, and the targets of §8

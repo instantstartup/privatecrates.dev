@@ -146,6 +146,11 @@
 		<a href="/docs/publishing#owners">owners file</a> to a GitHub environment with required reviewers. Even someone
 		who edits the release workflow cannot publish without a second person’s approval.
 	</li>
+	<li>
+		<strong>Publish only from tags.</strong> Set <code>publish_refs = ["refs/tags/*"]</code> in the owners file so only
+		runs on a release tag publish. This limits where a publish comes from; only <code>publish_environment</code> with
+		required reviewers needs a second person.
+	</li>
 </ul>
 <p>
 	A stolen login can still read the crates its owner can read until it is revoked, as it can read the
