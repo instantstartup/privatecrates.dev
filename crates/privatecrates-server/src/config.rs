@@ -976,6 +976,7 @@ pub(crate) mod tests {
             ConfigError::Missing { name } => (*name, "missing"),
             ConfigError::Invalid { name, .. } => (*name, "invalid"),
             ConfigError::KeyOutsideKms { name, .. } => (*name, "outside kms"),
+            ConfigError::NotACommit => ("PRIVATECRATES_COMMIT", "not a commit"),
         };
         for (secret, wrapped, kms_key, vars, shown) in [
             (
