@@ -30,6 +30,7 @@ with GitHub's device flow through a Cargo credential provider; CI needs no store
 | [`deploy/github-apps/`](deploy/github-apps) | GitHub App manifests and the page that registers them | |
 | [`scripts/stripe-setup.sh`](scripts/stripe-setup.sh) | Creates the Stripe product, price, webhook and portal configuration | |
 | [`Dockerfile`](Dockerfile), [`railway.json`](railway.json) | The container image and its Railway configuration | |
+| [`ci/publish-probe`](ci/publish-probe) | A crate CI publishes to the dev registry and reads back (not published to crates.io) | MIT OR Apache-2.0 |
 | [`.github/workflows/`](.github/workflows) | CI, and the release of the client tools | |
 
 ## Building and testing

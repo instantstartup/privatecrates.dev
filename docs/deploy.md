@@ -703,6 +703,7 @@ or a 100% coupon):
 
    `cargo login --registry test` runs the device flow; `cargo search --registry test hello` then succeeds.
    Publishing uses a GitHub Actions workflow in a repository of the test organisation (SPEC §3.4).
+   `.github/workflows/publish-probe.yml` publishes to and reads from dev's `instantstartup` registry (§14.8).
 5. Billing: *Manage billing* opens the Stripe portal; cancel the subscription and check the account page shows it
    ending at the period end.
 6. Remove a member from the test organisation and check they lose access at once (the `organization` webhook).
@@ -1159,6 +1160,19 @@ that first brought this workflow to `main`, and stays with it until someone chan
 yet been seen to arrive. It runs from `main` only, as GitHub runs schedules from the default branch. GitHub turns a
 public repository's schedules off after 60 days with no activity in it; the Actions tab then offers to turn the workflow
 back on.
+
+### 14.8 Publish probe
+
+`.github/workflows/publish-probe.yml` checks publishing and reading on dev's `instantstartup` registry
+(`https://instantstartup.dev.privatecrates.dev`), with the credential provider built from the checkout and the
+job's OIDC token, no secrets. Run by hand (*Actions → Publish probe → Run workflow*), it publishes `ci/publish-probe`
+as version `0.0.<run number>`, then resolves exactly that version from the index and downloads it. Once a day it
+resolves and downloads the newest `0.0.x`, publishing nothing. A failed run is red in the Actions tab, and GitHub
+e-mails a failed scheduled run to the account that last changed the workflow's `cron` line on `main`. The schedule runs
+from `main` only, and GitHub turns it off after 60 days with no activity in the repository, as for §14.7. The daily
+reads fail until one hand run has published a release. Releases are immutable, so each hand run keeps one for good,
+and re-running a hand run whose publish step passed fails on the version it already published: start a new run
+instead.
 
 ## 15. Sources
 

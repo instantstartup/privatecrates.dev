@@ -1,0 +1,79 @@
+name: Publish probe
+
+# A hand run publishes ci/publish-probe to the dev registry and reads it back; the daily run reads the latest
+# release. Runs on a schedule from the default branch only (GitHub's rule for schedules). A failed scheduled run
+# e-mails the account that last changed the cron line below.
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: publish-probe
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.100.1"
+  CARGO_REGISTRIES_INSTANTSTARTUP_INDEX: sparse+https://instantstartup.dev.privatecrates.dev/index/
+  CARGO_REGISTRIES_INSTANTSTARTUP_CREDENTIAL_PROVIDER: cargo-credential-privatecrates
+
+jobs:
+  probe:
+    name: Publish the probe crate (by hand) and read it back
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # the credential provider's OIDC exchange
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-09
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the credential provider
+        run: |
+          cargo build --locked --release -p cargo-credential-privatecrates
+          echo "$GITHUB_WORKSPACE/target/release" >> "$GITHUB_PATH"
+      - name: Set the version to 0.0.${{ github.run_number }}
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: ci/publish-probe
+        env:
+          VERSION: 0.0.${{ github.run_number }}
+        run: |
+          sed -i "s/^version = \"0\.0\.0\"$/version = \"$VERSION\"/" Cargo.toml
+          grep -qx "version = \"$VERSION\"" Cargo.toml
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: ci/publish-probe
+        run: cargo publish --registry instantstartup --allow-dirty
+      - name: Make a crate that depends on the probe
+        env:
+          REQUIREMENT: ${{ github.event_name == 'workflow_dispatch' && format('=0.0.{0}', github.run_number) || '0.0' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/consumer/src"
+          : > "$RUNNER_TEMP/consumer/src/lib.rs"
+          cat > "$RUNNER_TEMP/consumer/Cargo.toml" <<EOF
+          [package]
+          name = "publish-probe-consumer"
+          version = "0.0.0"
+          edition = "2024"
+          publish = false
+
+          [workspace]
+
+          [dependencies]
+          privatecrates-publish-probe = { version = "$REQUIREMENT", registry = "instantstartup" }
+          EOF
+      # A Cargo home of its own, so the index and the crate come from the registry, never from the cache above.
+      - name: Resolve the probe from the index and download it
+        working-directory: ${{ runner.temp }}/consumer
+        env:
+          CARGO_HOME: ${{ runner.temp }}/cargo-home
+        run: |
+          cargo generate-lockfile
+          cargo fetch --locked
+          grep -A1 '^name = "privatecrates-publish-probe"$' Cargo.lock
