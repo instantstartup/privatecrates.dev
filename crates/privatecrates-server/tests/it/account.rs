@@ -260,10 +260,11 @@ async fn signing_out_ends_this_session_and_no_other() {
     assert_eq!(revokes(&h.fake.calls()), 2);
 
     // GitHub failing: the error is answered and the cookie kept, so signing out can be tried again.
-    h.fake.fail_next("/token", 502, &[], "");
+    h.fake.fail_every("/token", 502, &[], "");
     let response = h.api_post("/auth/logout", &browser_b).send().await.unwrap();
     assert!(!response.status().is_success(), "{}", response.status());
     assert!(response.headers().get("set-cookie").is_none());
+    h.fake.clear_faults();
     let doc: Value = h
         .api_get("/api/session", &browser_b)
         .await
