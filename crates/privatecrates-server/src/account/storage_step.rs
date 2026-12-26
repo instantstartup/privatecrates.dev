@@ -4,6 +4,7 @@
 use super::{STORAGE_REPO_NAME, Step, with_state};
 use crate::{
     github::{InstallationRepos, Organization, Repo},
+    records::StoredRepo,
     tenant::{StorageSelectionError, storage_repo},
 };
 
@@ -16,7 +17,7 @@ pub(super) enum StorageApp {
     /// The registry exists, so the App was set up; GitHub is not asked again.
     Registered,
     NotInstalled,
-    Installed(StorageSeen),
+    Installed(Box<StorageSeen>),
 }
 
 impl StorageApp {
@@ -38,7 +39,7 @@ impl StorageSeen {
 
     /// Whether the App sees the storage repository alone.
     pub(super) fn ready(&self) -> bool {
-        self.repo().is_some()
+        self.moved_from.is_none() && self.repo().is_some()
     }
 }
 
@@ -46,6 +47,8 @@ impl StorageSeen {
 pub(super) struct StorageSeen {
     pub(super) installation_id: u64,
     pub(super) listing: InstallationRepos,
+    /// The repository holding the registry's crates, `owner/name`, when the App sees another or none in its place.
+    pub(super) moved_from: Option<String>,
     /// When it is not ready, the only one among them that looks like the storage repository (see [`lookalike`]).
     pub(super) lookalike: Option<Repo>,
 }
@@ -62,17 +65,20 @@ pub(super) fn storage_app_step(
     personal: bool,
     app: &StorageApp,
     suggested: Option<&Repo>,
+    recorded: Option<&StoredRepo>,
 ) -> Step {
     let Links {
         github,
         storage_app_slug: slug,
     } = links;
+    // The repository holding the registry's crates is the one to install on; until there is one, the one found.
+    let preselect = recorded.map(|r| r.repo_id).or(suggested.map(|r| r.id));
     let install = with_state(
-        &match suggested {
+        &match preselect {
             // Pre-selects the organisation and the storage repository on GitHub's install page.
-            Some(repo) => format!(
-                "{github}/apps/{slug}/installations/new/permissions?suggested_target_id={}&repository_ids[]={}",
-                org.id, repo.id
+            Some(id) => format!(
+                "{github}/apps/{slug}/installations/new/permissions?suggested_target_id={}&repository_ids[]={id}",
+                org.id
             ),
             None => format!("{github}/apps/{slug}/installations/new"),
         },
@@ -81,15 +87,31 @@ pub(super) fn storage_app_step(
     let seen = match app {
         StorageApp::Registered => return Step::new("storage_app", true, "").action(install),
         StorageApp::NotInstalled => {
-            return Step::new(
-                "storage_app",
-                false,
-                "Install the storage App on the storage repository only.",
-            )
-            .action(install);
+            let detail = match recorded {
+                Some(stored) => format!(
+                    "Install the storage App on {} only: it holds this registry's crates.",
+                    stored.full_name
+                ),
+                None => "Install the storage App on the storage repository only.".to_owned(),
+            };
+            return Step::new("storage_app", false, detail).action(install);
         }
         StorageApp::Installed(seen) => seen,
     };
+    let settings = installation_settings_url(github, org, personal, seen.installation_id);
+    // Repository names stay in the detail, which a member's checklist replaces: one can name a private repository.
+    if let Some(old) = &seen.moved_from {
+        return Step::new(
+            "storage_app",
+            false,
+            format!(
+                "Put the storage App back on {old} only: it holds this registry's crates. To give the storage \
+                 repository another name, rename {old} on GitHub: the registry follows it."
+            ),
+        )
+        .warning("The storage App no longer sees the repository holding this registry's crates.".to_owned())
+        .action(settings);
+    }
     let fix = "Open the installation's settings, choose Repository access → Only select repositories, and select";
     let only = || match &seen.lookalike {
         Some(repo) => format!("{fix} only {}.", repo.full_name),
@@ -119,12 +141,7 @@ pub(super) fn storage_app_step(
     };
     Step::new("storage_app", false, detail)
         .warning(warning)
-        .action(installation_settings_url(
-            github,
-            org,
-            personal,
-            seen.installation_id,
-        ))
+        .action(settings)
 }
 
 /// GitHub's settings page of an App's installation `id` on an organisation or personal account, where its admin
@@ -211,18 +228,27 @@ mod tests {
         names: &[&str],
         lookalike: Option<&str>,
     ) -> StorageApp {
-        StorageApp::Installed(StorageSeen {
+        StorageApp::Installed(Box::new(StorageSeen {
             installation_id: 42,
             listing: InstallationRepos {
                 selection,
                 repos: (0..).zip(names).map(|(id, name)| repo(id, name)).collect(),
             },
+            moved_from: None,
             lookalike: lookalike.map(|name| repo(99, name)),
-        })
+        }))
     }
 
     fn step(personal: bool, app: &StorageApp, suggested: Option<&Repo>) -> Value {
-        serde_json::to_value(storage_app_step(&LINKS, &org(), personal, app, suggested)).unwrap()
+        serde_json::to_value(storage_app_step(
+            &LINKS,
+            &org(),
+            personal,
+            app,
+            suggested,
+            None,
+        ))
+        .unwrap()
     }
 
     const SETTINGS: &str = "https://github.example/organizations/acme/settings/installations/42";
@@ -258,6 +284,26 @@ mod tests {
                     "id": "storage_app", "status": "todo",
                     "detail": "Install the storage App on the storage repository only.",
                     "action_url": format!("{INSTALL}/permissions?suggested_target_id=7&repository_ids[]=5&state=acme"),
+                }),
+            ),
+            (
+                "not installed, a repository holding crates",
+                serde_json::to_value(storage_app_step(
+                    &LINKS,
+                    &org(),
+                    false,
+                    &StorageApp::NotInstalled,
+                    Some(&suggested),
+                    Some(&StoredRepo {
+                        repo_id: 6,
+                        full_name: "acme/old-store".into(),
+                    }),
+                ))
+                .unwrap(),
+                json!({
+                    "id": "storage_app", "status": "todo",
+                    "detail": "Install the storage App on acme/old-store only: it holds this registry's crates.",
+                    "action_url": format!("{INSTALL}/permissions?suggested_target_id=7&repository_ids[]=6&state=acme"),
                 }),
             ),
             (
@@ -323,6 +369,37 @@ mod tests {
         ];
         for (case, got, want) in cases {
             assert_eq!(got, want, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_moved_storage_app_names_the_old_repository_and_the_fix() {
+        let moved = |names: &[&str]| {
+            StorageApp::Installed(Box::new(StorageSeen {
+                installation_id: 42,
+                listing: InstallationRepos {
+                    selection: RepositorySelection::Selected,
+                    repos: (0..).zip(names).map(|(id, name)| repo(id, name)).collect(),
+                },
+                moved_from: Some("acme/crates-store".into()),
+                lookalike: None,
+            }))
+        };
+        let detail = "Put the storage App back on acme/crates-store only: it holds this registry's crates. To give the \
+                      storage repository another name, rename acme/crates-store on GitHub: the registry follows it.";
+        let warning =
+            "The storage App no longer sees the repository holding this registry's crates.";
+        for names in [&["new-store"][..], &[][..], &["a", "b"][..]] {
+            let app = moved(names);
+            assert!(!app.ready(), "{names:?}");
+            assert_eq!(
+                step(false, &app, None),
+                json!({
+                    "id": "storage_app", "status": "todo", "warning": warning, "detail": detail,
+                    "action_url": SETTINGS,
+                }),
+                "{names:?}"
+            );
         }
     }
 

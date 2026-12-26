@@ -1208,6 +1208,8 @@ pub enum StorageSelection {
     NoRepository,
     /// All of the organisation's repositories.
     AllRepositories,
+    /// Selected repositories, with this one alone selected, whichever it is.
+    Repo(u64),
 }
 
 impl FakeGitHub {
@@ -1874,6 +1876,7 @@ fn installation_repos(w: &World, installation: u64) -> Covered<'_> {
         {
             StorageSelection::StorageRepo => return Covered::Selected(Some(org.storage_repo)),
             StorageSelection::NoRepository => return Covered::Selected(None),
+            StorageSelection::Repo(id) => return Covered::Selected(Some(id)),
             StorageSelection::AllRepositories => {}
         }
     }

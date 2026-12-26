@@ -939,6 +939,7 @@ enum IndexCommit {
 /// Commits `content` as `write` says, recorded as pending first. When GitHub's answer shows the commit was not made,
 /// it is no longer pending, so nothing serves it; when the outcome is unknown, it stays pending, and the next read
 /// serves it if it is there. A failure to record the commit once made leaves it pending, which the next read records.
+/// The storage repository is recorded as holding the organisation's crates before anything is written to it.
 async fn commit_index(
     state: &AppState,
     tenant: &Tenant,
@@ -946,6 +947,11 @@ async fn commit_index(
     write: IndexWrite<'_>,
     content: Bytes,
 ) -> Result<IndexCommit, ApiError> {
+    state
+        .terms
+        .records()
+        .record_storage_repository(tenant.org_id, tenant.storage_repo_id, &tenant.storage_repo)
+        .await?;
     let pending = index_trust::record_pending(state, tenant, write.path, &content).await?;
     let made = state
         .gh

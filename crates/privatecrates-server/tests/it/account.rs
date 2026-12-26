@@ -2,7 +2,10 @@
 
 use crate::common::{Crate, DiscoverAll, Harness, Options, cookie, error_code};
 use privatecrates_common::TERMS_VERSION;
-use privatecrates_server::{github::AppKind, records::Accepted};
+use privatecrates_server::{
+    github::AppKind,
+    records::{Accepted, StoredRepo},
+};
 use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID, StorageSelection};
 use serde_json::{Value, json};
 
@@ -1048,6 +1051,144 @@ async fn all_repositories_is_not_a_storage_installation() {
         .set_storage_selection(&initech, StorageSelection::StorageRepo);
     h.state.discover().await.unwrap();
     assert!(h.state.tenants.get("initech").unwrap().is_some());
+}
+
+/// The storage repository recorded as holding the organisation's crates.
+async fn stored_repo(h: &Harness, org_id: u64) -> Option<StoredRepo> {
+    h.state
+        .terms
+        .records()
+        .storage_repository(org_id)
+        .await
+        .unwrap()
+}
+
+/// The organisation serving `slug`.
+fn served_by(h: &Harness, slug: &str) -> Option<u64> {
+    h.state.tenants.get(slug).unwrap().map(|t| t.org_id)
+}
+
+/// Publishes a crate to the harness's registry.
+async fn publish_one(h: &Harness) {
+    let repo = h.repo("story-engine");
+    let krate = Crate::new("story_engine", "0.1.0", "acme/story-engine");
+    h.publish_from_ci("acme/story-engine", repo, &krate).await;
+}
+
+#[tokio::test]
+async fn a_registry_with_crates_stops_being_served_when_its_storage_app_moves() {
+    let h = Harness::start().await;
+    let (_, session) = admin(&h).await;
+    let onboarding = || async {
+        let response = h.api_get("/api/orgs/acme/onboarding", &session).await;
+        assert_eq!(response.status(), 200);
+        response.json::<Value>().await.unwrap()
+    };
+    let storage_repository = |holds_crates: bool| {
+        json!({
+            "full_name": "acme/crates-store",
+            "holds_crates": holds_crates,
+            "settings_url": format!("{}/acme/crates-store/settings", h.fake.url),
+        })
+    };
+    // Until it holds crates, the storage repository can change.
+    assert_eq!(stored_repo(&h, h.org.id).await, None);
+    assert_eq!(
+        onboarding().await["storage_repository"],
+        storage_repository(false)
+    );
+    publish_one(&h).await;
+    // Recorded by the publish itself, before any discovery.
+    let recorded = StoredRepo {
+        repo_id: h.org.storage_repo,
+        full_name: "acme/crates-store".into(),
+    };
+    assert_eq!(stored_repo(&h, h.org.id).await, Some(recorded.clone()));
+    h.account_webhook(&h.org, "installation_repositories", "d-1")
+        .await;
+    assert_eq!(
+        onboarding().await["storage_repository"],
+        storage_repository(true)
+    );
+
+    // The storage App moves to another repository whose settings ask for the same name, which another organisation
+    // asks for too.
+    let other = h.repo("new-store");
+    h.fake
+        .write_file(other, "privatecrates.toml", "slug = \"acme\"\n");
+    let globex = h.fake.add_org("globex", "acme");
+    h.fake
+        .set_storage_selection(&h.org, StorageSelection::Repo(other));
+    // GitHub tells the server the selection changed; the organisation is reloaded at once, not kept serving unloaded.
+    h.account_webhook(&h.org, "installation_repositories", "d-2")
+        .await;
+    for _ in 0..2 {
+        assert_eq!(served_by(&h, "acme"), None);
+        assert!(h.state.tenants.taken_for("acme", globex.id).unwrap());
+        assert!(h.state.tenants.by_org(globex.id).unwrap().is_none());
+        assert_eq!(stored_repo(&h, h.org.id).await, Some(recorded.clone()));
+        h.state.discover().await.unwrap();
+    }
+    // The checklist names the repository holding the crates, and the fix.
+    h.account_webhook(&h.org, "installation_repositories", "d-3")
+        .await;
+    let doc = onboarding().await;
+    assert_eq!(doc["storage_repository"], storage_repository(true));
+    assert_eq!(doc["steps"][2]["id"], "storage_app");
+    assert_eq!(
+        doc["steps"][2]["warning"],
+        "The storage App no longer sees the repository holding this registry's crates."
+    );
+    assert!(
+        doc["steps"][2]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("Put the storage App back on acme/crates-store only")
+    );
+    // A member is told the App moved, and neither repository's name.
+    let member_token = h.fake.add_user("bob", "ghu_", &[]);
+    h.fake.add_member(&member_token, &h.org, "member");
+    let member = h.sign_in(&member_token).await;
+    let response = h.api_get("/api/orgs/acme/onboarding", &member).await;
+    assert_eq!(response.status(), 200);
+    let step = response.json::<Value>().await.unwrap()["steps"][2].to_string();
+    assert!(
+        !step.contains("new-store") && !step.contains("crates-store"),
+        "{step}"
+    );
+
+    h.fake
+        .set_storage_selection(&h.org, StorageSelection::StorageRepo);
+    h.state.discover().await.unwrap();
+    assert_eq!(served_by(&h, "acme"), Some(h.org.id));
+}
+
+#[tokio::test]
+async fn renaming_the_storage_repository_keeps_serving() {
+    let h = Harness::start().await;
+    // Crates written before the repository was recorded: discovery records it.
+    h.fake.write_file(
+        h.org.storage_repo,
+        &privatecrates_common::storage::index_path("story_engine"),
+        "",
+    );
+    // (the repository's name, the one recorded)
+    for (name, full_name) in [
+        ("crates-store", "acme/crates-store"),
+        ("crates-registry", "acme/crates-registry"),
+    ] {
+        h.fake.rename_repo(h.org.storage_repo, name);
+        h.state.discover().await.unwrap();
+        let tenant = h.state.tenants.get("acme").unwrap().unwrap();
+        assert_eq!(tenant.storage_repo, full_name);
+        assert_eq!(
+            stored_repo(&h, h.org.id).await,
+            Some(StoredRepo {
+                repo_id: h.org.storage_repo,
+                full_name: full_name.into(),
+            })
+        );
+    }
 }
 
 #[tokio::test]

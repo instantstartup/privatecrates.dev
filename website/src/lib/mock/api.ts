@@ -526,6 +526,14 @@ function onboarding(o: OrgModel): Onboarding {
 							}
 						: null
 				},
+		storage_repository:
+			member || !o.done.includes('storage_app')
+				? null
+				: {
+						full_name: `${o.login}/crates-store`,
+						holds_crates: published,
+						settings_url: `https://github.com/${o.login}/crates-store/settings`
+					},
 		verifier: o.slug
 			? {
 					installed: o.login !== 'acme',

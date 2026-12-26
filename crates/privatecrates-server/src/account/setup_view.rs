@@ -23,7 +23,8 @@ use crate::{
     AppState,
     error::ApiError,
     github::{AppKind, GitHubError, InstallationRepos, Organization, PER_PAGE, Repo, TreeEntry},
-    tenant::{SETTINGS_PATH, Tenant, storage_repo},
+    records::StoredRepo,
+    tenant::{SETTINGS_PATH, Tenant, storage_moved, storage_repo},
 };
 
 /// What GitHub holds about an account's set-up, whoever asks: the collaborator list is read with the storage App's
@@ -40,6 +41,9 @@ pub(super) struct SetupView {
     pub(super) storage_readers: StorageReaders,
     /// What each App's installation reaches, shown to admins only.
     pub(super) installations: Installations,
+    /// The repository recorded as holding the registry's crates; while there is none, the storage repository can
+    /// change.
+    pub(super) stored_repo: Option<StoredRepo>,
 }
 
 /// How many generations accounts are counted in. Accounts share one by their ID's remainder, so forgetting one account
@@ -107,6 +111,7 @@ pub(super) async fn read(
     personal: bool,
     tenant: Option<&Tenant>,
 ) -> Result<SetupView, ApiError> {
+    let stored_repo = state.terms.records().storage_repository(org.id).await?;
     if let Some(tenant) = tenant {
         let storage_token = tenant.storage_token(&state.gh).await;
         let storage_readers =
@@ -133,6 +138,7 @@ pub(super) async fn read(
                 reader: Some(reader_installation(state, tenant.reader_installation).await),
                 storage: Some(storage),
             },
+            stored_repo,
         });
     }
     let reader = state
@@ -150,7 +156,7 @@ pub(super) async fn read(
             token,
             listing,
         }) => Some((
-            storage_seen(state, installation, &token, listing).await?,
+            storage_seen(state, installation, &token, listing, stored_repo.as_ref()).await?,
             token,
         )),
         None => None,
@@ -159,6 +165,7 @@ pub(super) async fn read(
     // that one.
     let ready = storage
         .as_ref()
+        .filter(|(seen, _)| seen.ready())
         .and_then(|(seen, token)| Some((token, seen.repo()?)));
     let storage_root = match ready {
         Some((token, repo)) => root(state, token, repo).await?,
@@ -203,7 +210,7 @@ pub(super) async fn read(
         None => StorageReaders::Unknown,
     };
     let storage_app = match storage {
-        Some((seen, _)) => StorageApp::Installed(seen),
+        Some((seen, _)) => StorageApp::Installed(Box::new(seen)),
         None => StorageApp::NotInstalled,
     };
     Ok(SetupView {
@@ -216,6 +223,7 @@ pub(super) async fn read(
             reader: reader_installed,
             storage: storage_installed,
         },
+        stored_repo,
     })
 }
 
@@ -228,19 +236,29 @@ async fn reader_installation(state: &AppState, id: u64) -> Installation {
     Installation::listed(id, page)
 }
 
-/// What the storage App sees: when it is not the storage repository alone, which repository looks like it.
+/// What the storage App sees: whether it moved off `stored`, the repository holding the registry's crates, and when it
+/// is not the storage repository alone, which repository looks like it.
 async fn storage_seen(
     state: &AppState,
     installation_id: u64,
     token: &str,
     listing: InstallationRepos,
+    stored: Option<&StoredRepo>,
 ) -> Result<StorageSeen, ApiError> {
     let mut seen = StorageSeen {
         installation_id,
         listing,
+        moved_from: None,
         lookalike: None,
     };
-    if !seen.ready() {
+    // An App that sees no single repository no longer sees the recorded one either.
+    let moved = match seen.repo() {
+        Some(repo) => storage_moved(stored, repo),
+        None => stored,
+    };
+    seen.moved_from = moved.map(|stored| stored.full_name.clone());
+    // A moved App is put back on the recorded repository, so no other is looked for.
+    if !seen.ready() && seen.moved_from.is_none() {
         let checks = settings_checks(&seen.listing.repos);
         let roots = try_join_all(checks.iter().map(|repo| root(state, token, repo))).await?;
         let with_settings: Vec<u64> = checks

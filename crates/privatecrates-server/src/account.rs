@@ -32,7 +32,7 @@ use crate::{
         Account, AppKind, FileWrite, GitHubError, InstallationRepos, Membership, Organization,
         Repo, User,
     },
-    records::{self, Acceptance, Via},
+    records::{self, Acceptance, StoredRepo, Via},
     session::{self, Session, clear_session_cookie},
     tenant::{SETTINGS_PATH, Scope, Tenant, slug_is_valid, storage_repo},
 };
@@ -431,6 +431,8 @@ struct Setup<'a> {
     /// Why the `privatecrates.toml` already in the storage repository made no registry.
     settings_problem: Option<String>,
     storage_readers: &'a StorageReaders,
+    /// The repository recorded as holding the registry's crates.
+    recorded: Option<&'a StoredRepo>,
 }
 
 /// The checklist's steps in the order an admin takes them; the first not done is the one to do next. Immutable
@@ -448,6 +450,7 @@ fn checklist(links: &Links<'_>, reader_install: &str, setup: Setup<'_>, plan: St
         published,
         settings_problem,
         storage_readers,
+        recorded,
     } = setup;
     let known_repo = known_storage_repo(registered, storage_app, suggested);
     let storage_ready = storage_app.ready();
@@ -477,7 +480,7 @@ fn checklist(links: &Links<'_>, reader_install: &str, setup: Setup<'_>, plan: St
         )
         .action(with_state(reader_install, &org.login)),
         storage_repo_step(links.github, org, storage_repo_made),
-        storage_app_step(links, org, personal, storage_app, suggested),
+        storage_app_step(links, org, personal, storage_app, suggested, recorded),
         storage_access_step(links.github, personal, known_repo, storage_readers),
         settings,
         plan,
@@ -518,6 +521,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         suggested_repo,
         storage_readers,
         installations,
+        stored_repo,
     } = &*view;
     let reader = *reader;
     // Only an admin is told who can read the storage repository.
@@ -560,6 +564,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
             published,
             settings_problem,
             storage_readers,
+            recorded: stored_repo.as_ref(),
         },
         plan_step(
             state,
@@ -582,6 +587,11 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
         // Repository names can name private repositories a member can't see.
         "installations": if admin {
             installations::installations_json(github, org, membership.personal, installations)
+        } else {
+            Value::Null
+        },
+        "storage_repository": if admin {
+            installations::storage_repository_json(github, stored_repo.as_ref(), installations.storage.as_ref())
         } else {
             Value::Null
         },
@@ -1246,14 +1256,15 @@ mod tests {
     }
 
     fn installed(names: &[&str]) -> StorageApp {
-        StorageApp::Installed(StorageSeen {
+        StorageApp::Installed(Box::new(StorageSeen {
             installation_id: 42,
             listing: InstallationRepos {
                 selection: RepositorySelection::Selected,
                 repos: names.iter().map(|name| repo(name)).collect(),
             },
+            moved_from: None,
             lookalike: None,
-        })
+        }))
     }
 
     /// An account whose reader App is installed, and nothing more, as its admin sees it.
@@ -1273,6 +1284,7 @@ mod tests {
             published: false,
             settings_problem: None,
             storage_readers: &StorageReaders::Unknown,
+            recorded: None,
         }
     }
 
@@ -1290,14 +1302,15 @@ mod tests {
         };
         let (acme, alice) = (account(7, "acme"), account(9, "alice"));
         let store = repo("crates-store");
-        let several = StorageApp::Installed(StorageSeen {
+        let several = StorageApp::Installed(Box::new(StorageSeen {
             installation_id: 42,
             listing: InstallationRepos {
                 selection: RepositorySelection::Selected,
                 repos: vec![repo("web"), repo("crates-store")],
             },
+            moved_from: None,
             lookalike: Some(repo("crates-store")),
-        });
+        }));
         let create = format!(
             "{GITHUB}/new?owner=acme&name=crates-store&visibility=private&description=PrivateCrates+registry+\
              storage%3A+the+index+and+crate+releases"

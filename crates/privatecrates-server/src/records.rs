@@ -1,10 +1,13 @@
 //! Our own records (docs/preview.md §2): which organisation admin accepted which version of the terms, and when;
-//! fingerprints of provenance the compliance dashboard has verified; and which organisation holds each registry name.
+//! fingerprints of provenance the compliance dashboard has verified; which organisation holds each registry name; and
+//! which repository holds each organisation's crates.
 //!
 //! Everything else PrivateCrates knows comes from GitHub or Stripe. Acceptances are the exception: they are our
 //! evidence, so they are kept in our own Postgres rather than in the customer's storage repository, which the
 //! customer can delete or stop us reading. So are the slug holders: a storage repository's settings say which registry
-//! name its organisation wants, and only this record says which organisation has it.
+//! name its organisation wants, and only this record says which organisation has it. So is the storage repository
+//! holding an organisation's crates: the storage App's installation says which repository it sees now, and only this
+//! record says that the crates are in another.
 //!
 //! The acceptances are append-only: nothing here updates or deletes one. The first acceptance of a version by an
 //! organisation is kept, and a later one is a no-op.
@@ -155,6 +158,14 @@ pub struct Holder {
     pub left_at: Option<OffsetDateTime>,
 }
 
+/// The storage repository holding an organisation's crates (`storage_repositories`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRepo {
+    pub repo_id: u64,
+    /// `owner/name`, as last recorded: GitHub keeps a repository's ID through a rename.
+    pub full_name: String,
+}
+
 /// Holders, by organisation ID, whose use of PrivateCrates changed: those that `left` now, those that came `back`, and
 /// those whose rows are `freed`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -208,8 +219,24 @@ pub trait Records: Send + Sync {
 
     /// Applies `lapse`, all or none: each holder that left is recorded as leaving at `now` unless it had left
     /// already, each that came back as using PrivateCrates, and each freed holder's row is deleted, with its index
-    /// files' rows. Applying it again changes nothing.
+    /// files' rows and its storage repository's. Applying it again changes nothing.
     async fn record_lapse(&self, lapse: &Lapse, now: OffsetDateTime) -> Result<(), RecordsError>;
+
+    /// The storage repository holding organisation `org_id`'s crates, once recorded.
+    async fn storage_repository(&self, org_id: u64) -> Result<Option<StoredRepo>, RecordsError>;
+
+    /// Every recorded storage repository, by organisation ID.
+    async fn storage_repositories(&self) -> Result<HashMap<u64, StoredRepo>, RecordsError>;
+
+    /// Records repository `repo_id`, named `full_name`, as the one holding organisation `org_id`'s crates. The first
+    /// repository recorded stays the organisation's: a later call with its ID records its new name, and one with
+    /// another ID changes nothing. The row goes when [`Records::record_lapse`] frees the organisation.
+    async fn record_storage_repository(
+        &self,
+        org_id: u64,
+        repo_id: u64,
+        full_name: &str,
+    ) -> Result<(), RecordsError>;
 
     /// What the server knows of the index path `path` of storage repository `repo_id`, if anything.
     async fn index_head(&self, repo_id: u64, path: &str)
@@ -282,6 +309,14 @@ fn head_from_row(row: &sqlx::postgres::PgRow) -> Result<IndexHead, RecordsError>
     Ok(IndexHead {
         blob,
         pending_sha: row.try_get("pending_sha")?,
+    })
+}
+
+/// Reads a `storage_repositories` row returned as `repo_id, repo_full_name`.
+fn stored_repo_from_row(row: &sqlx::postgres::PgRow) -> Result<StoredRepo, RecordsError> {
+    Ok(StoredRepo {
+        repo_id: row.try_get::<i64, _>("repo_id")?.cast_unsigned(),
+        full_name: row.try_get("repo_full_name")?,
     })
 }
 
@@ -433,7 +468,56 @@ impl Records for Postgres {
             .bind(ids(&lapse.freed))
             .execute(&mut *transaction)
             .await?;
+        sqlx::query("delete from storage_repositories where org_id = any($1)")
+            .bind(ids(&lapse.freed))
+            .execute(&mut *transaction)
+            .await?;
         transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn storage_repository(&self, org_id: u64) -> Result<Option<StoredRepo>, RecordsError> {
+        let row = sqlx::query(
+            "select repo_id, repo_full_name from storage_repositories where org_id = $1",
+        )
+        .bind(org_id.cast_signed())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(stored_repo_from_row).transpose()
+    }
+
+    async fn storage_repositories(&self) -> Result<HashMap<u64, StoredRepo>, RecordsError> {
+        let rows = sqlx::query("select org_id, repo_id, repo_full_name from storage_repositories")
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get::<i64, _>("org_id")?.cast_unsigned(),
+                    stored_repo_from_row(row)?,
+                ))
+            })
+            .collect()
+    }
+
+    async fn record_storage_repository(
+        &self,
+        org_id: u64,
+        repo_id: u64,
+        full_name: &str,
+    ) -> Result<(), RecordsError> {
+        sqlx::query(
+            "insert into storage_repositories (org_id, repo_id, repo_full_name) values ($1, $2, $3) \
+             on conflict (org_id) do update \
+             set repo_full_name = excluded.repo_full_name, recorded_at = now() \
+             where storage_repositories.repo_id = excluded.repo_id \
+             and storage_repositories.repo_full_name is distinct from excluded.repo_full_name",
+        )
+        .bind(org_id.cast_signed())
+        .bind(repo_id.cast_signed())
+        .bind(full_name)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -576,6 +660,8 @@ pub struct Memory {
     holders: Mutex<HashMap<String, Holder>>,
     /// Fingerprint → the organisation owning the storage repository, and the row.
     index_heads: Mutex<HashMap<[u8; 32], (u64, IndexHead)>>,
+    /// Organisation ID → its storage repository.
+    storage_repos: Mutex<HashMap<u64, StoredRepo>>,
 }
 
 #[async_trait]
@@ -659,6 +745,10 @@ impl Records for Memory {
             .lock()
             .await
             .retain(|_, (org_id, _)| !lapse.freed.contains(org_id));
+        self.storage_repos
+            .lock()
+            .await
+            .retain(|org_id, _| !lapse.freed.contains(org_id));
         for holder in holders.values_mut() {
             if lapse.left.contains(&holder.org_id) {
                 holder.left_at.get_or_insert(now);
@@ -666,6 +756,31 @@ impl Records for Memory {
             if lapse.back.contains(&holder.org_id) {
                 holder.left_at = None;
             }
+        }
+        Ok(())
+    }
+
+    async fn storage_repository(&self, org_id: u64) -> Result<Option<StoredRepo>, RecordsError> {
+        Ok(self.storage_repos.lock().await.get(&org_id).cloned())
+    }
+
+    async fn storage_repositories(&self) -> Result<HashMap<u64, StoredRepo>, RecordsError> {
+        Ok(self.storage_repos.lock().await.clone())
+    }
+
+    async fn record_storage_repository(
+        &self,
+        org_id: u64,
+        repo_id: u64,
+        full_name: &str,
+    ) -> Result<(), RecordsError> {
+        let mut repos = self.storage_repos.lock().await;
+        let stored = repos.entry(org_id).or_insert_with(|| StoredRepo {
+            repo_id,
+            full_name: full_name.to_owned(),
+        });
+        if stored.repo_id == repo_id {
+            full_name.clone_into(&mut stored.full_name);
         }
         Ok(())
     }
@@ -1034,12 +1149,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_freed_organisations_index_rows_go_with_it() {
+    async fn storage_repository_follows_a_rename_and_keeps_its_id() {
+        let records = Memory::default();
+        assert_eq!(records.storage_repository(1).await.unwrap(), None);
+        let stored = |repo_id, name: &str| StoredRepo {
+            repo_id,
+            full_name: name.to_owned(),
+        };
+        // (repository recorded, the row after)
+        for ((repo_id, name), after) in [
+            ((10, "a/x"), stored(10, "a/x")),
+            ((10, "a/y"), stored(10, "a/y")),
+            ((11, "a/z"), stored(10, "a/y")),
+        ] {
+            records
+                .record_storage_repository(1, repo_id, name)
+                .await
+                .unwrap();
+            assert_eq!(
+                records.storage_repository(1).await.unwrap(),
+                Some(after.clone()),
+                "{repo_id} {name}"
+            );
+            assert_eq!(
+                records.storage_repositories().await.unwrap(),
+                HashMap::from([(1, after)])
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_freed_organisations_index_and_storage_rows_go_with_it() {
         let records = Memory::default();
         // (organisation, storage repository)
         for (org_id, repo_id) in [(1, 10), (2, 20)] {
             records
                 .record_committed(org_id, repo_id, "index/a", "s1")
+                .await
+                .unwrap();
+            records
+                .record_storage_repository(org_id, repo_id, "a/x")
                 .await
                 .unwrap();
         }
@@ -1056,6 +1205,13 @@ mod tests {
             records.index_head(20, "index/a").await.unwrap(),
             Some(head(Some(("s1", IndexBlobSource::Written)), None))
         );
+        let kept: Vec<u64> = records
+            .storage_repositories()
+            .await
+            .unwrap()
+            .into_keys()
+            .collect();
+        assert_eq!(kept, [2]);
     }
 
     #[test]

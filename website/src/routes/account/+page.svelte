@@ -405,7 +405,10 @@
 							{/if}
 							<!-- Both before and after the registry is set up: an App's access can change at any time. -->
 							{#if selected.role === 'admin' && onboarding?.installations}
-								<Installations installations={onboarding.installations} />
+								<Installations
+									installations={onboarding.installations}
+									storageRepository={onboarding.storage_repository ?? null}
+								/>
 							{/if}
 						</div>
 					{/if}
