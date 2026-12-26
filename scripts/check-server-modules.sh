@@ -1,7 +1,8 @@
 #!/bin/sh
 # Refuses a server source file that uses nothing of the server: pure logic the server needs goes in a root-workspace
 # crate the server depends on by path, as crates/privatecrates-crate-file does, so the root workspace's checks reach
-# it. A file uses the server when `crate::` or `super::` appears before its first line starting with `#[cfg(test)]`
+# it. A file uses the server when `crate::` or `super::`, as a whole path segment (not `$crate::` or `some_crate::`),
+# appears before its first `#[cfg(...)]` line naming `test`, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`
 # (test modules all start with `use super::*`). A doc link such as [`crate::X`] counts as a use. src/main.rs is the
 # binary's root, reaching the library as `privatecrates_server::`, so it is exempt.
 #
@@ -35,7 +36,12 @@ report() {
 }
 
 uses_server() {
-	awk 'BEGIN { r = 1 } /^[[:space:]]*#\[cfg\(test\)\]/ { exit } /crate::|super::/ { r = 0; exit } END { exit r }' "$1"
+	awk '
+		BEGIN { r = 1 }
+		/^[[:space:]]*#\[cfg\(.*[^[:alnum:]_]test[^[:alnum:]_]/ { exit }
+		/(^|[^[:alnum:]_$])(crate|super)::/ { r = 0; exit }
+		END { exit r }
+	' "$1"
 }
 
 is_listed() {

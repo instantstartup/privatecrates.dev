@@ -45,6 +45,10 @@ expect "a listed module that uses the server" 1 "lists a.rs, which uses the serv
 printf 'd.rs\ngone.rs\n' >"$list"
 expect "a listed module that does not exist" 1 "lists gone.rs, which does not exist; remove it from the list."
 
+printf 'd.rs\n' >"$list"
+printf 'use some_crate::x;\nmacro_rules! m { () => { $crate::x }; }\n\n#[cfg(all(test, unix))]\nmod tests {\n    use super::*;\n}\n' >"$src/e.rs"
+expect "a standalone module naming another crate's paths" 1 "server-modules: e.rs uses nothing of the server"
+
 if [ "$failed" -ne 0 ]; then
 	exit 1
 fi
