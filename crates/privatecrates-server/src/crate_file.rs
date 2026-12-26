@@ -20,9 +20,11 @@ const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
 const MIN_UNPACKED: u64 = 16 * 1024 * 1024;
 /// How many times its upload a `.crate` may unpack to, between the two limits above.
 const UNPACK_FACTOR: u64 = 100;
-/// What the decompressor reads past the bound, for what the entries' running total does not count: the tar end blocks
-/// and the long-name and pax entries the tar reader consumes itself. An archive that reaches it is refused.
-const HEADER_ROOM: u64 = 1024 * 1024;
+/// What the decompressor reads past the bound: the zero block that ends the archive, which the running total does not
+/// count. Every other block is counted before it is read, so an archive that reaches the cut is refused.
+const END_ROOM: u64 = 1024;
+/// The longest path a GNU long-name entry may give, as Linux's `PATH_MAX`.
+const MAX_LONG_NAME: u64 = 4096;
 const MAX_MANIFEST: u64 = 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Error, Diagnostic)]
@@ -67,7 +69,7 @@ pub struct Metadata {
 /// Checks that a `.crate` is the one `meta` describes: its `Cargo.toml` agrees with the metadata on everything the
 /// index line carries. `own_index` is this registry's index URL, as its clients configure it.
 pub fn check(bytes: &[u8], meta: &PublishMetadata, own_index: &str) -> Result<(), CrateFileError> {
-    let (manifest, _) = read(bytes, &meta.name, &meta.vers)?;
+    let (manifest, _) = read(bytes, &meta.name, &meta.vers, unpacked_bound(bytes.len()))?;
     match index_mismatch(&manifest, meta, own_index) {
         Some(field) => Err(CrateFileError::IndexMismatch { field }),
         None => Ok(()),
@@ -95,7 +97,7 @@ pub fn vcs(bytes: &[u8], name: &str, version: &str) -> Result<Vcs, CrateFileErro
         #[serde(default)]
         dirty: bool,
     }
-    let (_, info) = read(bytes, name, version)?;
+    let (_, info) = read(bytes, name, version, unpacked_bound(bytes.len()))?;
     let git = info
         .and_then(|text| serde_json::from_str::<Info>(&text).ok())
         .and_then(|info| info.git)
@@ -111,7 +113,7 @@ pub fn vcs(bytes: &[u8], name: &str, version: &str) -> Result<Vcs, CrateFileErro
 
 /// Reads the description and keywords of a `.crate`, checking it as [`check`] does.
 pub fn metadata(bytes: &[u8], name: &str, version: &str) -> Result<Metadata, CrateFileError> {
-    let (manifest, _) = read(bytes, name, version)?;
+    let (manifest, _) = read(bytes, name, version, unpacked_bound(bytes.len()))?;
     let package = &manifest.package;
     Ok(Metadata {
         description: package
@@ -168,37 +170,66 @@ fn kind_name(kind: tar::EntryType) -> &'static str {
     }
 }
 
+fn archive_error(e: std::io::Error) -> CrateFileError {
+    CrateFileError::Archive {
+        reason: e.to_string(),
+    }
+}
+
 /// A `.crate`'s `Cargo.toml`, once the archive's layout and the name and version check, and its
-/// `.cargo_vcs_info.json`, if it has one.
+/// `.cargo_vcs_info.json`, if it has one. The archive unpacks to at most `bound` bytes.
 fn read(
     bytes: &[u8],
     name: &str,
     version: &str,
+    bound: u64,
 ) -> Result<(Manifest, Option<String>), CrateFileError> {
     let prefix = format!("{name}-{version}/");
     let manifest_path = format!("{prefix}Cargo.toml");
     let vcs_path = format!("{prefix}.cargo_vcs_info.json");
     let mut vcs = None;
-    let bound = unpacked_bound(bytes.len());
     let mut unpacked: u64 = 0;
-    let decoder = GzDecoder::new(bytes).take(bound + HEADER_ROOM);
+    let decoder = GzDecoder::new(bytes).take(bound + END_ROOM);
     let mut archive = tar::Archive::new(decoder);
     let mut manifest = None;
-    let entries = archive.entries().map_err(|e| CrateFileError::Archive {
-        reason: e.to_string(),
-    })?;
+    let mut long_name: Option<Vec<u8>> = None;
+    // Raw, so that long-name and pax entries come through this loop, counted and checked, rather than being read
+    // whole by the tar reader.
+    let entries = archive.entries().map_err(archive_error)?.raw(true);
     for entry in entries {
-        let mut entry = entry.map_err(|e| CrateFileError::Archive {
-            reason: e.to_string(),
-        })?;
-        let path = entry
-            .path()
-            .map_err(|e| CrateFileError::Archive {
-                reason: e.to_string(),
-            })?
-            .to_string_lossy()
-            .into_owned();
+        let mut entry = entry.map_err(archive_error)?;
+        // Counted from the header, before any of the entry's data is read. The 1024 covers the header block and the
+        // data's padding, so that many small files count for the tar they take.
+        unpacked = unpacked.saturating_add(entry.size()).saturating_add(1024);
+        if unpacked > bound {
+            return Err(CrateFileError::TooLarge { bound });
+        }
         let kind = entry.header().entry_type();
+        if kind.is_gnu_longname() {
+            if entry.size() > MAX_LONG_NAME {
+                return Err(CrateFileError::Archive {
+                    reason: format!(
+                        "a long name of {} bytes, past the {MAX_LONG_NAME} a path may take",
+                        entry.size()
+                    ),
+                });
+            }
+            let mut name = Vec::new();
+            entry.read_to_end(&mut name).map_err(archive_error)?;
+            while name.last() == Some(&0) {
+                name.pop();
+            }
+            long_name = Some(name);
+            continue;
+        }
+        let path = match long_name.take() {
+            Some(name) => String::from_utf8_lossy(&name).into_owned(),
+            None => entry
+                .path()
+                .map_err(archive_error)?
+                .to_string_lossy()
+                .into_owned(),
+        };
         if !matches!(kind, tar::EntryType::Regular | tar::EntryType::Directory) {
             return Err(CrateFileError::EntryKind {
                 path,
@@ -209,12 +240,6 @@ fn read(
             path.starts_with(&prefix) && !path.split('/').any(|part| part == ".." || part == ".");
         if !safe {
             return Err(CrateFileError::OutsidePrefix { path, prefix });
-        }
-        // Counted from the header, before any of the entry's data is read. The 1024 covers the header block and the
-        // data's padding, so that many small files count for the tar they take.
-        unpacked = unpacked.saturating_add(entry.size()).saturating_add(1024);
-        if unpacked > bound {
-            return Err(CrateFileError::TooLarge { bound });
         }
         if path == manifest_path {
             let mut text = String::new();
@@ -239,7 +264,7 @@ fn read(
             }
         }
     }
-    // A decompressor that ran dry looks to the tar reader like the archive's end, so the entries after the cut were
+    // A decompressor that ran dry looks to the tar reader like the archive's end, so any entries after the cut were
     // never checked.
     if archive.into_inner().limit() == 0 {
         return Err(CrateFileError::TooLarge { bound });
@@ -817,6 +842,16 @@ mod tests {
             check(&bytes, &named("story_engine", "0.2.0"), OWN),
             Err(CrateFileError::OutsidePrefix { .. })
         ));
+        // A long name is the path checked, not the header's cut-off one.
+        let long = format!("other/{}.rs", "a".repeat(150));
+        let bytes = build(&[("story_engine-0.2.0/Cargo.toml", MANIFEST), (&long, "")]);
+        assert_eq!(
+            check(&bytes, &named("story_engine", "0.2.0"), OWN),
+            Err(CrateFileError::OutsidePrefix {
+                path: long,
+                prefix: "story_engine-0.2.0/".into()
+            })
+        );
     }
 
     #[test]
@@ -825,6 +860,7 @@ mod tests {
             (tar::EntryType::Symlink, "symlink"),
             (tar::EntryType::Link, "hard link"),
             (tar::EntryType::Fifo, "fifo"),
+            (tar::EntryType::XHeader, "other"),
         ] {
             let bytes = build_with(&[
                 (
@@ -879,25 +915,26 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_crate_that_unpacks_past_its_bound() {
-        let zeros = "\0".repeat(17 << 20);
-        let bytes = build(&[
-            ("story_engine-0.2.0/Cargo.toml", MANIFEST),
-            ("story_engine-0.2.0/src/lib.rs", &zeros),
-        ]);
-        assert!(bytes.len() < 100 * 1024, "{}", bytes.len());
-        assert!(matches!(
-            check(&bytes, &named("story_engine", "0.2.0"), OWN),
-            Err(CrateFileError::TooLarge { .. })
-        ));
+    fn unpacks_to_at_most_its_bound() {
+        // Each entry counts its size and 1024 bytes for its header and padding.
+        let bound = 64 * 1024;
+        let fits = bound as usize - 2 * 1024 - MANIFEST.len();
+        for (len, fits) in [(fits, true), (fits + 1, false)] {
+            let bytes = build(&[
+                ("story_engine-0.2.0/Cargo.toml", MANIFEST),
+                ("story_engine-0.2.0/src/lib.rs", &"\0".repeat(len)),
+            ]);
+            let result = read(&bytes, "story_engine", "0.2.0", bound).map(|_| ());
+            match fits {
+                true => assert_eq!(result, Ok(()), "{len}"),
+                false => assert_eq!(result, Err(CrateFileError::TooLarge { bound }), "{len}"),
+            }
+        }
     }
 
     #[test]
-    fn refuses_a_crate_whose_uncounted_entries_reach_the_cut() {
-        // A long-name entry's data is not in the running total. Sized so that the decompressor's cut falls exactly
-        // on the symlink's header: Cargo.toml's header and data, the long name's header, the file's header.
-        let cut = (MIN_UNPACKED + HEADER_ROOM) as usize;
-        let name = format!("story_engine-0.2.0/{}", "a".repeat(cut - 4 * 512 - 19));
+    fn refuses_a_long_name_past_its_cap() {
+        let name = format!("story_engine-0.2.0/{}", "a".repeat(MAX_LONG_NAME as usize));
         let bytes = build_with(&[
             (
                 "story_engine-0.2.0/Cargo.toml",
@@ -906,29 +943,11 @@ mod tests {
             ),
             ("././@LongLink", tar::EntryType::GNULongName, &name),
             ("story_engine-0.2.0/x", tar::EntryType::Regular, ""),
-            (
-                "story_engine-0.2.0/link",
-                tar::EntryType::Symlink,
-                "Cargo.toml",
-            ),
         ]);
-        assert_eq!(unpacked_bound(bytes.len()), MIN_UNPACKED);
-        assert_eq!(
+        assert!(matches!(
             check(&bytes, &named("story_engine", "0.2.0"), OWN),
-            Err(CrateFileError::TooLarge {
-                bound: MIN_UNPACKED
-            })
-        );
-    }
-
-    #[test]
-    fn accepts_a_crate_at_its_bound() {
-        let zeros = "\0".repeat(15 << 20);
-        let bytes = build(&[
-            ("story_engine-0.2.0/Cargo.toml", MANIFEST),
-            ("story_engine-0.2.0/src/lib.rs", &zeros),
-        ]);
-        assert_eq!(check(&bytes, &named("story_engine", "0.2.0"), OWN), Ok(()));
+            Err(CrateFileError::Archive { .. })
+        ));
     }
 
     #[test]
