@@ -820,7 +820,6 @@ pub(crate) mod tests {
                 "REGISTRY_TOKEN_KMS_KEY is invalid: set REGISTRY_TOKEN_KMS_KEY or REGISTRY_TOKEN_PRIVATE_KEY, not \
                  both",
             ),
-            // Whatever REGISTRY_TOKEN_SECRET holds, it is read no more.
             (
                 REGISTRY_TOKEN_KEY,
                 None,

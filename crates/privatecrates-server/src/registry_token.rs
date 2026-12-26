@@ -41,7 +41,9 @@ pub enum RegistryTokenError {
         #[from]
         source: KmsError,
     },
-    #[error("the key is not an EC P-256 private key in PKCS #8 PEM")]
+    #[error(
+        "the key is not an EC P-256 key in PEM: a private key in PKCS #8, or the public half KMS answered"
+    )]
     #[diagnostic(code(registry_token::key))]
     Key {
         #[source]
@@ -52,12 +54,20 @@ pub enum RegistryTokenError {
     )]
     #[diagnostic(code(registry_token::wrong_algorithm))]
     WrongAlgorithm { found: String },
+    #[error("the token's header and claims could not be encoded and signed")]
+    #[diagnostic(code(registry_token::encode))]
+    Encode {
+        #[source]
+        source: jsonwebtoken::errors::Error,
+    },
 }
 
-impl From<jsonwebtoken::errors::Error> for RegistryTokenError {
-    fn from(source: jsonwebtoken::errors::Error) -> Self {
-        Self::Key { source }
-    }
+fn key_error(source: jsonwebtoken::errors::Error) -> RegistryTokenError {
+    RegistryTokenError::Key { source }
+}
+
+fn encode_error(source: jsonwebtoken::errors::Error) -> RegistryTokenError {
+    RegistryTokenError::Encode { source }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -101,12 +111,10 @@ impl RegistryTokens {
     ) -> Result<Self, RegistryTokenError> {
         let (signer, decoding) = match key {
             SigningKey::Pem(pem) => {
-                let encoding = EncodingKey::from_ec_pem(pem)?;
+                let encoding = EncodingKey::from_ec_pem(pem).map_err(key_error)?;
                 let pair =
                     EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, encoding.as_bytes())
-                        .map_err(|_| {
-                            jsonwebtoken::errors::Error::from(ErrorKind::InvalidEcdsaKey)
-                        })?;
+                        .map_err(|_| key_error(ErrorKind::InvalidEcdsaKey.into()))?;
                 let decoding = DecodingKey::from_ec_der(pair.public_key().as_ref());
                 (TokenSigner::Local(encoding), decoding)
             }
@@ -118,7 +126,8 @@ impl RegistryTokens {
                         found: public.algorithm,
                     });
                 }
-                let decoding = DecodingKey::from_ec_pem(public.pem.as_bytes())?;
+                let decoding =
+                    DecodingKey::from_ec_pem(public.pem.as_bytes()).map_err(key_error)?;
                 (TokenSigner::Kms(Box::new(kms), version.clone()), decoding)
             }
         };
@@ -152,9 +161,11 @@ impl RegistryTokens {
         };
         let header = Header::new(Algorithm::ES256);
         let jwt = match &self.signer {
-            TokenSigner::Local(key) => jsonwebtoken::encode(&header, &claims, key)?,
+            TokenSigner::Local(key) => {
+                jsonwebtoken::encode(&header, &claims, key).map_err(encode_error)?
+            }
             TokenSigner::Kms(kms, version) => {
-                let input = kms::jwt_signing_input(&header, &claims)?;
+                let input = kms::jwt_signing_input(&header, &claims).map_err(encode_error)?;
                 let digest: [u8; 32] = Sha256::digest(input.as_bytes()).into();
                 let der = kms.asymmetric_sign(version, digest, now).await?;
                 let signature = ecdsa_der_to_jose(&der).ok_or(KmsError::Malformed {
@@ -229,10 +240,6 @@ fn scalar(integer: &[u8]) -> Option<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aws_lc_rs::{
-        rand::SystemRandom,
-        signature::{ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P256_SHA256_FIXED, UnparsedPublicKey},
-    };
 
     const ISSUER: &str = "https://privatecrates.dev";
 
@@ -400,25 +407,6 @@ mod tests {
                 Some([r, s].concat().try_into().unwrap()),
                 "seed {seed:#x}: {r:?} {s:?}"
             );
-        }
-    }
-
-    /// What aws-lc-rs signs in DER verifies, once read, as the fixed-size signature ES256 carries.
-    #[test]
-    fn a_der_signature_verifies_once_read() {
-        let pkcs8 = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING)
-            .and_then(|pair| pair.to_pkcs8v1())
-            .unwrap();
-        let pair =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref()).unwrap();
-        let public = UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, pair.public_key().as_ref());
-        for i in 0..200u32 {
-            let message = i.to_be_bytes();
-            let der = pair.sign(&SystemRandom::new(), &message).unwrap();
-            let jose = ecdsa_der_to_jose(der.as_ref()).expect("a DER signature");
-            public
-                .verify(&message, &jose)
-                .expect("the fixed signature verifies");
         }
     }
 

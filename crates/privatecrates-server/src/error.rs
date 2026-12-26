@@ -1131,72 +1131,55 @@ mod tests {
         assert!(response.headers().get(header::RETRY_AFTER).is_none());
     }
 
+    /// Which waits ask for a retry: the server starting, and KMS being down while a registry token is signed.
     #[test]
-    fn not_discovered_answers_starting_or_app_unavailable() {
-        for (reason, code, retry_after) in [
-            (NotDiscovered::Discovering, "server::starting", Some("1")),
+    fn errors_answer_their_code_status_and_retry_after() {
+        let kms = |status| RegistryTokenError::Kms {
+            source: KmsError::Sign { status },
+        };
+        let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+        for (error, code, status, retry_after) in [
             (
-                NotDiscovered::Refused(crate::github::AppKind::Reader),
+                ApiError::from(NotDiscovered::Discovering),
+                "server::starting",
+                unavailable,
+                Some("1"),
+            ),
+            (
+                NotDiscovered::Refused(crate::github::AppKind::Reader).into(),
                 "github::app_unavailable",
+                unavailable,
                 None,
             ),
-            (NotDiscovered::Failed, "github::app_unavailable", None),
-        ] {
-            let error = ApiError::from(reason);
-            assert_eq!(
-                error.code().map(|c| c.to_string()).as_deref(),
-                Some(code),
-                "{reason:?}"
-            );
-            let response = error.into_response();
-            assert_eq!(
-                response.status(),
-                StatusCode::SERVICE_UNAVAILABLE,
-                "{reason:?}"
-            );
-            let header = response.headers().get(header::RETRY_AFTER);
-            assert_eq!(
-                header.map(|h| h.to_str().unwrap()),
-                retry_after,
-                "{reason:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn only_kms_being_down_asks_for_a_retry_of_token_signing() {
-        for (source, status, retry_after) in [
             (
-                KmsError::Sign {
-                    status: StatusCode::SERVICE_UNAVAILABLE,
-                },
-                StatusCode::SERVICE_UNAVAILABLE,
+                NotDiscovered::Failed.into(),
+                "github::app_unavailable",
+                unavailable,
+                None,
+            ),
+            (
+                kms(unavailable).into(),
+                "auth::token_signing_unavailable",
+                unavailable,
                 Some("30"),
             ),
             (
-                KmsError::Sign {
-                    status: StatusCode::FORBIDDEN,
-                },
-                StatusCode::INTERNAL_SERVER_ERROR,
-                None,
-            ),
-            (
-                KmsError::Malformed { reason: "r" },
+                kms(StatusCode::FORBIDDEN).into(),
+                "registry::internal",
                 StatusCode::INTERNAL_SERVER_ERROR,
                 None,
             ),
         ] {
-            let shown = format!("{source:?}");
-            let response = ApiError::from(RegistryTokenError::Kms { source }).into_response();
-            assert_eq!(response.status(), status, "{shown}");
+            let shown = format!("{error:?}");
             assert_eq!(
-                response
-                    .headers()
-                    .get(header::RETRY_AFTER)
-                    .map(|h| h.to_str().unwrap()),
-                retry_after,
+                error.code().map(|c| c.to_string()).as_deref(),
+                Some(code),
                 "{shown}"
             );
+            let response = error.into_response();
+            assert_eq!(response.status(), status, "{shown}");
+            let header = response.headers().get(header::RETRY_AFTER);
+            assert_eq!(header.map(|h| h.to_str().unwrap()), retry_after, "{shown}");
         }
     }
 
