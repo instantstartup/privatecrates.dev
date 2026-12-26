@@ -6,7 +6,7 @@ import type { Plan, Step } from '$lib/api';
  */
 export const IMMUTABLE_RELEASES = {
 	title: 'Turn on immutable releases',
-	body: 'Before your first publish, turn on immutable releases in the storage repository’s Settings → General → Releases, so published versions can never change. PrivateCrates can’t read this setting, so it asks until your first successful publish; until then, a publish with it off is refused and nothing is published.',
+	body: 'Before your first publish, turn on immutable releases in the storage repository’s Settings → General → Releases, so published versions can never change. PrivateCrates can’t read this setting, so it asks until your first successful publish; until then, a publish with it off is refused and no version is published.',
 	action: 'Open the repository’s settings on GitHub'
 };
 

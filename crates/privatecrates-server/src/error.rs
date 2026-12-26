@@ -437,7 +437,7 @@ pub enum ApiError {
     ReleaseWithoutProvenance { name: String, version: String },
 
     #[error(
-        "GitHub's checksum of the uploaded .crate does not match; nothing was published. Please try again"
+        "GitHub's checksum of the uploaded .crate does not match; no version was published. Please try again"
     )]
     #[diagnostic(code(publish::digest_mismatch))]
     #[http_status(502)]
@@ -446,7 +446,7 @@ pub enum ApiError {
     #[error(
         "immutable releases are not enabled on {repository}, so published crates could be altered. An \
          organisation administrator must enable them (repository Settings → General → Releases), then publish \
-         again; nothing was published"
+         again; no version was published"
     )]
     #[diagnostic(code(publish::immutable_releases_disabled))]
     #[http_status(424)]

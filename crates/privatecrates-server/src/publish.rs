@@ -216,7 +216,8 @@ pub async fn publish(
         publisher.describe()
     );
     // A first publish records its owner before storing anything, so one that loses a race to the name leaves no
-    // release behind. A crash after it leaves an owner with no version, which the same repository's retry publishes.
+    // release behind. A failure or crash after it leaves the name recorded for this repository with no version,
+    // which the same repository's retry publishes.
     if let Some(owner) = &new_owner {
         let _write = tenant.write_lock.lock().await;
         create_owner(state, tenant, &name, owner, &message).await?;

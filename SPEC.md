@@ -445,7 +445,8 @@ Steps, in an order chosen so that a crash never leaves the index pointing at a m
 1. Compute the sha256. For a bound OIDC token, it must equal the checksum in the token's audience.
 2. For a crate's first publish, check again, under the crate's lock, that no crate Cargo takes for this name has an
    owner (`publish::created_concurrently` otherwise; a retry gets the usual answer), and create `owners/{name}.toml`
-   (§6.2). A crash after it leaves an owner with no version, which the same repository's retry publishes.
+   (§6.2). A failure or crash after it, such as a refusal at step 5, leaves the name recorded for this repository
+   with no version, which the same repository's retry publishes.
 3. Create a **draft** release tagged `{name}-{version}` and upload two assets to it: `{name}-{version}.crate` and,
    for a trusted publish, `{name}-{version}.provenance.jwt` (the OIDC token, §10.3). A stale draft left by an
    earlier failed attempt, among the repository's newest 100 releases, is deleted first; an older one stays an

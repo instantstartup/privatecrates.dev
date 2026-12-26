@@ -897,7 +897,7 @@ fn immutable_releases_step(github: &str, repo: Option<&str>, published: bool) ->
                 "Before your first publish, turn on immutable releases in {whose} Settings → General → Releases, \
                  so published versions can never change. PrivateCrates can't read this setting, so this step is \
                  ticked after your first successful publish; until then, a publish with it off is refused and \
-                 nothing is published."
+                 no version is published."
             )
         }),
         action_url: repo.map(|repo| format!("{github}/{repo}/settings")),
@@ -1609,7 +1609,7 @@ mod tests {
                         "Before your first publish, turn on immutable releases in {whose} Settings → General → \
                          Releases, so published versions can never change. PrivateCrates can't read this \
                          setting, so this step is ticked after your first successful publish; until then, a \
-                         publish with it off is refused and nothing is published."
+                         publish with it off is refused and no version is published."
                     )
                     .as_str()
                 ),

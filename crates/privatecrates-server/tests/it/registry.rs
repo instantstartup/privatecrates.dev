@@ -658,6 +658,12 @@ async fn publishing_needs_immutable_releases() {
             .is_none()
     );
     assert!(h.fake.releases(h.org.storage_repo).is_empty());
+    // The refused first publish keeps the name for its repository.
+    assert!(
+        h.fake
+            .file(h.org.storage_repo, "owners/story_engine.toml")
+            .is_some()
+    );
 
     // Once enabled, the same publish succeeds.
     h.fake.set_immutable_releases(h.org.storage_repo, true);
