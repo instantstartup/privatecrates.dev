@@ -6,7 +6,7 @@ and pasted. Values in `<angle brackets>` are yours to fill in.
 
 | | dev | production |
 |---|---|---|
-| Deploys from | the image CI builds from `dev`, by digest | `main` branch |
+| Deploys from | the image CI builds from `dev`, by digest | the image CI built from `dev` for `main`'s commit, by digest |
 | Apex (website, account API, webhooks) | `https://dev.privatecrates.dev` | `https://privatecrates.dev` (+ `www.` redirect) |
 | Tenant registries | `https://{slug}.dev.privatecrates.dev` | `https://{slug}.privatecrates.dev` |
 | GitHub Apps | PrivateCrates Dev Reader / Dev Storage | PrivateCrates Reader / Storage |
@@ -34,11 +34,12 @@ Contents:
 
 ## 1. Decisions
 
-**Dev deploys from the `dev` branch and production from `main`, not from tags.** CI deploys each push to `dev` as
-the image it built and attested (§6.1). For production, Railway's GitHub integration deploys the latest commit of
-`main`; it has no tag trigger [R3]. Work lands on `dev` first; promoting is a fast-forward of `main` to a commit on
-`dev` that already runs in dev (§10), and with Railway's *Wait for CI* the deploy starts only once CI has passed on that
-commit [R3]. Tags (`vX.Y.Z`) are used only to release the open-source client tools (§13).
+**Dev deploys from the `dev` branch and production from `main`, not from tags.** CI builds and attests the server
+image once, from each push to `dev`, and deploys it to dev by digest (§6.1). Work lands on `dev` first; promoting is a
+fast-forward of `main` to a commit on `dev` that already runs in dev (§10). Once `main`'s checks pass on that commit,
+CI deploys the CI-built image by digest to production: the one built on `dev` from that same commit, once its
+attestation says so. Nothing is rebuilt for production. Tags (`vX.Y.Z`) are used only to release the open-source client
+tools (§13).
 
 **Exactly one replica per environment.** The server keeps tenants, permission caches and subscription state in
 memory and updates them from webhooks; a second replica would miss the webhooks the first received. Do not raise
@@ -292,60 +293,70 @@ top):
 
 | Setting | dev | production |
 |---|---|---|
-| Settings → Source | the image, set by CI (below) | branch `main` |
-| Settings → Source → Wait for CI | (none: an image) | on |
+| Settings → Source | the image, set by CI (below) | the image, set by CI (below) |
 | Settings → Deploy → Replicas | 1 | 1 |
 | Settings → Deploy → Serverless (App Sleeping) | off | off |
 | Settings → Region | `us-east4` | `europe-west4` (Netherlands) |
 
-Wait for CI holds a deployment until the commit's GitHub check suites have finished, and skips the commit when one
-fails ("Skipped - CI check suite failed") [R3]. It treats a *cancelled* suite as finished, and deploys the commit
-unchecked. GitHub keeps one waiting run per concurrency group and cancels it when a newer run joins the group [G5]. So
-[`ci.yml`](../.github/workflows/ci.yml) gives each push to `dev` and `main` a group of its own (the commit), and a newer
-push never cancels an older push's run. Only pull-request, manual and scheduled runs share a group per ref, and a
-pending one of those is replaced when a newer one overtakes it. On `main`, the repository's required status checks
-accept only a passing check (success, neutral, or a skipped job), so a cancelled or missing check refuses the update.
+Each deploy job runs only once the jobs `main` requires (§10) have passed in its run. GitHub keeps one waiting run per
+concurrency group and cancels it when a newer run joins the group [G5]. So [`ci.yml`](../.github/workflows/ci.yml)
+gives each push to `dev` and `main` a group of its own (the commit), and a newer push never cancels an older push's
+run, nor the deploy waiting in it. Only pull-request, manual and scheduled runs share a group per ref, and a pending one
+of those is replaced when a newer one overtakes it. On `main`, the repository's required status checks accept only a
+passing check (success, neutral, or a skipped job), so a cancelled or missing check refuses the update.
 
 Each push to `dev`, once every job of `ci.yml` that `main` requires has passed, builds the server image, pushes it
 to `ghcr.io/instantstartup/privatecrates.dev` tagged with the commit's sha, and attests its build provenance in the
 registry. It does not wait for `Repository rules (main requires every CI job)` (§10), so a ruleset edited by hand
-does not hold the image back. Verify one with
-`gh attestation verify oci://ghcr.io/instantstartup/privatecrates.dev@<digest> --repo instantstartup/privatecrates.dev`;
-the job's summary names the digest.
+does not hold the image back. The job's summary names the digest. Verify one as production's deploy job does:
+
+```sh
+gh attestation verify oci://ghcr.io/instantstartup/privatecrates.dev@<digest> \
+  --repo instantstartup/privatecrates.dev \
+  --signer-workflow instantstartup/privatecrates.dev/.github/workflows/ci.yml \
+  --source-ref refs/heads/dev --source-digest <commit>
+```
 
 The job `Deploy dev (image by digest)` then deploys that image, by its digest, to dev: it runs
 [`deploy/railway/deploy-image.sh`](../deploy/railway/deploy-image.sh), which calls Railway's public API [R9] to set
 the service's source to the image, its registry credential and `railway.json`'s deploy settings in one update, starts
-a deployment and fails unless it reaches `SUCCESS`. Deploys run one at a time, and a run whose commit is no longer the
-head of `dev` deploys nothing (its summary says so): the newer commit's run deploys that one, so a run that finishes
-late never replaces a newer deployment. A failed deploy is not retried, and nothing falls back to a build from the
-repository: the job is red, and Railway keeps running the previous deployment.
+a deployment and fails unless it reaches `SUCCESS`. Deploys to an environment run one at a time, and a run whose
+commit is no longer the head of its branch deploys nothing (its summary says so): the newer commit's run deploys that
+one, so a run that finishes late never replaces a newer deployment. A failed deploy is not retried, and nothing falls
+back to a build from the repository: the job is red, and Railway keeps running the previous deployment.
 
-The image package is private. Railway pulls it with a classic GitHub token with `read:packages` alone, kept in the
-GitHub environment `dev` (variable `GHCR_PULL_USER`, the token's account, and secret `GHCR_PULL_TOKEN`), beside
-`RAILWAY_TOKEN` (a Railway project token for dev) and the variables `RAILWAY_SERVICE_ID` and
-`RAILWAY_ENVIRONMENT_ID`. The job sends the credential with every deploy, so nothing is typed into Railway. When the
-token expires or is revoked, the next deploy fails red, with Railway's deploy log naming the refused pull; the running
-container keeps running, but anything that must pull the image again (a restart onto a new host, a redeploy) fails
-too. To replace the token, create a new classic token with `read:packages` alone on the same account and set it as
-`GHCR_PULL_TOKEN` in both GitHub environments, `dev` and `production` (§12); the next push to `dev` deploys with it.
+A push to `main` builds nothing. Once `main`'s required checks pass on the commit, the job `Deploy production (dev's
+image by digest)` runs [`deploy/railway/attested-image.sh`](../deploy/railway/attested-image.sh): it finds the image
+tagged with the commit's sha, resolves the tag to its digest, and checks with the command above that the image's
+attestation names `ci.yml` on `refs/heads/dev` and exactly this commit. Then it deploys that digest to production with
+`deploy-image.sh`, as dev's job does. A commit with no such image (one whose `Server image (build, push, attest)` job
+did not pass on `dev`) fails the job, and production keeps running its previous deployment.
 
-For production, the build and deploy settings come from [`railway.json`](../railway.json) in the repository and
-override the dashboard [R2]: Dockerfile builder, health check `GET /healthz` (up to 120 s; it answers 200 `ok` once the
-first tenant discovery has succeeded, and 503 before that; 120 s covers the start-up of about 1,500 organisations with
-2x margin at 150 ms a GitHub call, computed in [scaling.md §3](scaling.md#3-what-is-met-first)), restart on failure (up
-to 10 times), 30 s draining, and watch patterns so that changes to docs alone do not redeploy. Railway reads no file
-from the repository for an image, so dev's deploy job sends the deploy settings (health check, restart, draining), read
-from that file. Railway sets `PORT` and routes the domains to it; the image defaults to 8080.
+The image package is private. Railway pulls it with a classic GitHub token with `read:packages` alone, kept in each
+of the GitHub environments `dev` and `production` (variable `GHCR_PULL_USER`, the token's account, and secret
+`GHCR_PULL_TOKEN`), beside `RAILWAY_TOKEN` (a Railway project token for that environment) and the variables
+`RAILWAY_SERVICE_ID` and `RAILWAY_ENVIRONMENT_ID`. Each deploy job sends the credential with every deploy, so nothing is
+typed into Railway. When the token expires or is revoked, the next deploy fails red, with Railway's deploy log naming
+the refused pull; the running container keeps running, but anything that must pull the image again (a restart onto a new
+host, a redeploy) fails too. To replace the token, create a new classic token with `read:packages` alone on the same
+account and set it as `GHCR_PULL_TOKEN` in both GitHub environments, `dev` and `production` (§12); each environment's
+next deploy uses it.
+
+Railway reads no file from the repository for an image, so both deploy jobs send the deploy settings in
+[`railway.json`](../railway.json) [R2] with every deploy: health check `GET /healthz` (up to 120 s; it answers 200 `ok`
+once the first tenant discovery has succeeded, and 503 before that; 120 s covers the start-up of about 1,500
+organisations with 2x margin at 150 ms a GitHub call, computed in [scaling.md §3](scaling.md#3-what-is-met-first)),
+restart on failure (up to 10 times) and 30 s draining. Its build settings (Dockerfile builder, watch patterns) apply
+only to a build from the repository, which neither environment runs. Railway sets `PORT` and routes the domains to it;
+the image defaults to 8080.
 
 Duplicating production gives dev its own Postgres, with its own data. In a project whose environments already exist,
 run `railway add --database postgres` in each (`railway link` to the environment first). Put each environment's
 Postgres service in `europe-west4`. In production that is the server's region; dev's server runs in `us-east4`, so
 dev's queries to its database cross the Atlantic. Then turn on its backups and read them back (§6.3).
 
-Connect production's source only once its variables are set (§6.2), or its first deploy fails to start. The
-Railway CLI's `service source connect` sets the source for every environment at once; set per-environment branches
-in the dashboard.
+Set production's variables (§6.2) before its first deploy job runs, or that deploy fails to start. Neither environment
+needs a source connected by hand: each deploy job sets its environment's source to the image it deploys.
 
 ### 6.2 Set the variables
 
@@ -737,8 +748,9 @@ named:
   ruleset, "main updaters" (id 30435068), lets only maintainers and admins update `main`. The promotion above passes
   both: it is a fast-forward to a `dev` commit whose checks already passed on `dev`.
 
-Railway deploys production once CI has passed on the commit (Wait for CI). Then run §9 against
-`https://privatecrates.dev`.
+Once `main`'s required checks pass on the commit, the job `Deploy production (dev's image by digest)` deploys the
+image CI built from `dev` for that commit, by digest (§6.1). A commit with no attested image from `dev` fails that job,
+and production keeps what it runs. Then run §9 against `https://privatecrates.dev`.
 
 To merge `main` into `dev` by hand, open a pull request from `main` into `dev` and merge it with a merge commit once
 its checks pass.
@@ -772,9 +784,9 @@ not set); a table or column is dropped only once no rollback target still reads 
   request, as every change to `dev` goes, then promote that commit with §10's fast-forward once its checks pass on
   `dev`. A revert made on `main` itself is refused: it has not run the checks `main` requires, and `main` only ever
   fast-forwards to a `dev` commit. Avoid force-pushing `production`.
-- **Then deploy what the rollback cancelled:** a rollback cancels any deployment still waiting for CI. Look in the
-  service's *Deployments* for a newer commit that ended "Deployment cancelled", and deploy it once git agrees, or note
-  that nothing deployable changed.
+- **Then deploy again once git agrees:** a later push to `main` runs `Deploy production (dev's image by digest)` for
+  its commit. To deploy `main`'s head again, re-run that job in its run; a run whose commit is no longer the head of
+  `main` deploys nothing.
 - A bad variable: fix it with `railway variable set …`; Railway redeploys.
 - To close sign-ups without a rollback, set `NEW_REGISTRIES_PAUSED=true` (§7): no new registry can be set up, and
   existing ones are unaffected. It can be set together with a rollback.
@@ -823,7 +835,7 @@ has succeeded, a later failure leaves `/healthz` at `ok` and the last known tena
 | `READER_APP_CLIENT_SECRET` | App settings → *Generate a new client secret*; set; deploy; delete the old one | none if the new secret is set and deployed before the old one is deleted; deleting or revoking the one in use at GitHub breaks sign-in at once (registries, discovery and `/healthz` carry on) |
 | `STRIPE_WEBHOOK_SECRET` | Dashboard → webhook → *Roll secret* (Stripe keeps the old one valid for a period you choose) | none |
 | `STRIPE_SECRET_KEY` | Dashboard → API keys → *Roll key* | none if set before the old key expires |
-| `GHCR_PULL_TOKEN` (GitHub environments `dev` and `production`) | new classic token with `read:packages` alone, on `GHCR_PULL_USER`'s account; set it in both environments; push to `dev`, or re-run its last deploy job; then delete the old token | none if set before the old token expires (§6.1) |
+| `GHCR_PULL_TOKEN` (GitHub environments `dev` and `production`) | new classic token with `read:packages` alone, on `GHCR_PULL_USER`'s account; set it in both environments; push to `dev`, or re-run the last deploy job in each environment; then delete the old token | none if set before the old token expires (§6.1) |
 
 After any rotation, run §9's sign-in and webhook checks on each site.
 
