@@ -202,7 +202,7 @@ there is one.
     { "id": "storage_access", "status": "done", "action_url": "https://github.com/acme/crates-store/settings/access" },
     { "id": "settings", "status": "todo", "detail": "Choose your registry name." },
     { "id": "plan", "status": "todo", "detail": "12 members: start your 3-month free trial, no card needed." },
-    { "id": "immutable_releases", "status": "unchecked", "detail": "Before your first publish, turn on immutable releases in acme/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.", "action_url": "https://github.com/acme/crates-store/settings" }
+    { "id": "immutable_releases", "status": "unchecked", "detail": "Before your first publish, turn on immutable releases in acme/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and no version is published.", "action_url": "https://github.com/acme/crates-store/settings" }
   ],
   "storage_readers": null,
   "suggested_slug": "acme",

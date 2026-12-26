@@ -498,7 +498,7 @@ function onboarding(o: OrgModel): Onboarding {
 				...(published
 					? {}
 					: {
-							detail: `Before your first publish, turn on immutable releases in ${o.login}/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and nothing is published.`
+							detail: `Before your first publish, turn on immutable releases in ${o.login}/crates-store's Settings → General → Releases, so published versions can never change. PrivateCrates can't read this setting, so this step is ticked after your first successful publish; until then, a publish with it off is refused and no version is published.`
 						}),
 				action_url: `https://github.com/${o.login}/crates-store/settings`
 			}
@@ -588,7 +588,7 @@ const catalog: CatalogEntry[] = [
 	],
 	[
 		'publish::immutable_releases_disabled',
-		'immutable releases are not enabled on {repository}, so published crates could be altered. An organisation administrator must enable them (repository Settings → General → Releases), then publish again; nothing was published',
+		'immutable releases are not enabled on {repository}, so published crates could be altered. An organisation administrator must enable them (repository Settings → General → Releases), then publish again; no version was published',
 		424
 	],
 	[

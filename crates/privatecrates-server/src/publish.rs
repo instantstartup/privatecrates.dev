@@ -25,7 +25,7 @@ use crate::{
     index_trust,
     oidc::{ActionsClaims, OidcError},
     publish_gate::Identified,
-    tenant::{Owner, Tenant, index_path, owner_path},
+    tenant::{Owner, Tenant, fold_crate_name, index_path, owner_path},
 };
 use privatecrates_common::{
     settings::NameClash,
@@ -187,11 +187,19 @@ pub async fn publish(
     // whole registry: GitHub refuses two at once on the same branch.
     let crate_lock = state
         .crate_locks
-        .get_with((tenant.storage_repo_id, name.as_str().to_owned()), async {
-            Arc::default()
-        })
+        .get_with(
+            (tenant.storage_repo_id, fold_crate_name(name.as_str())),
+            async { Arc::default() },
+        )
         .await;
     let _crate = crate_lock.lock().await;
+    // `authorize` read the owners before this lock: another first publish of a name Cargo takes for this one may have
+    // recorded its owner since. A retry is answered by that owner.
+    if new_owner.is_some() && tenant.owner_of_same_crate(name.as_str()).is_some() {
+        return Err(ApiError::CreatedConcurrently {
+            name: name.to_string(),
+        });
+    }
     let index = index_trust::trusted_index(state, tenant, &name).await?;
     if index
         .as_ref()
@@ -207,15 +215,19 @@ pub async fn publish(
         meta.vers,
         publisher.describe()
     );
+    // A first publish records its owner before storing anything, so one that loses a race to the name leaves no
+    // release behind. A failure or crash after it leaves the name recorded for this repository with no version,
+    // which the same repository's retry publishes.
+    if let Some(owner) = &new_owner {
+        let _write = tenant.write_lock.lock().await;
+        create_owner(state, tenant, &name, owner, &message).await?;
+    }
     // The slow part, uploading to GitHub, runs outside the registry-wide lock. A crash after it leaves a release
     // that a retry reuses (SPEC §4.4).
     store_release(state, tenant, &name, &upload, &cksum, &publisher, &message).await?;
     let line = IndexLine::from_publish(meta, &cksum);
     {
         let _write = tenant.write_lock.lock().await;
-        if let Some(owner) = &new_owner {
-            create_owner(state, tenant, &name, owner, &message).await?;
-        }
         append_index(state, tenant, &name, &line, &message).await?;
     }
     log::info!(org_id = tenant.org_id, version:% = meta.vers, via = publisher.via(); "published");

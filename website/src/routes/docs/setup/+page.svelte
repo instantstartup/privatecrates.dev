@@ -83,7 +83,7 @@
 		<strong>Before your first publish, turn on immutable releases</strong> in the storage repository’s Settings
 		→ General → Releases. Immutability means that once a version is published, nobody (including us) can change
 		its bytes. PrivateCrates can’t read this setting, so the account page links to it until your first successful
-		publish, and ticks it then; a publish with it off is refused and nothing is published.
+		publish, and ticks it then; a publish with it off is refused and no version is published.
 	</li>
 </ol>
 {#if PREVIEW}

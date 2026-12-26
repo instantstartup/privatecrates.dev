@@ -451,7 +451,7 @@ impl Tenant {
 }
 
 /// A crate name as Cargo compares names: ASCII lowercase, with `-` and `_` alike.
-fn fold_crate_name(name: &str) -> String {
+pub(crate) fn fold_crate_name(name: &str) -> String {
     name.to_ascii_lowercase().replace('-', "_")
 }
 
