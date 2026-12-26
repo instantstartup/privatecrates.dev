@@ -543,8 +543,8 @@ async fn check_actor(
         repository: claims.repository.clone(),
         advice,
     };
-    // A GitHub App's bot cannot be given Write access, so there is nothing to look up.
     match bot_standing(owner, actor, actor_id) {
+        // A GitHub App's bot cannot be given Write access, so a bot's standing is its listing alone.
         BotStanding::Listed => return Ok(()),
         BotStanding::Shared => {
             return Err(refuse(format!(

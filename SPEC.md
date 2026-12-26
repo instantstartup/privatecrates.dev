@@ -514,7 +514,8 @@ publish_workflows = ["release.yml"]              # trusted publishing: allowed w
 publish_environment = "crates"                   # optional: require this GitHub environment (e.g. with reviewers)
 publish_refs = ["refs/tags/*"]                   # optional: git refs whose workflow runs may publish
 allow_manual_publish = false                     # default; true allows `cargo publish` from machines, without provenance
-publish_bots = [{ login = "release-please[bot]", id = 123456 }]   # optional: bots whose runs may publish, by id (§6.4)
+# optional: bots whose runs may publish, by account id (§6.4)
+publish_bots = [{ login = "release-please[bot]", id = 123456 }]
 ```
 
 `publish_environment` lets a customer require GitHub's environment protection rules, such as a required reviewer,
