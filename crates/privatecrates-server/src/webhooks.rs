@@ -472,6 +472,14 @@ mod tests {
                 Scope::org(8),
             ),
             (
+                r#"{"installation":{"id":1},"repository":{"id":2,"owner":{"id":8}},"organization":{"id":9}}"#,
+                Scope::org(8),
+            ),
+            (
+                r#"{"installation":{"id":1},"organization":{"id":9}}"#,
+                Scope::org(9),
+            ),
+            (
                 r#"{"installation":{"id":1},"repository":{"id":2}}"#,
                 Scope::All,
             ),
