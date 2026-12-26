@@ -215,7 +215,7 @@ builds = "cargo"
 [[keel.steps.generate]]
 run = [
   "sh", "-c",
-  "R=$(ls -d ${CARGO_HOME:-$HOME/.cargo}/registry/src/*/ | head -1); A=$R/aws-lc-rs-1.20.0/src; J=$R/jsonwebtoken-12.0.0/src; { echo == ecdsa signing; grep -n 'pub fn' $A/ec/key_pair.rs $A/ec/signature.rs $A/ec.rs; echo == digest grep; grep -rn 'fn sign_digest\\|fn verify_digest\\|asn1_to_fixed\\|fn to_fixed\\|ECDSA_P256_SHA256_FIXED_SIGNING' $A | head -40; echo == jwt; grep -rn 'pub fn from_ec\\|pub fn as_bytes\\|fn from_ec_components\\|pub fn try_get\\|public_key' $J/encoding.rs $J/decoding.rs | head -40; grep -rn 'from_ec_der\\|SecretOrDer\\|EcdsaKeyPair' $J/crypto | head -30; } > probe.txt 2>&1; sh scripts/crates-info.sh crates-info.txt p256 >> probe.txt 2>&1; cat crates-info.txt >> probe.txt; rm -f crates-info.txt",
+  "R=$(ls -d ${CARGO_HOME:-$HOME/.cargo}/registry/src/*/ | head -1); A=$R/aws-lc-rs-1.20.0/src; J=$R/jsonwebtoken-12.0.0/src; { echo == digest pub fns; grep -n 'pub fn\\|cfg' $A/digest.rs | head -60; echo == sign_digest; sed -n 290,325p $A/ec/key_pair.rs; echo == keypair public; grep -n 'impl KeyPair\\|fn public_key\\|type PublicKey' $A/ec/key_pair.rs; echo == jwt ec der; sed -n 105,125p $J/encoding.rs; sed -n 185,200p $J/decoding.rs; echo == jwt aws ecdsa; sed -n 1,80p $J/crypto/aws_lc/ecdsa.rs; } > probe.txt 2>&1",
 ]
 builds = "nothing"
 yields = ["probe.txt"]
