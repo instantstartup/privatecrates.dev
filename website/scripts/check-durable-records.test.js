@@ -64,11 +64,12 @@ for (const [name, files, tables] of cases)
 		assert.deepEqual([...standingTables(files.map(([n, text]) => ({ name: n, text })))].sort(), tables);
 	});
 
-test('the server migrations leave the four durable tables standing', () => {
+test('the server migrations leave the five durable tables standing', () => {
 	assert.deepEqual([...standingTables(readMigrations(MIGRATIONS))].sort(), [
 		'index_heads',
 		'provenance_verdicts',
 		'slug_holders',
+		'storage_repositories',
 		'terms_acceptances'
 	]);
 });
@@ -298,12 +299,13 @@ test('the website, the legal pages included, SPEC.md, docs and the Rust under cr
 	assert.deepEqual(summaryProblems(sources), []);
 });
 
-test('SPEC.md lists the four durable tables', () => {
+test('SPEC.md lists the five durable tables', () => {
 	const spec = readFileSync(new URL('../../SPEC.md', import.meta.url), 'utf8');
 	assert.deepEqual([...specTables(spec)].sort(), [
 		'index_heads',
 		'provenance_verdicts',
 		'slug_holders',
+		'storage_repositories',
 		'terms_acceptances'
 	]);
 });
