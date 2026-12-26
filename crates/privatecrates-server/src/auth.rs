@@ -14,7 +14,7 @@ use crate::{
     config::Config,
     error::ApiError,
     github::{AppKind, CollaboratorPermission, GitHub, GitHubError, RepoRef},
-    oidc::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
+    registry_token::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
     tenant::Tenant,
 };
 use privatecrates_rate::{

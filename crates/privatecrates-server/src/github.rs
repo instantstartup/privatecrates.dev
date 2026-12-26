@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::{
-    config::{AppConfig, AppKey, Config},
+    config::{AppConfig, Config, SigningKey},
     http_error::HttpError,
     kms::{Kms, KmsError, KmsKeyVersion},
     metrics::{Metrics, Outcome},
@@ -243,8 +243,8 @@ impl App {
     /// `http` carries KMS's calls, for a key in KMS.
     fn new(config: &AppConfig, http: &reqwest::Client) -> Result<Self, GitHubError> {
         let signer = match &config.key {
-            AppKey::Pem(pem) => AppSigner::Local(EncodingKey::from_rsa_pem(pem)?),
-            AppKey::Kms { version, kms } => AppSigner::Kms(
+            SigningKey::Pem(pem) => AppSigner::Local(EncodingKey::from_rsa_pem(pem)?),
+            SigningKey::Kms { version, kms } => AppSigner::Kms(
                 Box::new(Kms::new(
                     http.clone(),
                     kms.api.clone(),
@@ -284,7 +284,7 @@ impl App {
             AppSigner::Local(key) => jsonwebtoken::encode(&header, &claims, key)?,
             AppSigner::Kms(kms, version) => {
                 let base64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-                let input = format!("{}.{}", base64_json(&header)?, base64_json(&claims)?);
+                let input = crate::kms::jwt_signing_input(&header, &claims)?;
                 let digest: [u8; 32] = Sha256::digest(input.as_bytes()).into();
                 let signature = kms.asymmetric_sign(version, digest, now).await?;
                 format!("{input}.{}", base64.encode(signature))
@@ -293,13 +293,6 @@ impl App {
         *last = Some((jwt.clone(), claims.exp));
         Ok(jwt)
     }
-}
-
-/// `value`'s JSON, base64url-encoded as a JWT's header and claims are: the same serialization
-/// `jsonwebtoken::encode` signs, so both signers sign one set of claims.
-fn base64_json(value: &impl Serialize) -> Result<String, GitHubError> {
-    let json = serde_json::to_vec(value).map_err(jsonwebtoken::errors::Error::from)?;
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json))
 }
 
 /// Whether an App JWT expiring at `exp` is still sent at `now` (Unix seconds): a minute's margin, so none lapses on
@@ -1966,8 +1959,8 @@ pub(crate) mod tests {
         config.github_api = fake.url.parse().unwrap();
         config.github_web = fake.url.parse().unwrap();
         let key = privatecrates_testkit::app_private_key().as_bytes().to_vec();
-        config.reader_app.key = AppKey::Pem(key.clone());
-        config.storage_app.key = AppKey::Pem(key);
+        config.reader_app.key = SigningKey::Pem(key.clone());
+        config.storage_app.key = SigningKey::Pem(key);
         GitHub::new(&config).unwrap()
     }
 

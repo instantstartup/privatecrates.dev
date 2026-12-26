@@ -12,16 +12,13 @@ use privatecrates_common::{TERMS_VERSION, audience, sha256_hex};
 use privatecrates_rate::token_bucket::TokenBucketConfig;
 use privatecrates_server::{
     AppState,
-    config::{self, AppConfig, AppKey, Config, SessionKey, StripeConfig, StripeMode},
+    config::{self, AppConfig, Config, SessionKey, SigningKey, StripeConfig, StripeMode},
     records::{self, Acceptance, Via},
     router, spawn_discovery,
     tenant::{DiscoveryError, Scope},
 };
 use privatecrates_testkit::{FakeGitHub, Org, READER_APP_ID, STORAGE_APP_ID, stripe::FakeStripe};
 use serde_json::{Value, json};
-
-/// The key the server signs registry tokens with.
-pub const REGISTRY_TOKEN_SECRET: &[u8] = b"a test secret that is long enough to sign with";
 
 /// Each App signs its webhooks with its own secret.
 pub const READER_WEBHOOK_SECRET: &[u8] = b"the reader App's webhook secret";
@@ -146,13 +143,15 @@ impl Harness {
             storage_app_slug: "privatecrates-storage".into(),
             reader_app: AppConfig {
                 id: READER_APP_ID,
-                key: AppKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
+                key: SigningKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
             },
             storage_app: AppConfig {
                 id: STORAGE_APP_ID,
-                key: AppKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
+                key: SigningKey::Pem(privatecrates_testkit::app_private_key().as_bytes().to_vec()),
             },
-            registry_token_secret: REGISTRY_TOKEN_SECRET.to_vec(),
+            registry_token_key: SigningKey::Pem(
+                privatecrates_testkit::kms::registry_token_private_key().into_bytes(),
+            ),
             webhook_secrets: vec![
                 READER_WEBHOOK_SECRET.to_vec(),
                 STORAGE_WEBHOOK_SECRET.to_vec(),
@@ -340,6 +339,17 @@ impl Harness {
         let status = response.status();
         let body = response.text().await.unwrap();
         assert_eq!(status, 200, "publish failed: {body}");
+    }
+
+    /// Exchanges an Actions OIDC token with these claims for a registry token.
+    pub async fn exchange(&self, claims: &Value) -> reqwest::Response {
+        let oidc = self.fake.oidc_token(&audience::read(&self.base()), claims);
+        self.client
+            .post(self.url("/api/v1/oidc/exchange"))
+            .header("Authorization", format!("Bearer {oidc}"))
+            .send()
+            .await
+            .unwrap()
     }
 
     /// Delivers a GitHub webhook to the website's host, signed with `secret`.

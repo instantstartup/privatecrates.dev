@@ -1,6 +1,7 @@
 //! An in-process fake of the Google endpoints the server signs and decrypts with: the OAuth token endpoint, which
 //! takes a service account's signed assertion for an access token, and Cloud KMS's `asymmetricSign`, which signs a
-//! SHA-256 digest with a key only it holds, and `decrypt`, which gives back what it encrypted.
+//! SHA-256 digest with a key only it holds, `publicKey`, which gives that key's public half, and `decrypt`, which
+//! gives back what it encrypted.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -21,10 +22,90 @@ use jsonwebtoken::{Algorithm, Validation};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{APP_KEY, TestKey, bearer};
+use crate::{APP_KEY, TestKey, bearer, pem};
 
 /// The fake service account's key, which signs its assertions to the token endpoint.
 static ACCOUNT_KEY: LazyLock<TestKey> = LazyLock::new(TestKey::generate);
+
+/// The EC P-256 key [`FakeKms::register_ec_key`] holds, PKCS #8 DER; generated once per test run.
+static EC_KEY: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair};
+    EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING)
+        .and_then(|pair| pair.to_pkcs8v1())
+        .expect("generate a test P-256 key")
+        .as_ref()
+        .to_vec()
+});
+
+/// The private key [`FakeKms::register_ec_key`] holds, PKCS #8 PEM-encoded, for a server that signs registry tokens
+/// itself rather than through KMS.
+pub fn registry_token_private_key() -> String {
+    pem("PRIVATE KEY", &EC_KEY)
+}
+
+/// A key version the fake holds: which of the test run's keys, and so how it signs.
+#[derive(Clone, Copy)]
+enum KeyKind {
+    /// The fake Apps' RSA key, `RSA_SIGN_PKCS1_2048_SHA256`.
+    App,
+    /// [`EC_KEY`], `EC_SIGN_P256_SHA256`.
+    Ec,
+}
+
+impl KeyKind {
+    fn algorithm(self) -> &'static str {
+        match self {
+            Self::App => "RSA_SIGN_PKCS1_2048_SHA256",
+            Self::Ec => "EC_SIGN_P256_SHA256",
+        }
+    }
+
+    /// The public half, a SubjectPublicKeyInfo PEM as KMS gives it.
+    fn public_pem(self) -> String {
+        use aws_lc_rs::{
+            encoding::{AsDer, PublicKeyX509Der},
+            rsa::KeyPair,
+            signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair as _},
+        };
+        let der: PublicKeyX509Der<'static> = match self {
+            Self::App => KeyPair::from_pkcs8(&APP_KEY.der)
+                .expect("a test key")
+                .public_key()
+                .as_der(),
+            Self::Ec => EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &EC_KEY)
+                .expect("a test key")
+                .public_key()
+                .as_der(),
+        }
+        .expect("encode a public key");
+        pem("PUBLIC KEY", der.as_ref())
+    }
+
+    /// Signs a SHA-256 digest as KMS does: PKCS #1 v1.5 for the RSA key, a DER-encoded ECDSA signature for the EC one.
+    fn sign_digest(self, sha256: &[u8]) -> Vec<u8> {
+        use aws_lc_rs::{
+            digest::{self, Digest},
+            rsa::KeyPair,
+            signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, RSA_PKCS1_SHA256},
+        };
+        let digest = Digest::import_less_safe(sha256, &digest::SHA256).expect("a SHA-256 digest");
+        match self {
+            Self::App => {
+                let pair = KeyPair::from_pkcs8(&APP_KEY.der).expect("a test key");
+                let mut signature = vec![0; pair.public_modulus_len()];
+                pair.sign_digest(&RSA_PKCS1_SHA256, &digest, &mut signature)
+                    .expect("sign the digest");
+                signature
+            }
+            Self::Ec => EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &EC_KEY)
+                .expect("a test key")
+                .sign_digest(&digest)
+                .expect("sign the digest")
+                .as_ref()
+                .to_vec(),
+        }
+    }
+}
 
 pub const CLIENT_EMAIL: &str = "signer@fake-project.iam.gserviceaccount.com";
 const SCOPE: &str = "https://www.googleapis.com/auth/cloudkms";
@@ -32,8 +113,8 @@ const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 #[derive(Default)]
 struct World {
-    /// Key version name → the key's PKCS #8 DER.
-    keys: HashMap<String, Vec<u8>>,
+    /// Key version name → which key it is.
+    keys: HashMap<String, KeyKind>,
     /// The access tokens handed out.
     tokens: HashSet<String>,
     /// (key name, ciphertext) → the plaintext [`FakeKms::wrap`] encrypted.
@@ -41,6 +122,7 @@ struct World {
     token_calls: usize,
     sign_calls: usize,
     decrypt_calls: usize,
+    public_key_calls: usize,
     /// The status the next signing request fails with, before it is looked at.
     failing_sign: Option<StatusCode>,
 }
@@ -63,7 +145,7 @@ impl FakeKms {
         };
         let app = Router::new()
             .route("/token", post(token))
-            .route("/v1/{*name}", post(key_call))
+            .route("/v1/{*name}", post(key_call).get(public_key))
             .with_state(fake.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
         fake
@@ -91,7 +173,13 @@ impl FakeKms {
     /// Holds the fake Apps' key (`app_private_key`) under the key version `name`, so that what it signs with it is
     /// what the fake GitHub accepts.
     pub fn register_app_key(&self, name: &str) {
-        self.world().keys.insert(name.into(), APP_KEY.der.clone());
+        self.world().keys.insert(name.into(), KeyKind::App);
+    }
+
+    /// Holds an EC P-256 key under the key version `name`, generated once per test run: its private half is
+    /// [`registry_token_private_key`].
+    pub fn register_ec_key(&self, name: &str) {
+        self.world().keys.insert(name.into(), KeyKind::Ec);
     }
 
     /// Encrypts `plaintext` under the key `name`: the base64 ciphertext, as `SESSION_KEY_WRAPPED` holds one, which
@@ -114,6 +202,11 @@ impl FakeKms {
     /// How many signing requests arrived, failed ones included.
     pub fn sign_calls(&self) -> usize {
         self.world().sign_calls
+    }
+
+    /// How many requests for a key's public half arrived, failed ones included.
+    pub fn public_key_calls(&self) -> usize {
+        self.world().public_key_calls
     }
 
     /// How many access tokens were asked for.
@@ -186,6 +279,30 @@ async fn key_call(
     }
 }
 
+/// `GET /v1/{key version}/publicKey`: the key's public half and its algorithm.
+async fn public_key(
+    State(fake): State<FakeKms>,
+    Path(path): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let mut w = fake.world();
+    w.public_key_calls += 1;
+    let Some(name) = path.strip_suffix("/publicKey") else {
+        return google_error(StatusCode::NOT_FOUND, "Not found.");
+    };
+    if !bearer(&headers).is_some_and(|token| w.tokens.contains(token)) {
+        return unauthenticated();
+    }
+    let Some(kind) = w.keys.get(name).copied() else {
+        return google_error(
+            StatusCode::NOT_FOUND,
+            &format!("CryptoKeyVersion {name} not found."),
+        );
+    };
+    Json(json!({ "name": name, "algorithm": kind.algorithm(), "pem": kind.public_pem() }))
+        .into_response()
+}
+
 fn unauthenticated() -> Response {
     google_error(
         StatusCode::UNAUTHORIZED,
@@ -203,7 +320,7 @@ struct Digest {
     sha256: String,
 }
 
-/// `POST /v1/{key version}:asymmetricSign`: PKCS #1 v1.5 over the given SHA-256 digest.
+/// `POST /v1/{key version}:asymmetricSign`: the given SHA-256 digest signed with the key, as [`KeyKind::sign_digest`].
 fn asymmetric_sign(fake: &FakeKms, name: &str, headers: &HeaderMap, body: &[u8]) -> Response {
     let mut w = fake.world();
     w.sign_calls += 1;
@@ -216,7 +333,7 @@ fn asymmetric_sign(fake: &FakeKms, name: &str, headers: &HeaderMap, body: &[u8])
     let Ok(request) = serde_json::from_slice::<SignRequest>(body) else {
         return google_error(StatusCode::BAD_REQUEST, "Invalid JSON payload received.");
     };
-    let Some(der) = w.keys.get(name) else {
+    let Some(kind) = w.keys.get(name).copied() else {
         return google_error(
             StatusCode::NOT_FOUND,
             &format!("CryptoKeyVersion {name} not found."),
@@ -230,7 +347,7 @@ fn asymmetric_sign(fake: &FakeKms, name: &str, headers: &HeaderMap, body: &[u8])
     else {
         return google_error(StatusCode::BAD_REQUEST, "digest.sha256 is not 32 bytes.");
     };
-    Json(json!({ "name": name, "signature": base64.encode(sign_digest(der, &digest)) }))
+    Json(json!({ "name": name, "signature": base64.encode(kind.sign_digest(&digest)) }))
         .into_response()
 }
 
@@ -257,22 +374,6 @@ fn decrypt(fake: &FakeKms, name: &str, headers: &HeaderMap, body: &[u8]) -> Resp
             "Decryption failed: the ciphertext is invalid.",
         ),
     }
-}
-
-/// Signs a SHA-256 digest as KMS's `RSA_SIGN_PKCS1_*_SHA256` keys do: the RS256 signature of what it is the digest
-/// of.
-fn sign_digest(pkcs8: &[u8], sha256: &[u8]) -> Vec<u8> {
-    use aws_lc_rs::{
-        digest::{self, Digest},
-        rsa::KeyPair,
-        signature::RSA_PKCS1_SHA256,
-    };
-    let pair = KeyPair::from_pkcs8(pkcs8).expect("a test key");
-    let digest = Digest::import_less_safe(sha256, &digest::SHA256).expect("a SHA-256 digest");
-    let mut signature = vec![0; pair.public_modulus_len()];
-    pair.sign_digest(&RSA_PKCS1_SHA256, &digest, &mut signature)
-        .expect("sign the digest");
-    signature
 }
 
 #[cfg(test)]
@@ -343,6 +444,54 @@ mod tests {
         jsonwebtoken::decode::<Value>(&jwt, &APP_KEY.public(), &validation)
             .expect("the App key's public half checks the signature");
         assert_eq!((fake.token_calls(), fake.sign_calls()), (1, 1));
+    }
+
+    async fn public_key(fake: &FakeKms, name: &str, token: &str) -> reqwest::Response {
+        reqwest::Client::new()
+            .get(format!("{}/v1/{name}/publicKey", fake.url))
+            .bearer_auth(token)
+            .send()
+            .await
+            .expect("the fake answers")
+    }
+
+    #[tokio::test]
+    async fn fake_kms_ec_signature_verifies_with_its_public_key() {
+        use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
+        const APP: &str = "projects/p/locations/l/keyRings/r/cryptoKeys/app/cryptoKeyVersions/1";
+        let fake = FakeKms::start().await;
+        fake.register_ec_key(KEY);
+        fake.register_app_key(APP);
+        let answer: Value = access_token(&fake, &ACCOUNT_KEY)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let token = answer["access_token"].as_str().unwrap();
+
+        let input = "eyJhbGciOiJFUzI1NiJ9.e30";
+        let response = sign(&fake, KEY, token, &Sha256::digest(input.as_bytes())).await;
+        assert_eq!(response.status(), 200);
+        let answer: Value = response.json().await.unwrap();
+        let signature = STANDARD
+            .decode(answer["signature"].as_str().unwrap())
+            .unwrap();
+
+        let answer: Value = public_key(&fake, KEY, token).await.json().await.unwrap();
+        assert_eq!(answer["algorithm"], "EC_SIGN_P256_SHA256");
+        let pem = answer["pem"].as_str().unwrap();
+        jsonwebtoken::DecodingKey::from_ec_pem(pem.as_bytes()).expect("an EC public key PEM");
+        let spki: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, STANDARD.decode(spki).unwrap())
+            .verify(input.as_bytes(), &signature)
+            .expect("the DER signature checks with the fetched public half");
+
+        let answer: Value = public_key(&fake, APP, token).await.json().await.unwrap();
+        assert_eq!(answer["algorithm"], "RSA_SIGN_PKCS1_2048_SHA256");
+        jsonwebtoken::DecodingKey::from_rsa_pem(answer["pem"].as_str().unwrap().as_bytes())
+            .expect("an RSA public key PEM");
+        assert_eq!(public_key(&fake, KEY, "ya29.made-up").await.status(), 401);
+        assert_eq!(fake.public_key_calls(), 3);
     }
 
     #[tokio::test]

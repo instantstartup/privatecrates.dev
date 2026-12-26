@@ -16,8 +16,10 @@ use miette::Diagnostic;
 use crate::{
     billing::BillingError,
     github::GitHubError,
+    kms::KmsError,
     oidc::OidcError,
     records::RecordsError,
+    registry_token::RegistryTokenError,
     tenant::{DiscoveryError, NotDiscovered, RefreshError},
 };
 
@@ -77,6 +79,22 @@ pub enum ApiError {
         retry_after: HeaderValue,
         #[source]
         source: Arc<crate::http_error::HttpError>,
+    },
+
+    /// Cloud KMS, which signs registry tokens, answered 5xx or could not be reached.
+    #[error(
+        "a registry token can't be signed right now; please try again in {seconds} seconds. If it keeps failing, see \
+         https://status.privatecrates.dev"
+    )]
+    #[diagnostic(code(auth::token_signing_unavailable))]
+    #[http_status(503)]
+    TokenSigningUnavailable {
+        seconds: u64,
+        /// The same, for Cargo, which retries a 503 by itself.
+        #[http_header("Retry-After")]
+        retry_after: HeaderValue,
+        #[source]
+        source: KmsError,
     },
 
     #[error("this needs a GitHub Actions OIDC token; send one in the Authorization header")]
@@ -908,8 +926,9 @@ impl std::fmt::Display for InternalReason {
 
 impl std::error::Error for InternalReason {}
 
-/// How long a caller is asked to wait when GitHub is down or its OIDC signing keys can't be fetched. GitHub gives no
-/// time when it is down; 30 s lets Cargo's own retries try again within a CI job.
+/// How long a caller is asked to wait when GitHub is down, its OIDC signing keys can't be fetched, or Cloud KMS can't
+/// sign a registry token. Neither gives a time when it is down; 30 s lets Cargo's own retries try again within a CI
+/// job.
 const GITHUB_UNAVAILABLE_RETRY_SECS: u64 = 30;
 
 impl From<GitHubError> for ApiError {
@@ -980,6 +999,25 @@ impl From<RecordsError> for ApiError {
     fn from(source: RecordsError) -> Self {
         Self::Records {
             source: Arc::new(source),
+        }
+    }
+}
+
+/// KMS being down is worth a retry; anything else about the key is ours to fix, and the log says what.
+impl From<RegistryTokenError> for ApiError {
+    fn from(e: RegistryTokenError) -> Self {
+        match e {
+            RegistryTokenError::Kms { source } if source.is_unavailable() => {
+                Self::TokenSigningUnavailable {
+                    seconds: GITHUB_UNAVAILABLE_RETRY_SECS,
+                    retry_after: HeaderValue::from(GITHUB_UNAVAILABLE_RETRY_SECS),
+                    source,
+                }
+            }
+            e => {
+                log::error!(error:% = crate::log_chain::LogChain(&e); "signing a registry token failed");
+                Self::internal("signing a registry token failed")
+            }
         }
     }
 }
@@ -1093,35 +1131,55 @@ mod tests {
         assert!(response.headers().get(header::RETRY_AFTER).is_none());
     }
 
+    /// Which waits ask for a retry: the server starting, and KMS being down while a registry token is signed.
     #[test]
-    fn not_discovered_answers_starting_or_app_unavailable() {
-        for (reason, code, retry_after) in [
-            (NotDiscovered::Discovering, "server::starting", Some("1")),
+    fn errors_answer_their_code_status_and_retry_after() {
+        let kms = |status| RegistryTokenError::Kms {
+            source: KmsError::Sign { status },
+        };
+        let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+        for (error, code, status, retry_after) in [
             (
-                NotDiscovered::Refused(crate::github::AppKind::Reader),
+                ApiError::from(NotDiscovered::Discovering),
+                "server::starting",
+                unavailable,
+                Some("1"),
+            ),
+            (
+                NotDiscovered::Refused(crate::github::AppKind::Reader).into(),
                 "github::app_unavailable",
+                unavailable,
                 None,
             ),
-            (NotDiscovered::Failed, "github::app_unavailable", None),
+            (
+                NotDiscovered::Failed.into(),
+                "github::app_unavailable",
+                unavailable,
+                None,
+            ),
+            (
+                kms(unavailable).into(),
+                "auth::token_signing_unavailable",
+                unavailable,
+                Some("30"),
+            ),
+            (
+                kms(StatusCode::FORBIDDEN).into(),
+                "registry::internal",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+            ),
         ] {
-            let error = ApiError::from(reason);
+            let shown = format!("{error:?}");
             assert_eq!(
                 error.code().map(|c| c.to_string()).as_deref(),
                 Some(code),
-                "{reason:?}"
+                "{shown}"
             );
             let response = error.into_response();
-            assert_eq!(
-                response.status(),
-                StatusCode::SERVICE_UNAVAILABLE,
-                "{reason:?}"
-            );
+            assert_eq!(response.status(), status, "{shown}");
             let header = response.headers().get(header::RETRY_AFTER);
-            assert_eq!(
-                header.map(|h| h.to_str().unwrap()),
-                retry_after,
-                "{reason:?}"
-            );
+            assert_eq!(header.map(|h| h.to_str().unwrap()), retry_after, "{shown}");
         }
     }
 

@@ -60,18 +60,9 @@ impl TestKey {
         };
         let pair = KeyPair::generate(KeySize::Rsa2048).expect("generate a test RSA key");
         let der = pair.as_der().expect("encode the test key");
-        let body = base64::engine::general_purpose::STANDARD.encode(der.as_ref());
-        let lines: Vec<&str> = body
-            .as_bytes()
-            .chunks(64)
-            .map(|line| std::str::from_utf8(line).expect("base64 is ASCII"))
-            .collect();
         let modulus = pair.public_key().modulus();
         Self {
-            pem: format!(
-                "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
-                lines.join("\n")
-            ),
+            pem: pem("PRIVATE KEY", der.as_ref()),
             der: der.as_ref().to_vec(),
             modulus: base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .encode(modulus.big_endian_without_leading_zero()),
@@ -83,6 +74,20 @@ impl TestKey {
         jsonwebtoken::DecodingKey::from_rsa_components(&self.modulus, "AQAB")
             .expect("a test key's public half")
     }
+}
+
+/// `der` PEM-encoded under `label`, such as `PRIVATE KEY`.
+fn pem(label: &str, der: &[u8]) -> String {
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    let lines: Vec<&str> = body
+        .as_bytes()
+        .chunks(64)
+        .map(|line| std::str::from_utf8(line).expect("base64 is ASCII"))
+        .collect();
+    format!(
+        "-----BEGIN {label}-----\n{}\n-----END {label}-----\n",
+        lines.join("\n")
+    )
 }
 
 static APP_KEY: std::sync::LazyLock<TestKey> = std::sync::LazyLock::new(TestKey::generate);

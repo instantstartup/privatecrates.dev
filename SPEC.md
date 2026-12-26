@@ -611,7 +611,7 @@ Every Actions OIDC token is checked for:
 - its audience, which depends on the use (below).
 
 **Reading.** `POST /api/v1/oidc/exchange` accepts a token whose audience is the tenant's base URL. It returns a
-read-only registry token (`pcr_…`): a JWT signed by the service (key in a KMS, §10.2), valid for one hour, naming
+read-only registry token (`pcr_…`): an ES256 JWT signed by the service (key in a KMS, §10.2), valid for one hour, naming
 the server that issued it (`iss`, the service's URL; another deployment refuses it) and carrying the tenant,
 `repository_id` and the run's `actor` and `actor_id`. The service verifies it without storing it.
 - With `ci_read = "same-access"` (the default), it reads a crate when the crate's owning repository is the workflow's
@@ -977,7 +977,8 @@ The pitch this supports: "don't trust us, verify us."
   private keys are Cloud KMS key versions in deployments (`READER_APP_KMS_KEY`, `STORAGE_APP_KMS_KEY`), with the PEM
   variables for local development. The session key is decrypted by Cloud KMS at start in deployments
   (`SESSION_KEY_KMS`, `SESSION_KEY_WRAPPED`), with `SESSION_SECRET` for local development. The registry-token signing
-  secret is an environment variable until it moves into KMS too.
+  key is a Cloud KMS EC P-256 key version in deployments (`REGISTRY_TOKEN_KMS_KEY`), whose public half the server
+  fetches once at start to verify tokens, with `REGISTRY_TOKEN_PRIVATE_KEY` for local development.
 - **Deployment:** one container on Railway, with health check `GET /healthz` (no GitHub calls: it reports
   whether the first tenant discovery has succeeded, 503 with the reason until then). Logs are structured,
   without tokens.

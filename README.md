@@ -68,7 +68,8 @@ docker build -t privatecrates .
 
 The server is configured from the environment only. It needs, at minimum, `BASE_DOMAIN`, the two GitHub Apps
 (`READER_APP_ID`, `READER_APP_CLIENT_ID`, `READER_APP_CLIENT_SECRET`, `READER_APP_PRIVATE_KEY`, `READER_APP_SLUG`,
-`STORAGE_APP_ID`, `STORAGE_APP_PRIVATE_KEY`, `STORAGE_APP_SLUG`), `REGISTRY_TOKEN_SECRET`, `SESSION_SECRET` (or, in a
+`STORAGE_APP_ID`, `STORAGE_APP_PRIVATE_KEY`, `STORAGE_APP_SLUG`), `REGISTRY_TOKEN_PRIVATE_KEY` (or, in a deployment,
+`REGISTRY_TOKEN_KMS_KEY`: the Cloud KMS key version that signs registry tokens), `SESSION_SECRET` (or, in a
 deployment, `SESSION_KEY_WRAPPED` and `SESSION_KEY_KMS`: the session key, decrypted by Cloud KMS at start),
 `WEBHOOK_SECRET` and the Stripe settings (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`). It
 listens on `PORT` (default 8080), serves the static website from `WEBSITE_DIR`, and answers `GET /healthz`:

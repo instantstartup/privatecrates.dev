@@ -20,6 +20,7 @@ apollo-configuration = "0.11.0"
 apollo-errors = "0.8.1"
 apollo-opentelemetry = { version = "0.14.1", default-features = false, features = ["grafana-cloud", "tower"] }
 async-trait = "0.1.92"
+aws-lc-rs = "1.20.0"
 axum = "0.8.9"
 base64 = "0.23.1"
 bytes = "1.12.1"
