@@ -41,7 +41,7 @@ pub mod token_bucket;
 pub mod webhooks;
 pub mod website;
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use apollo_errors::Error;
 use apollo_opentelemetry::tower::ServiceBuilderExt;
@@ -134,7 +134,7 @@ pub struct AppState {
     pub publish_limiter: PublishLimiter,
     /// One lock per crate, by storage repository and crate name as Cargo compares names: a crate's versions publish
     /// one at a time, while different crates publish in parallel.
-    pub crate_locks: moka::future::Cache<(u64, String), Arc<tokio::sync::Mutex<()>>>,
+    pub crate_locks: privatecrates_keyed_lock::KeyedLocks<(u64, String)>,
     pub search: search::Search,
     /// What the set-up checklist read from GitHub: it bounds the checklist's GitHub reads per organisation, however
     /// many members view it.
@@ -193,11 +193,7 @@ impl AppState {
                 .build(),
             index_trust: index_trust::IndexTrust::default(),
             publish_limiter: PublishLimiter::new(config.publish_rate_per_minute),
-            crate_locks: moka::future::Cache::builder()
-                .max_capacity(100_000)
-                // Long enough for any publish: an entry is only dropped once nobody has used it for this long.
-                .time_to_idle(Duration::from_secs(30 * 60))
-                .build(),
+            crate_locks: Default::default(),
             search: search::Search::default(),
             setup_views: account::SetupViews::default(),
             webhook_deliveries: webhooks::deliveries(),
