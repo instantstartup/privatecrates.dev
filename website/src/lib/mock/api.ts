@@ -574,6 +574,11 @@ const catalog: CatalogEntry[] = [
 		'{name} can only be published from a job in the `{environment}` GitHub environment; add `environment: {environment}` to the publishing job',
 		403
 	],
+	[
+		'publish::ref_not_allowed',
+		'{name} cannot be published from {git_ref}: {owners_file} allows only {allowed}; publish from one of those refs, or ask an administrator to change publish_refs',
+		403
+	],
 	['publish::version_exists', '{name} {version} already exists; versions are immutable', 409],
 	['publish::name_on_crates_io', '{name} also exists on crates.io', 409],
 	[

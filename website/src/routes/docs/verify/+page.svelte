@@ -64,7 +64,8 @@
 	</li>
 	<li>
 		Any version whose provenance is missing, has an invalid GitHub signature, names a different crate, version
-		or checksum, or names a repository, workflow or environment the owners file did not allow at the time.
+		or checksum, or names a repository, workflow, environment or ref the owners file did not allow at the
+		time.
 	</li>
 	<li>A release asset larger than the verifier reads; that version is not checked, the others are.</li>
 	<li>Every manual publish, for review, on crates that allow them.</li>

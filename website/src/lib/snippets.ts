@@ -233,6 +233,7 @@ export const ownersToml = `repository_id = 123456789               # survives re
 repository = "acme/story-engine"        # for humans
 publish_workflows = ["publish.yml"]     # may publish
 publish_environment = "crates"          # optional
+publish_refs = ["refs/tags/*"]          # optional
 allow_manual_publish = false            # the default`;
 
 export const publishRefused = `error: story_engine is published from GitHub Actions only, so every version can be traced to a

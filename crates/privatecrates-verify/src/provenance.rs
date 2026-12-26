@@ -23,6 +23,8 @@ struct Claims {
     environment: Option<String>,
     #[serde(default)]
     event_name: Option<String>,
+    #[serde(rename = "ref", default)]
+    git_ref: Option<String>,
 }
 
 /// Why a provenance does not show what [`Expected`] asks.
@@ -106,6 +108,18 @@ pub fn check(jwt: &[u8], jwks: &JwkSet, expected: &Expected<'_>) -> Result<(), P
         && claims.environment.as_ref() != Some(env)
     {
         return Err(format!("it was not published from the `{env}` environment").into());
+    }
+    if !owner.publish_refs.is_empty() {
+        let git_ref = claims
+            .git_ref
+            .as_deref()
+            .ok_or("it does not say which ref its workflow ran on")?;
+        if !owner.allows_ref(git_ref) {
+            return Err(format!(
+                "its workflow ran on {git_ref}, which publish_refs does not allow"
+            )
+            .into());
+        }
     }
     // The service also required the run's actor to have Write access to the owning repository, but that cannot be
     // checked here: GitHub's permissions answer for now, not for when the version was published. The event that

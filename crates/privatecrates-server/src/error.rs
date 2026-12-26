@@ -291,6 +291,19 @@ pub enum ApiError {
     EnvironmentRequired { name: String, environment: String },
 
     #[error(
+        "{name} cannot be published from {git_ref}: {owners_file} allows only {allowed}; publish from one of those \
+         refs, or ask an administrator to change publish_refs"
+    )]
+    #[diagnostic(code(publish::ref_not_allowed))]
+    #[http_status(403)]
+    RefNotAllowed {
+        name: String,
+        git_ref: String,
+        allowed: String,
+        owners_file: String,
+    },
+
+    #[error(
         "{name} cannot be published from a workflow triggered by `{event}`: only push, release and \
          workflow_dispatch are allowed, because each needs Write access to the repository. Other events, such as \
          pull_request_target, issue_comment, pull_request, workflow_run, schedule, merge_group and \
