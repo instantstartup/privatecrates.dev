@@ -244,7 +244,8 @@ and `total` counts them all. `configure_url` is the installation's settings on G
 alone, else `all_repositories`, `no_repository`, `several_repositories`, or `code_repository` when its one repository
 holds a `Cargo.toml` at its root, so looks like a crate's code. When GitHub can't list an installation's repositories,
 that App is `{ "error": "Could not list the repositories it can reach: …", "configure_url": … }` and the rest of the
-document loads as usual. The server reads these at most once per organisation every 30 seconds.
+document loads as usual. The server caches these for up to 30 seconds per organisation, and reads them again after an
+installation changes.
 
 Every App install `action_url` (`reader_app`, and `storage_app` when it installs) carries `state={login}`. GitHub hands
 `state` back to the App's setup URL, `/account`, which selects that organisation as it does `?org=` (`org` wins; a
