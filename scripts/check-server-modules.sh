@@ -38,7 +38,7 @@ report() {
 uses_server() {
 	awk '
 		BEGIN { r = 1 }
-		/^[[:space:]]*#\[cfg\(.*[^[:alnum:]_]test[^[:alnum:]_]/ { exit }
+		/^[[:space:]]*#\[cfg.*[^[:alnum:]_]test[^[:alnum:]_]/ { exit }
 		/(^|[^[:alnum:]_$])(crate|super)::/ { r = 0; exit }
 		END { exit r }
 	' "$1"
