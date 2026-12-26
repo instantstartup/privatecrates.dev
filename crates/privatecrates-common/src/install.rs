@@ -14,6 +14,16 @@ pub const INSTALL_ACTION: &str = "instantstartup/privatecrates.dev/actions/insta
 /// that runs is the one readable at that commit. website/src/lib/snippets.ts mirrors it.
 pub const INSTALL_ACTION_SHA: &str = "cb8da98f2535ef715b2d714981020741d498484c";
 
+/// The checkout action that the workflows we hand out pin, as a step's whole `uses:` value: a full sha, never a tag,
+/// so the code that runs beside a job's OIDC token is the one readable at that commit. website/src/lib/snippets.ts
+/// mirrors it.
+pub const CHECKOUT_ACTION: &str =
+    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
+
+/// The cache action that the verifier workflow pins, as a step's whole `uses:` value: a full sha, never a tag.
+/// website/src/lib/snippets.ts mirrors it.
+pub const CACHE_ACTION: &str = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
+
 /// The release of the client tools that generated workflows install. It is never ahead of what is published: it
 /// moves only after that release's binaries and crates exist, so it may lag these crates' own version.
 /// website/src/lib/snippets.ts mirrors it.
@@ -92,6 +102,20 @@ mod tests {
              refs/tags/v$VERSION\n"
         ));
         assert!(step.ends_with("~/.cargo/bin/cargo-credential-privatecrates\n"));
+    }
+
+    #[test]
+    fn handed_out_actions_are_pinned_by_full_sha() {
+        for action in [CHECKOUT_ACTION, CACHE_ACTION] {
+            let (_, rest) = action.split_once('@').unwrap();
+            let sha = rest.split(' ').next().unwrap();
+            assert_eq!(sha.len(), 40, "{action}");
+            assert!(
+                sha.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "{action}"
+            );
+        }
     }
 
     /// A release is tagged from these crates' version, so a pin past it names a release that cannot exist yet.
