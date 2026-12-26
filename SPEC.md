@@ -868,8 +868,12 @@ Threats this design has to survive, and how:
 - **Tokens:** never logged, never stored, never forwarded to anything other than GitHub's API.
 - **Narrow tokens by default:** developers hold reader App tokens, which read only metadata on GitHub and act as the
   developer on the registry for up to 8 hours; CI holds one-hour registry tokens with no GitHub access at all.
-- **App keys in a KMS:** both Apps' private keys, and the key that signs registry tokens, live in a cloud KMS. The
+- **Keys in a KMS:** both Apps' private keys, and the key that signs registry tokens, live in a cloud KMS. The
   service asks the KMS to sign App JWTs and registry tokens; the keys never exist in the environment or on Railway.
+  The session key is stored encrypted by a KMS key, and decrypted once at start into memory. The server's environment
+  holds only a service-account credential, which can be revoked, that can ask the KMS to sign with those keys and
+  decrypt the session key. A deployed server refuses to start with a private key or the session secret in its
+  environment.
   A leaked storage App key could write to every tenant's storage repository. Immutable releases and provenance
   (§10.3) make such writes detectable; the KMS makes stealing the key far harder in the first place.
 - **Least privilege:** the split between the reader and storage Apps (§6.1).
@@ -978,7 +982,9 @@ The pitch this supports: "don't trust us, verify us."
   variables for local development. The session key is decrypted by Cloud KMS at start in deployments
   (`SESSION_KEY_KMS`, `SESSION_KEY_WRAPPED`), with `SESSION_SECRET` for local development. The registry-token signing
   key is a Cloud KMS EC P-256 key version in deployments (`REGISTRY_TOKEN_KMS_KEY`), whose public half the server
-  fetches once at start to verify tokens, with `REGISTRY_TOKEN_PRIVATE_KEY` for local development.
+  fetches once at start to verify tokens, with `REGISTRY_TOKEN_PRIVATE_KEY` for local development. The deployments
+  (`privatecrates.dev`, `dev.privatecrates.dev`) refuse the `*_PRIVATE_KEY` variables and `SESSION_SECRET` at start:
+  they are for local development only.
 - **Deployment:** one container on Railway, with health check `GET /healthz` (no GitHub calls: it reports
   whether the first tenant discovery has succeeded, 503 with the reason until then). Logs are structured,
   without tokens.
