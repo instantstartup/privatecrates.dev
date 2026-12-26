@@ -1956,12 +1956,12 @@ fn web_flow_error(code: Option<String>) -> GitHubError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::http_error::tests::{refused_request, undecodable_answer};
     use privatecrates_testkit::FakeGitHub;
 
-    fn client(fake: &FakeGitHub) -> GitHub {
+    pub(crate) fn client(fake: &FakeGitHub) -> GitHub {
         let mut config = crate::config::tests::config("privatecrates.dev");
         config.github_api = fake.url.parse().unwrap();
         config.github_web = fake.url.parse().unwrap();
