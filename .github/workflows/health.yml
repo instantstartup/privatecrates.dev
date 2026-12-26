@@ -1,0 +1,38 @@
+name: Health
+
+# Asks each environment's /healthz from GitHub's runners. Runs from the default branch only (GitHub's rule for
+# schedules). A failed scheduled run e-mails the account that last changed the cron line below.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: health
+  cancel-in-progress: true
+
+jobs:
+  healthz:
+    name: ${{ matrix.site }} answers /healthz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [privatecrates.dev, dev.privatecrates.dev]
+    steps:
+      - name: GET /healthz, 3 tries 20 s apart
+        env:
+          URL: https://${{ matrix.site }}/healthz
+        run: |
+          for try in 1 2 3; do
+            code=$(curl -sS -o body.txt -w '%{http_code}' --max-time 10 "$URL") || code=000
+            if [ "$code" = 200 ]; then echo "$URL answered 200"; exit 0; fi
+            echo "$URL, try $try: answered $code: $(head -c 200 body.txt 2>/dev/null)"
+            if [ "$try" -lt 3 ]; then sleep 20; fi
+          done
+          echo "::error::$URL did not answer 200 in 3 tries 20 s apart"
+          exit 1

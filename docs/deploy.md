@@ -1147,6 +1147,13 @@ address, when a deployment **crashes** after reaching its restart limit [R3], an
 - a process that dies after a successful deploy and is restarted sends nothing [R8]; the status page pages for that
   if it lasts two minutes.
 
+`.github/workflows/health.yml` asks both environments' `/healthz` every 15 minutes from GitHub's runners,
+independently of the status Worker: each fails when `/healthz` does not answer 200 within 10 s, three tries 20 s
+apart. A failed run is red in the repository's Actions tab, and GitHub e-mails the account that last changed the
+workflow's `cron` line. It runs from `main` only, as GitHub runs schedules from the default branch. GitHub turns a
+public repository's schedules off after 60 days with no activity in it; the Actions tab then offers to turn the
+workflow back on.
+
 ## 15. Sources
 
 Consulted in September 2026, except [S8], consulted in December 2026.
