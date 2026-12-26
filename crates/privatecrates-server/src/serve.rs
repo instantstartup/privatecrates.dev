@@ -396,7 +396,9 @@ mod tests {
                 .unwrap();
         let mut connection = tokio::spawn(connection);
         let started = tokio::time::Instant::now();
-        for i in 0..3 {
+        // Requests half the limit apart, over twice the limit: each one starts the idle time again. The paused clock
+        // can also move on by itself while every task waits, so the gap leaves room for that.
+        for i in 0..4 {
             if let Err(e) = sender.ready().await {
                 let at = started.elapsed();
                 let ended = tokio::time::timeout(Duration::from_secs(1), &mut connection).await;
@@ -409,9 +411,9 @@ mod tests {
             assert_eq!(response.status(), 200);
             let body = axum::body::to_bytes(Body::new(response.into_body()), usize::MAX);
             assert_eq!(body.await.unwrap(), "ok");
-            tokio::time::advance(Duration::from_secs(9)).await;
+            tokio::time::advance(Duration::from_secs(5)).await;
         }
-        tokio::time::advance(Duration::from_secs(2)).await;
+        tokio::time::advance(Duration::from_secs(6)).await;
         tokio::time::timeout(Duration::from_secs(1), connection)
             .await
             .expect("the server kept the connection open")
