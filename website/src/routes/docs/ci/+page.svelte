@@ -2,12 +2,12 @@
 	import Callout from '$lib/components/Callout.svelte';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import Seo from '$lib/components/Seo.svelte';
-	import { ciBuild, ciInstall, ciInstallAction } from '$lib/snippets';
+	import { CHECKOUT_ACTION, ciBuild, ciInstall, ciInstallAction } from '$lib/snippets';
 
 	const missingPermission = `permissions:
   id-token: write`;
 
-	const dockerJob = `      - uses: actions/checkout@v5
+	const dockerJob = `      - uses: ${CHECKOUT_ACTION}
 ${ciInstallAction('cargo-credential-privatecrates')}      # Fetch private and public dependencies here, where the OIDC token is available.
       - run: mkdir -p .cargo && cargo vendor --locked vendor >> .cargo/config.toml
       # The build context now holds every dependency; the image build needs no registry access.

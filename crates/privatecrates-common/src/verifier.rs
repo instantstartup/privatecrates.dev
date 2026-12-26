@@ -18,6 +18,7 @@ pub const STATE_FILE: &str = "privatecrates-verify.json";
 /// its concurrency group is per ref, so such a run never cancels a push's. A failed check opens an issue in the
 /// storage repository, or comments on the one still open, so everyone watching the repository is told.
 pub fn workflow(registry_url: &str) -> String {
+    use crate::install::{CACHE_ACTION, CHECKOUT_ACTION};
     let install = crate::install::ci_step(VERIFIER);
     format!(
         r#"# Checks this PrivateCrates registry independently of PrivateCrates: every crate file is an immutable release
@@ -36,9 +37,9 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: {CHECKOUT_ACTION}
         with: {{ fetch-depth: 0 }}
-      - uses: actions/cache@v4
+      - uses: {CACHE_ACTION}
         with: {{ path: "${{{{ runner.temp }}}}/{STATE_FILE}", key: "verify-${{{{ github.run_id }}}}", restore-keys: verify- }}
 {install}      - run: privatecrates-verify --registry {registry_url}
         env: {{ GITHUB_TOKEN: "${{{{ github.token }}}}" }}
@@ -58,7 +59,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: {CHECKOUT_ACTION}
 {install}      - run: privatecrates-verify --settings-only
 "#
     )
@@ -76,6 +77,20 @@ mod tests {
             "      - run: privatecrates-verify --registry https://acme.privatecrates.dev\n"
         ));
         assert!(workflow.contains(VERIFIER));
+    }
+
+    #[test]
+    fn the_workflow_pins_its_actions_by_commit() {
+        use crate::install::{CACHE_ACTION, CHECKOUT_ACTION};
+        let workflow = workflow("https://acme.privatecrates.dev");
+        assert_eq!(
+            workflow
+                .matches(&format!("uses: {CHECKOUT_ACTION}\n"))
+                .count(),
+            2
+        );
+        assert!(workflow.contains(&format!("uses: {CACHE_ACTION}\n")));
+        assert!(!workflow.contains("@v"), "{workflow}");
     }
 
     #[test]
