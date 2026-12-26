@@ -23,9 +23,9 @@ pub enum Priority {
 
 /// [`OTHER_WAITING_MAX`] callers of [`Priority::Other`] already wait.
 #[derive(Debug)]
-pub(super) struct Busy;
+pub struct Busy;
 
-pub(super) struct Pacer {
+pub struct Pacer {
     /// Locked only for O(1) work, or a scan of at most the waiters; never across an await.
     schedule: Mutex<Schedule>,
     /// Wakes the waiters whenever the head of the queues may have changed: a turn taken, or a place left.
@@ -87,7 +87,7 @@ impl Schedule {
 }
 
 impl Pacer {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             schedule: Mutex::new(Schedule {
                 next_free: Instant::now(),
@@ -107,7 +107,7 @@ impl Pacer {
 
     /// Resolves when this caller may send one request to crates.io, the turn taken. Dropped before then, the caller
     /// leaves its place and the next one takes the turn.
-    pub(super) async fn turn(&self, priority: Priority) -> Result<(), Busy> {
+    pub async fn turn(&self, priority: Priority) -> Result<(), Busy> {
         let id = self.schedule().join(priority)?;
         let mut place = Place {
             pacer: self,
@@ -313,7 +313,7 @@ mod tests {
         Ok(())
     }
 
-    /// A seeded loop rather than proptest: the server builds no proptest, and each case runs on the paused clock.
+    /// A seeded loop rather than proptest: each case runs on the paused clock.
     #[tokio::test(start_paused = true)]
     async fn turns_are_one_interval_apart_and_publish_goes_first() {
         let mut reached = Reached::default();

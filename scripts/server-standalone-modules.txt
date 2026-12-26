@@ -2,10 +2,8 @@
 # scripts/check-server-modules.sh refuses any other such file. This list only shrinks: a listed module leaves it by
 # moving into a root-workspace crate the server depends on by path, or by coming to use the server.
 capped_download.rs
-crates_io/pacer.rs
 git_blob.rs
 http_error.rs
 log_chain.rs
 pricing.rs
 telemetry.rs
-token_bucket.rs

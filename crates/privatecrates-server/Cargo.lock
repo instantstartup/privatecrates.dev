@@ -2572,6 +2572,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "privatecrates-rate"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "privatecrates-server"
 version = "0.1.0"
 dependencies = [
@@ -2598,6 +2605,7 @@ dependencies = [
  "privatecrates-common",
  "privatecrates-crate-file",
  "privatecrates-keyed-lock",
+ "privatecrates-rate",
  "privatecrates-testkit",
  "privatecrates-verify",
  "reqwest",

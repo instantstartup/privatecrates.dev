@@ -1505,6 +1505,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "privatecrates-rate"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "privatecrates-testkit"
 version = "0.1.0"
 dependencies = [

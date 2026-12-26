@@ -17,8 +17,8 @@ use crate::{
     new_tokens::{Answer, NewTokens},
     oidc::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
     tenant::Tenant,
-    token_bucket::TokenBucketConfig,
 };
+use privatecrates_rate::token_bucket::TokenBucketConfig;
 
 /// A credential from the `Authorization` header, classified by its form (SPEC §6.6).
 pub enum Credential {

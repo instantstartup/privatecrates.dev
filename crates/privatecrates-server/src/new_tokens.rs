@@ -6,7 +6,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use crate::token_bucket::{TokenBucket, TokenBucketConfig};
+use privatecrates_rate::token_bucket::{TokenBucket, TokenBucketConfig};
 
 /// How long a token GitHub accepted is remembered as known: a reader App user token's life.
 const KNOWN_TTL: Duration = Duration::from_secs(8 * 60 * 60);

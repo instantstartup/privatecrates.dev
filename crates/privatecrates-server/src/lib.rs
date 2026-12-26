@@ -36,7 +36,6 @@ pub mod status;
 mod storage_archive;
 pub mod telemetry;
 pub mod tenant;
-pub mod token_bucket;
 pub mod webhooks;
 pub mod website;
 

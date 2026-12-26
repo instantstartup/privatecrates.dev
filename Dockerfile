@@ -46,6 +46,7 @@ COPY crates/privatecrates-server/Cargo.toml crates/privatecrates-server/Cargo.lo
 COPY crates/privatecrates-common crates/privatecrates-common
 COPY crates/privatecrates-crate-file crates/privatecrates-crate-file
 COPY crates/privatecrates-keyed-lock crates/privatecrates-keyed-lock
+COPY crates/privatecrates-rate crates/privatecrates-rate
 COPY crates/privatecrates-verify crates/privatecrates-verify
 COPY crates/privatecrates-testkit crates/privatecrates-testkit
 COPY --from=planner /src/recipe.json recipe.json
