@@ -14,11 +14,13 @@ use crate::{
     config::Config,
     error::ApiError,
     github::{AppKind, CollaboratorPermission, GitHub, GitHubError, RepoRef},
-    new_tokens::{Answer, NewTokens},
     oidc::{REGISTRY_TOKEN_PREFIX, RegistryTokens},
     tenant::Tenant,
 };
-use privatecrates_rate::token_bucket::TokenBucketConfig;
+use privatecrates_rate::{
+    new_tokens::{Answer, NewTokens},
+    token_bucket::TokenBucketConfig,
+};
 
 /// A credential from the `Authorization` header, classified by its form (SPEC §6.6).
 pub enum Credential {

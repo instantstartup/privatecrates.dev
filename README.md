@@ -21,7 +21,7 @@ with GitHub's device flow through a Cargo credential provider; CI needs no store
 | [`crates/privatecrates-common`](crates/privatecrates-common) | Types and rules shared by the above | MIT OR Apache-2.0 |
 | [`crates/privatecrates-crate-file`](crates/privatecrates-crate-file) | Checks that an uploaded `.crate` is what its publish metadata says, for the server (not published) | BUSL-1.1 |
 | [`crates/privatecrates-keyed-lock`](crates/privatecrates-keyed-lock) | Locks by key for the server: an entry lives while someone holds or awaits it (not published) | BUSL-1.1 |
-| [`crates/privatecrates-rate`](crates/privatecrates-rate) | Rate limits for the server: a token bucket, and the pace of crates.io requests (not published) | BUSL-1.1 |
+| [`crates/privatecrates-rate`](crates/privatecrates-rate) | Rate limits for the server: a token bucket, the admission of new tokens, and the pace of crates.io requests (not published) | BUSL-1.1 |
 | [`crates/privatecrates-capped-download`](crates/privatecrates-capped-download) | A download the server reads under a cap, refused whole once past it (not published) | BUSL-1.1 |
 | [`crates/privatecrates-testkit`](crates/privatecrates-testkit) | Fake GitHub and fixtures for the tests (not published) | MIT OR Apache-2.0 |
 | [`website/`](website) | SvelteKit static site, served by the server on the apex host | BUSL-1.1 |
