@@ -5,14 +5,13 @@ use std::{
     io::Read,
 };
 
-use apollo_errors::Error;
 use flate2::read::GzDecoder;
-use miette::Diagnostic;
 use privatecrates_common::{
     index::{PublishDep, PublishMetadata},
     is_crates_io,
 };
 use semver::VersionReq;
+use thiserror::Error;
 
 /// The most any `.crate` may unpack to, however large its upload.
 const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
@@ -27,35 +26,27 @@ const END_ROOM: u64 = 1024;
 const MAX_LONG_NAME: u64 = 4096;
 const MAX_MANIFEST: u64 = 1024 * 1024;
 
-#[derive(Debug, PartialEq, Eq, Error, Diagnostic)]
+#[derive(Debug, PartialEq, Eq, Error)]
 pub enum CrateFileError {
     #[error("the .crate file is not a valid gzip tar archive: {reason}")]
-    #[diagnostic(code(crate_file::archive))]
     Archive { reason: String },
     #[error("the .crate file contains `{path}`, outside the `{prefix}` directory")]
-    #[diagnostic(code(crate_file::outside_prefix))]
     OutsidePrefix { path: String, prefix: String },
     #[error("the .crate file holds `{path}`, a {kind}; a .crate holds only files and directories")]
-    #[diagnostic(code(crate_file::entry_kind))]
     EntryKind { path: String, kind: String },
     #[error(
         "the .crate file unpacks to more than {bound} bytes, the most this registry reads for a .crate of its size; a .crate this compressible is refused"
     )]
-    #[diagnostic(code(crate_file::too_large))]
     TooLarge { bound: u64 },
     #[error("the .crate file has no {path}")]
-    #[diagnostic(code(crate_file::no_manifest))]
     NoManifest { path: String },
     #[error("the .crate file's Cargo.toml is invalid: {reason}")]
-    #[diagnostic(code(crate_file::manifest))]
     Manifest { reason: String },
     #[error("the .crate file's Cargo.toml says {found}, but the upload is for {expected}")]
-    #[diagnostic(code(crate_file::mismatch))]
     Mismatch { found: String, expected: String },
     #[error(
         "the .crate file's Cargo.toml and the publish metadata differ on {field}; publish with `cargo publish`, which sends both from the same manifest"
     )]
-    #[diagnostic(code(crate_file::index_mismatch))]
     IndexMismatch { field: String },
 }
 
@@ -510,7 +501,7 @@ fn string_set(value: &toml::Value) -> Option<BTreeSet<&str>> {
 
 /// Builds a `.crate` of regular files for tests.
 #[cfg(test)]
-pub(crate) fn build(entries: &[(&str, &str)]) -> Vec<u8> {
+fn build(entries: &[(&str, &str)]) -> Vec<u8> {
     let entries: Vec<_> = entries
         .iter()
         .map(|&(path, content)| (path, tar::EntryType::Regular, content))
