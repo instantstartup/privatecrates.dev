@@ -557,6 +557,7 @@ Leave these unset (the defaults are right for both environments):
 |---|---|---|
 | `PORT` | set by Railway (image default 8080) | The server binds `0.0.0.0:$PORT`. |
 | `WEBSITE_DIR` | `/app/website` (set in the image) | The static website build. |
+| `PRIVATECRATES_COMMIT` | the commit CI built the image from (set in the image) | Reported as `commit` by `/api/status`; a 40-character lowercase hex commit id, or unset. |
 | `PUBLIC_SCHEME` | `https` | `http` only for local testing. |
 | `GITHUB_API_URL`, `GITHUB_WEB_URL` | `https://api.github.com`, `https://github.com` | Tests point these at a fake. |
 | `STRIPE_API_URL` | Stripe's API | Tests point this at a fake. |
@@ -1174,12 +1175,14 @@ on.
 (`https://instantstartup.dev.privatecrates.dev`), with the credential provider built from the checkout and the
 job's OIDC token, no secrets. Run by hand (*Actions → Publish probe → Run workflow*), it publishes `ci/publish-probe`
 as version `0.0.<run number>`, then resolves exactly that version from the index and downloads it. A push to `dev` that
-changes `ci/publish-probe/**` or the workflow file runs the same publish and read. Once a day it resolves and downloads
-the newest `0.0.x`, publishing nothing. A failed run is red in the Actions tab, and GitHub e-mails a failed scheduled
-run to the account that last changed the workflow's `cron` line on `dev`. The schedule runs from `dev`, the default
-branch, and GitHub turns it off after 60 days with no activity in the repository, as for §14.7. The daily reads fail
-until one run has published a release. Releases are immutable, so each publishing run keeps one for good, and re-running
-a run whose publish step passed fails on the version it already published: start a new run instead.
+changes `ci/publish-probe/**` or the workflow file runs the same publish and read. A push or hand run first waits, up
+to 60 minutes, until dev's `/api/status` reports the run's commit or a newer one containing it, and fails red if it
+never does. Once a day it resolves and downloads the newest `0.0.x`, publishing nothing. A failed run is red in the
+Actions tab, and GitHub e-mails a failed scheduled run to the account that last changed the workflow's `cron` line on
+`dev`. The schedule runs from `dev`, the default branch, and GitHub turns it off after 60 days with no activity in the
+repository, as for §14.7. The daily reads fail until one run has published a release. Releases are immutable, so each
+publishing run keeps one for good, and re-running a run whose publish step passed fails on the version it already
+published: start a new run instead.
 
 ## 15. Sources
 
