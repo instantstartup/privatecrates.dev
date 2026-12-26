@@ -111,11 +111,11 @@ async fn serve_connection(
     if let Err(e) = stream.set_nodelay(true) {
         log::debug!(error:% = LogChain(&e); "setting TCP_NODELAY failed");
     }
-    let activity = Arc::new(watch::Sender::new(Activity::default()));
+    let requests = Arc::new(watch::Sender::new(0));
     let service = service_fn({
-        let activity = activity.clone();
+        let requests = requests.clone();
         move |request: Request<Incoming>| {
-            let in_flight = InFlight::start(&activity);
+            let in_flight = InFlight::start(&requests);
             let call = app.clone().oneshot(request);
             async move {
                 let response = call.await?;
@@ -133,53 +133,40 @@ async fn serve_connection(
         result = connection => if let Err(e) = result {
             log::debug!(error:% = LogChain(&*e); "a connection ended with an error");
         },
-        () = idle(&activity, limits.header_read_timeout) => log::debug!("a connection was idle too long; closing it"),
+        () = idle(&requests, limits.header_read_timeout) => log::debug!("a connection was idle too long; closing it"),
     }
 }
 
-/// What [`idle`] watches of a connection's requests.
-#[derive(Clone, Copy, Default)]
-struct Activity {
-    /// Requests whose call is pending or whose response body is still being sent.
-    in_flight: usize,
-    /// Requests ever started, so that one started and ended between two looks still counts.
-    started: u64,
-}
-
-/// Ends once the connection has had no request in flight for `limit`.
-async fn idle(activity: &watch::Sender<Activity>, limit: Duration) {
+/// Ends once the connection has had no request in flight for `limit`; `in_flight` counts its requests whose call is
+/// pending or whose response body is still being sent.
+async fn idle(in_flight: &watch::Sender<usize>, limit: Duration) {
     // `serve_connection` holds the sender for as long as this runs, so the receiver's waits can't fail.
     const HELD: &str = "serve_connection holds the sender";
-    let mut watching = activity.subscribe();
+    let mut watching = in_flight.subscribe();
     loop {
-        let started = watching
-            .wait_for(|a| a.in_flight == 0)
-            .await
-            .expect(HELD)
-            .started;
-        let woken = watching.wait_for(|a| a.in_flight > 0 || a.started != started);
-        if tokio::time::timeout(limit, woken).await.is_err() {
-            return;
+        watching.wait_for(|n| *n == 0).await.expect(HELD);
+        // With none in flight the next change can only be a request starting, so any change, even one whose
+        // request has ended again since, restarts the wait.
+        match tokio::time::timeout(limit, watching.changed()).await {
+            Ok(changed) => changed.expect(HELD),
+            Err(_) => return,
         }
     }
 }
 
-/// One request in flight, counted in its connection's [`Activity`] until dropped.
-struct InFlight(Arc<watch::Sender<Activity>>);
+/// One request in flight, counted in its connection's count until dropped.
+struct InFlight(Arc<watch::Sender<usize>>);
 
 impl InFlight {
-    fn start(activity: &Arc<watch::Sender<Activity>>) -> Self {
-        activity.send_modify(|a| {
-            a.in_flight += 1;
-            a.started += 1;
-        });
-        Self(activity.clone())
+    fn start(in_flight: &Arc<watch::Sender<usize>>) -> Self {
+        in_flight.send_modify(|n| *n += 1);
+        Self(in_flight.clone())
     }
 }
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        self.0.send_modify(|a| a.in_flight -= 1);
+        self.0.send_modify(|n| *n -= 1);
     }
 }
 
