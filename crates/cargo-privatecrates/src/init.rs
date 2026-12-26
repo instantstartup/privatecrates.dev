@@ -779,8 +779,9 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
 {defaults}    steps:
-      - uses: actions/checkout@v5
-{install}{publish}"
+      - uses: {checkout}
+{install}{publish}",
+        checkout = privatecrates_common::install::CHECKOUT_ACTION
     )
 }
 
@@ -1103,9 +1104,10 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: {}
 {}      - run: cargo publish --registry acme
 ",
+                privatecrates_common::install::CHECKOUT_ACTION,
                 privatecrates_common::install::ci_action_step(PROVIDER)
             )
         );

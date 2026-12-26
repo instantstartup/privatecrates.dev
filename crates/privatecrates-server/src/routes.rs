@@ -504,6 +504,7 @@ pub async fn login_page(
     // The same page for every name, registry or not, and without the organisation's name (SPEC §6.7).
     let slug = &tenant.slug;
     let install = privatecrates_common::install::ci_action_step("cargo-credential-privatecrates");
+    let checkout = privatecrates_common::install::CHECKOUT_ACTION;
     let headers = [
         (header::CONTENT_SECURITY_POLICY, LOGIN_PAGE_CSP),
         (header::X_FRAME_OPTIONS, "DENY"),
@@ -577,7 +578,7 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: {checkout}
 {install}      - run: cargo publish --registry {slug}</pre>
 <p>The crate's <code>package.repository</code> must be the repository the workflow runs in.
 <code>cargo privatecrates init</code> sets all of this up.</p>

@@ -1561,6 +1561,7 @@ async fn the_login_page_guides_a_developer_joining_the_team() {
             "uses: instantstartup/privatecrates.dev/actions/install@{}",
             privatecrates_common::install::INSTALL_ACTION_SHA
         ),
+        &format!("uses: {}\n", privatecrates_common::install::CHECKOUT_ACTION),
         "id=\"ci\"",
         "cargo login --registry acme",
         "id=\"editors\"",
@@ -1570,6 +1571,7 @@ async fn the_login_page_guides_a_developer_joining_the_team() {
     ] {
         assert!(page.contains(expected), "missing {expected}");
     }
+    assert!(!page.contains("actions/checkout@v"));
 }
 
 /// An upload is unpacked only for a caller allowed to publish it, so an anonymous one cannot make the server
