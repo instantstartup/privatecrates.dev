@@ -26,6 +26,9 @@ pub enum CrateFileError {
     #[error("the .crate file contains `{path}`, outside the `{prefix}` directory")]
     #[diagnostic(code(crate_file::outside_prefix))]
     OutsidePrefix { path: String, prefix: String },
+    #[error("the .crate file holds `{path}`, a {kind}; a .crate holds only files and directories")]
+    #[diagnostic(code(crate_file::entry_kind))]
+    EntryKind { path: String, kind: String },
     #[error("the .crate file has no {path}")]
     #[diagnostic(code(crate_file::no_manifest))]
     NoManifest { path: String },
@@ -133,6 +136,18 @@ impl Manifest {
     }
 }
 
+/// How a `.crate` names an entry it may not hold.
+fn kind_name(kind: tar::EntryType) -> &'static str {
+    match kind {
+        tar::EntryType::Symlink => "symlink",
+        tar::EntryType::Link => "hard link",
+        tar::EntryType::Char => "character device",
+        tar::EntryType::Block => "block device",
+        tar::EntryType::Fifo => "fifo",
+        _ => "other",
+    }
+}
+
 /// A `.crate`'s `Cargo.toml`, once the archive's layout and the name and version check, and its
 /// `.cargo_vcs_info.json`, if it has one.
 fn read(
@@ -161,6 +176,13 @@ fn read(
             })?
             .to_string_lossy()
             .into_owned();
+        let kind = entry.header().entry_type();
+        if !matches!(kind, tar::EntryType::Regular | tar::EntryType::Directory) {
+            return Err(CrateFileError::EntryKind {
+                path,
+                kind: kind_name(kind).into(),
+            });
+        }
         let safe =
             path.starts_with(&prefix) && !path.split('/').any(|part| part == ".." || part == ".");
         if !safe {
@@ -428,21 +450,37 @@ fn string_set(value: &toml::Value) -> Option<BTreeSet<&str>> {
     value.as_array()?.iter().map(toml::Value::as_str).collect()
 }
 
-/// Builds a `.crate` for tests.
+/// Builds a `.crate` of regular files for tests.
 #[cfg(test)]
 pub(crate) fn build(entries: &[(&str, &str)]) -> Vec<u8> {
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|&(path, content)| (path, tar::EntryType::Regular, content))
+        .collect();
+    build_with(&entries)
+}
+
+/// Builds a `.crate` for tests, as `cargo package` writes one (GNU headers, a long-name entry for a path past 100
+/// bytes): each entry a path, its kind and its content, or for a link its target.
+#[cfg(test)]
+fn build_with(entries: &[(&str, tar::EntryType, &str)]) -> Vec<u8> {
     let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
         flate2::Compression::default(),
     ));
-    for (path, content) in entries {
+    for &(path, kind, content) in entries {
         let mut header = tar::Header::new_gnu();
-        header.set_size(content.len() as u64);
+        header.set_entry_type(kind);
         header.set_mode(0o644);
-        header.set_cksum();
-        builder
-            .append_data(&mut header, path, content.as_bytes())
-            .unwrap();
+        if kind.is_symlink() || kind.is_hard_link() {
+            header.set_size(0);
+            builder.append_link(&mut header, path, content).unwrap();
+        } else {
+            header.set_size(content.len() as u64);
+            builder
+                .append_data(&mut header, path, content.as_bytes())
+                .unwrap();
+        }
     }
     builder.into_inner().unwrap().finish().unwrap()
 }
@@ -746,6 +784,52 @@ mod tests {
             check(&bytes, &named("story_engine", "0.2.0"), OWN),
             Err(CrateFileError::OutsidePrefix { .. })
         ));
+    }
+
+    #[test]
+    fn refuses_links_and_special_entries() {
+        for (kind, name) in [
+            (tar::EntryType::Symlink, "symlink"),
+            (tar::EntryType::Link, "hard link"),
+            (tar::EntryType::Fifo, "fifo"),
+        ] {
+            let bytes = build_with(&[
+                (
+                    "story_engine-0.2.0/Cargo.toml",
+                    tar::EntryType::Regular,
+                    MANIFEST,
+                ),
+                (
+                    "story_engine-0.2.0/src/lib.rs",
+                    kind,
+                    "story_engine-0.2.0/Cargo.toml",
+                ),
+            ]);
+            assert_eq!(
+                check(&bytes, &named("story_engine", "0.2.0"), OWN),
+                Err(CrateFileError::EntryKind {
+                    path: "story_engine-0.2.0/src/lib.rs".into(),
+                    kind: name.into(),
+                }),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_directories_and_long_paths() {
+        let long = format!("story_engine-0.2.0/src/{}.rs", "a".repeat(124));
+        assert_eq!(long.len(), 150);
+        let bytes = build_with(&[
+            ("story_engine-0.2.0/src/", tar::EntryType::Directory, ""),
+            (
+                "story_engine-0.2.0/Cargo.toml",
+                tar::EntryType::Regular,
+                MANIFEST,
+            ),
+            (&long, tar::EntryType::Regular, ""),
+        ]);
+        assert_eq!(check(&bytes, &named("story_engine", "0.2.0"), OWN), Ok(()));
     }
 
     #[test]
