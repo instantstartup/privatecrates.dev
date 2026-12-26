@@ -262,7 +262,8 @@ export function readSummarySources() {
 		.filter((name) => name.endsWith('.md'))
 		.map((name) => read(`docs/${name}`));
 	const spec = { name: 'SPEC.md', text: outsideTrustBoundary(readFileSync(SPEC, 'utf8')) };
-	const rust = rustFiles('crates').sort().map((name) => ({ name, text: rustProse(read(name).text) }));
+	const rustNames = rustFiles('crates').sort();
+	const rust = rustNames.map((name) => ({ name, text: rustProse(read(name).text) }));
 	return [...website, spec, ...docs, ...rust];
 }
 
