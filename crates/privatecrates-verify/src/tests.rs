@@ -113,6 +113,7 @@ fn claims(workflow: &str) -> Value {
         "repository_owner_id": "100",
         "job_workflow_ref": format!("acme/story-engine/.github/workflows/{workflow}@refs/tags/v1"),
         "event_name": "push",
+        "ref": "refs/tags/v1",
     })
 }
 
@@ -598,6 +599,38 @@ fn a_version_without_provenance_is_an_error_unless_manual_publishing_is_allowed(
             .iter()
             .any(|f| f.severity == Severity::Warning && f.message.contains("manually"))
     );
+}
+
+#[test]
+fn provenance_from_a_ref_publish_refs_does_not_list_is_reported() {
+    let audience_v3 = audience::publish(BASE, "story_engine", "0.3.0", &sha256_hex(b"three"));
+    let owners = format!("{OWNERS}publish_refs = [\"refs/tags/*\"]\n");
+    let report_for = |git_ref: Option<&str>| {
+        let mut claims = claims("release.yml");
+        match git_ref {
+            Some(git_ref) => claims["ref"] = git_ref.into(),
+            None => {
+                claims.as_object_mut().unwrap().remove("ref");
+            }
+        }
+        let (repo, mut mem) = published();
+        append_v3(
+            &repo,
+            &mut mem,
+            Some(sign_oidc(ISSUER, &audience_v3, &claims)),
+            Some(&owners),
+        );
+        errors(&run(&repo, &mem, &State::default()))
+    };
+    let e = report_for(Some("refs/heads/feature"));
+    assert!(e.iter().any(|e| e.contains("refs/heads/feature")), "{e:?}");
+    let e = report_for(None);
+    assert!(
+        e.iter().any(|e| e.contains("does not say which ref")),
+        "{e:?}"
+    );
+    let e = report_for(Some("refs/tags/v1"));
+    assert!(e.is_empty(), "{e:?}");
 }
 
 #[test]
