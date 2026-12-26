@@ -325,7 +325,7 @@ mod tests {
             ),
             (
                 Header::new(Algorithm::HS256),
-                EncodingKey::from_secret(ours.public_key().as_ref()),
+                EncodingKey::from_secret(ours.public_key().as_ref()).unwrap(),
             ),
         ] {
             let jwt = jsonwebtoken::encode(&header, &claims_without_actor(), &key).unwrap();

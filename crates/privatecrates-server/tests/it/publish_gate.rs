@@ -190,7 +190,9 @@ async fn publish_with_a_registry_token_is_refused_before_its_body() {
     let (token, _) = h
         .state
         .registry_tokens
-        .issue("acme", h.org.id, repo, ("alice", 7));
+        .issue("acme", h.org.id, repo, ("alice", 7))
+        .await
+        .unwrap();
     let answer = publish_watched(&h, Some(&token), MIB, None).await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
     assert_eq!(answer.code, "publish::registry_token_read_only");
