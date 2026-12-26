@@ -13,6 +13,7 @@ import {
 	problems,
 	readMigrations,
 	readSummarySources,
+	rustProse,
 	specRows,
 	specTables,
 	standingTables,
@@ -269,11 +270,28 @@ test('a hand-written deletion exception is named by file and line, with its own 
 	]);
 });
 
-test('the website, the legal pages included, SPEC.md and docs name no durable records by hand', () => {
+test('rustProse keeps comments and strings and blanks code, line for line', () => {
+	const src = [
+		'let terms_acceptances = provenance;',
+		'// terms acceptances and provenance',
+		'fn g() {',
+		'    let s = "a \\" terms acceptances and provenance";',
+		'    let r = r#"terms acceptances and "provenance"#;',
+		"    let q = '\"'; let terms_acceptances = provenance;",
+		'}',
+		"fn f<'a>(x: &'a str) { terms_acceptances(provenance) }",
+		'let done = 1;'
+	].join('\n');
+	assert.deepEqual(handWrittenSummaries(rustProse(src)), [2, 4, 5]);
+	assert.equal(rustProse(src).split('\n').length, src.split('\n').length);
+});
+
+test('the website, the legal pages included, SPEC.md, docs and the Rust under crates/ name no durable records by hand', () => {
 	const sources = readSummarySources();
 	const names = sources.map((source) => source.name);
 	for (const page of ['dpa', 'privacy', 'terms'])
 		assert.ok(names.includes(`website/src/routes/legal/${page}/+page.svelte`), page);
+	assert.ok(names.includes('crates/privatecrates-server/src/lib.rs'));
 	assert.deepEqual(summaryProblems(sources), []);
 });
 
