@@ -428,6 +428,15 @@ pub enum ApiError {
     ReleaseConflict { name: String, version: String },
 
     #[error(
+        "{name} {version} already has an immutable release holding this .crate but not its provenance, left by an \
+         earlier publish that did not finish. A release cannot be changed, so that version can never be published \
+         from a workflow; publish a new version"
+    )]
+    #[diagnostic(code(publish::release_without_provenance))]
+    #[http_status(409)]
+    ReleaseWithoutProvenance { name: String, version: String },
+
+    #[error(
         "GitHub's checksum of the uploaded .crate does not match; nothing was published. Please try again"
     )]
     #[diagnostic(code(publish::digest_mismatch))]

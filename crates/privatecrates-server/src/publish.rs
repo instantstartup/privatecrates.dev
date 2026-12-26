@@ -786,7 +786,8 @@ async fn create_owner(
 }
 
 /// Creates the immutable release holding the `.crate` and its provenance, or reuses one left by a crash between
-/// publishing the release and appending the index (SPEC §4.4).
+/// publishing the release and appending the index when it holds the same `.crate` and, for a workflow publish, its
+/// provenance (SPEC §4.4).
 async fn store_release(
     state: &AppState,
     tenant: &Tenant,
@@ -801,24 +802,33 @@ async fn store_release(
     let token = tenant.storage_token(gh).await?;
     let tag = release_tag(name.as_str(), &upload.meta.vers);
     let asset_name = crate_asset_name(name.as_str(), &upload.meta.vers);
+    let provenance_name = provenance_asset_name(name.as_str(), &upload.meta.vers);
     let digest = format!("sha256:{cksum}");
 
     if let Some(existing) = gh.release_by_tag(&token, repo, &tag).await? {
-        let matches = existing
+        let has_crate = existing
             .assets
             .iter()
             .any(|a| a.name == asset_name && a.digest.as_deref() == Some(&digest));
-        if existing.immutable && matches {
-            return Ok(());
+        let lacks_provenance = matches!(publisher, Publisher::Workflow { .. })
+            && !existing.assets.iter().any(|a| a.name == provenance_name);
+        match (existing.immutable, has_crate, lacks_provenance) {
+            (true, true, false) => return Ok(()),
+            (true, true, true) => {
+                return Err(ApiError::ReleaseWithoutProvenance {
+                    name: name.to_string(),
+                    version: upload.meta.vers.clone(),
+                });
+            }
+            (true, false, _) => {
+                return Err(ApiError::ReleaseConflict {
+                    name: name.to_string(),
+                    version: upload.meta.vers.clone(),
+                });
+            }
+            // A mutable leftover means immutable releases were off; it is not trusted, so replace it.
+            (false, _, _) => gh.delete_release(&token, repo, existing.id).await?,
         }
-        if existing.immutable {
-            return Err(ApiError::ReleaseConflict {
-                name: name.to_string(),
-                version: upload.meta.vers.clone(),
-            });
-        }
-        // A mutable leftover means immutable releases were off; it is not trusted, so replace it.
-        gh.delete_release(&token, repo, existing.id).await?;
     }
     for draft in gh.drafts_for_tag(&token, repo, &tag).await? {
         gh.delete_release(&token, repo, draft.id).await?;
@@ -839,7 +849,7 @@ async fn store_release(
             gh.upload_asset(
                 &token,
                 &draft,
-                &provenance_asset_name(name.as_str(), &upload.meta.vers),
+                &provenance_name,
                 Bytes::from(oidc.clone()),
             )
             .await?;

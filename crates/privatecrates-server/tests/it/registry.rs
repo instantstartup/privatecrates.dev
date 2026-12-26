@@ -683,12 +683,39 @@ async fn a_crash_before_the_index_append_is_recovered() {
         "story_engine-0.2.0.crate",
         &krate.bytes(),
     );
+    h.fake.add_release_asset(
+        h.org.storage_repo,
+        "story_engine-0.2.0",
+        "story_engine-0.2.0.provenance.jwt",
+        b"a token",
+    );
     h.publish_from_ci("acme/story-engine", repo, &krate).await;
     let index = h
         .fake
         .file(h.org.storage_repo, "index/st/or/story_engine")
         .unwrap();
     assert!(index.contains("\"vers\":\"0.2.0\""));
+
+    // Same bytes without provenance: a workflow publish can never add it, so the version is lost for good.
+    let bare = Crate::new("story_engine", "0.4.0", "acme/story-engine");
+    h.fake.add_release(
+        h.org.storage_repo,
+        "story_engine-0.4.0",
+        "story_engine-0.4.0.crate",
+        &bare.bytes(),
+    );
+    let token = h.publish_token("acme/story-engine", repo, "release.yml", &bare);
+    let response = h.publish(&bare, &token).await;
+    assert_eq!(response.status(), 409);
+    assert_eq!(
+        error_code(response).await,
+        "publish::release_without_provenance"
+    );
+    let index = h
+        .fake
+        .file(h.org.storage_repo, "index/st/or/story_engine")
+        .unwrap();
+    assert!(!index.contains("\"vers\":\"0.4.0\""));
 
     // Different bytes: the version is lost for good.
     let other = Crate::new("story_engine", "0.3.0", "acme/story-engine");
@@ -706,6 +733,30 @@ async fn a_crash_before_the_index_append_is_recovered() {
             .await
             .contains("publish a new version")
     );
+
+    // A manual publish stores no provenance, so a leftover holding its bytes alone is reused.
+    h.fake.write_file(
+        h.org.storage_repo,
+        "owners/story_engine.toml",
+        &format!(
+            "repository_id = {repo}\nrepository = \"acme/story-engine\"\npublish_workflows = [\"release.yml\"]\nallow_manual_publish = true\n"
+        ),
+    );
+    h.refresh().await;
+    let alice = h.fake.add_user("alice", "ghu_", &[(repo, true)]);
+    let manual = Crate::new("story_engine", "0.5.0", "acme/story-engine");
+    h.fake.add_release(
+        h.org.storage_repo,
+        "story_engine-0.5.0",
+        "story_engine-0.5.0.crate",
+        &manual.bytes(),
+    );
+    assert_eq!(h.publish(&manual, &alice).await.status(), 200);
+    let index = h
+        .fake
+        .file(h.org.storage_repo, "index/st/or/story_engine")
+        .unwrap();
+    assert!(index.contains("\"vers\":\"0.5.0\""));
 }
 
 #[tokio::test]
