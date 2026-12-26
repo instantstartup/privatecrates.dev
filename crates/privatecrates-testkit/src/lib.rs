@@ -753,6 +753,26 @@ impl FakeGitHub {
         );
     }
 
+    /// Adds a file to the published release with this tag, as a crash after uploading it leaves it.
+    pub fn add_release_asset(&self, repo: u64, tag: &str, asset_name: &str, content: &[u8]) {
+        let mut w = self.world();
+        let asset_id = w.id();
+        w.assets.insert(
+            asset_id,
+            Asset {
+                id: asset_id,
+                name: asset_name.into(),
+                content: Bytes::copy_from_slice(content),
+            },
+        );
+        let release = w
+            .releases
+            .values_mut()
+            .find(|r| r.repo == repo && r.tag == tag && !r.draft)
+            .unwrap_or_else(|| panic!("no release {tag}"));
+        release.assets.push(asset_id);
+    }
+
     /// A draft release with no assets, as a publish that failed before deleting its draft leaves behind.
     pub fn add_draft_release(&self, repo: u64, tag: &str) {
         let mut w = self.world();
