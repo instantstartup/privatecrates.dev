@@ -134,14 +134,6 @@ run = ["actionlint", "-shellcheck=", "-pyflakes="]
 builds = "nothing"
 when_changed = [".github", "mise.toml", "instantstartup.toml"]
 
-[[keel.steps.generate]]
-run = [
-  "sh", "-c",
-  "cd website && export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME=$HOME/.npm/_corepack && corepack pnpm install --frozen-lockfile --ignore-scripts --store-dir $HOME/.npm/_pnpm > /dev/null && corepack pnpm exec prettier --write src/routes/legal/privacy/+page.svelte src/routes/trust/+page.svelte",
-]
-builds = "nothing"
-yields = ["website/src/routes/legal/privacy/+page.svelte", "website/src/routes/trust/+page.svelte"]
-
 [[keel.steps.entry_check]]
 run = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
 builds = "cargo"

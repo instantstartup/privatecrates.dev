@@ -79,8 +79,9 @@
 
 		<h2>3. Cookies</h2>
 		<p>
-			One strictly necessary cookie, <code>__Host-pc_session</code>, holds your encrypted sign-in. This website uses
-			no analytics or advertising cookies. Your theme choice is kept in your browser’s local storage.
+			One strictly necessary cookie, <code>__Host-pc_session</code>, holds your encrypted sign-in. This
+			website uses no analytics or advertising cookies. Your theme choice is kept in your browser’s local
+			storage.
 		</p>
 
 		<h2>4. Processors</h2>
