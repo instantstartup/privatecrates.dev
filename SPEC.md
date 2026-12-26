@@ -457,8 +457,9 @@ Steps, in an order chosen so that a crash never leaves the index pointing at a m
    `200 {"warnings":{"invalid_categories":[],"invalid_badges":[],"other":[]}}`, with any warning in `other`.
 
 If a crash happens between steps 4 and 5, a retried publish finds a published release with no index line. If its
-`.crate` digest matches, it is reused and step 5 runs. If not, the version is taken for good (the release is
-immutable), and the publish is refused with a message to publish a new version.
+`.crate` digest matches and, for a publish from a workflow, it holds the provenance file, it is reused and step 5
+runs. If not, the version is taken for good (the release is immutable), and the publish is refused with a message to
+publish a new version.
 
 ### 4.5 Yank and unyank
 
@@ -1023,8 +1024,8 @@ The pitch this supports: "don't trust us, verify us."
    - a tenant that cannot see the other tenant's crates;
    - a concurrent publish of two different crates;
    - a re-publish of the same version, which is refused;
-   - a crash between publishing the release and appending the index, then a retry with the same bytes (reused) and
-     with different bytes (refused);
+   - a crash between publishing the release and appending the index, then a retry with the same bytes (reused),
+     with different bytes (refused), and a leftover holding the same bytes without provenance (refused);
    - a storage repository without immutable releases, where publishing is refused.
 3. **Verifier tests:** storage repository histories that must pass (appends, yanks, manual publishes on a crate that
    allows them, an administrator's owners change) and ones that must be reported:
