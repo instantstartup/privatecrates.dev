@@ -820,7 +820,18 @@ async fn checklist_views_share_one_read_of_github() {
     assert_eq!(reads[2], reads[0], "one read of GitHub for every view");
     assert_eq!(views[1], views[0]);
     assert_eq!(views[2]["storage_readers"], Value::Null);
-    assert_eq!(statuses(&views[2]), statuses(&views[0]));
+    // A member is asked to fetch an admin for what is left to do.
+    let for_member: Vec<_> = statuses(&views[0])
+        .into_iter()
+        .map(|status| {
+            if status == "todo" {
+                "blocked".into()
+            } else {
+                status
+            }
+        })
+        .collect();
+    assert_eq!(statuses(&views[2]), for_member);
 }
 
 #[tokio::test]
