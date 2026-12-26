@@ -1,0 +1,12 @@
+[package]
+name = "privatecrates-publish-probe"
+# The publish workflow (.github/workflows/publish-probe.yml) sets each release's version.
+version = "0.0.0"
+edition = "2024"
+description = "A crate CI publishes to the dev registry to show that publishing works end to end"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/instantstartup/privatecrates.dev"
+publish = ["instantstartup"]
+
+# Outside the root workspace, and a workspace of its own.
+[workspace]
