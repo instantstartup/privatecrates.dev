@@ -247,6 +247,14 @@ that App is `{ "error": "Could not list the repositories it can reach: …", "co
 document loads as usual. The server caches these for up to 30 seconds per organisation, and reads them again after an
 installation changes.
 
+`storage_repository` says whether the storage repository can change (SPEC §5), for admins alone; a member gets `null`:
+`{ "full_name": "acme/crates-store", "holds_crates": false, "settings_url": "https://github.com/acme/crates-store/settings" }`.
+Once the registry holds crates, `holds_crates` is `true` and `full_name` is the repository holding them, which can't
+change but can be renamed on GitHub at `settings_url`. Until then, `full_name` is the one repository the storage App
+sees, and selecting another changes it; it is `null` when the App sees no single repository. While the storage App
+selects another repository than the one holding the crates, the `storage_app` step is `todo` with a `warning` naming
+that repository, and a `detail` saying to put the App back on it.
+
 Every App install `action_url` (`reader_app`, and `storage_app` when it installs) carries `state={login}`. GitHub hands
 `state` back to the App's setup URL, `/account`, which selects that organisation as it does `?org=` (`org` wins; a
 `state` naming no organisation in the session is ignored). These links open in the same tab. GitHub sends no one back

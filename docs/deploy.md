@@ -512,14 +512,21 @@ other organisation to take.
 
    ```sh
    psql "$DATABASE_URL" -1 -c 'delete from slug_holders where org_id = <id> returning slug;' \
-     -c 'delete from index_heads where org_id = <id>;'
+     -c 'delete from index_heads where org_id = <id>;' \
+     -c 'delete from storage_repositories where org_id = <id>;'
    ```
 
-   It answers the names freed, or no row when the account held none, then how many of its index files' records it
-   deleted; both go in one transaction. Then do step 5 of the dump (remove the key).
+   It answers the names freed, or no row when the account held none, then how many of its index files' records and
+   storage repository records it deleted; all go in one transaction. Then do step 5 of the dump (remove the key).
 6. Reply within one month of the request, saying the records are deleted and the names are free. Railway's backups
    keep the rows until they expire, at most 89 days later (§6.3), and an offsite dump taken earlier keeps them until
    that dump is deleted.
+
+An admin of an organisation still using PrivateCrates may instead ask to change its storage repository once it holds
+crates (SPEC §5). Check they are an admin and that they have stopped using the old repository (it is the one their
+checklist names), then delete that row alone, after steps 1 to 3 and step 5's way in:
+`psql "$DATABASE_URL" -c 'delete from storage_repositories where org_id = <id>;'`. The next discovery checks the
+repository the storage App selects as at first setup.
 
 ## 7. Environment variables
 

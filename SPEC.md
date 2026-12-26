@@ -62,7 +62,7 @@ own hostname, `{slug}.privatecrates.dev`. The slug is chosen at sign-up and reco
 tenant's storage repository (§5), not keyed to the organisation login, so an organisation rename breaks nothing.
 
 The set of tenants is derived at start-up and kept current by webhooks (§7). There is no tenant database beyond
-which organisation holds each slug (§10.1):
+which organisation holds each slug, and which repository holds each organisation's crates (§10.1):
 - `GET /app/installations` for each App gives the organisations that have installed it; a tenant needs both, neither
   suspended;
 - the storage App is installed on selected repositories, exactly one in the organisation, which is therefore the
@@ -77,9 +77,10 @@ them, no other organisation is served under them, and it may name one again. A h
 it has had neither App installed for 6 years; once it has stopped using PrivateCrates, a holder may ask support to free
 its names sooner (`docs/deploy.md` §6.4).
 An organisation whose storage repository GitHub can't read for a moment keeps serving what it last served; one whose
-`privatecrates.toml` is missing or invalid, or whose storage App covers other than one selected repository, is not
-served until it fixes that, and its name stays held for it meanwhile. The verifier (§10.3), when the admin runs it,
-reports a `privatecrates.toml` that would stop the registry being served.
+`privatecrates.toml` is missing or invalid, whose storage App covers other than one selected repository, or whose
+storage App selects another repository than the one holding its crates (§5), is not served until it fixes that, and
+its name stays held for it meanwhile. The verifier (§10.3), when the admin runs it, reports a `privatecrates.toml`
+that would stop the registry being served.
 
 ### 2.2 Pricing and billing
 
@@ -491,6 +492,13 @@ Only its admins should be able to write to it as well: an index file changed by 
 back to an earlier version, is not served, and its crate can't be published or yanked until an admin restores the file
 as the registry last wrote it (§10.3).
 
+The storage repository can change while it holds no crates: an admin selects another repository for the storage App,
+and the set-up checklist checks it as at first setup. Once it holds crates it is fixed, by its GitHub repository ID
+(§10.1), as builds check each crate's index history there (§10.3) and crates copied elsewhere would lose it. Renaming
+the repository keeps serving, under its new name. Moving the storage App off it stops the registry being served,
+its name held, until the App is put back; the checklist names the repository to put it back on. Support may delete the
+record on an admin's request (`docs/deploy.md` §6.4), which lets the storage repository change again.
+
 ```
 crates-store/
   privatecrates.toml              # tenant settings
@@ -846,6 +854,7 @@ write to each tenant's storage repository, through the storage App.
 | `terms_acceptances` | who accepted which version of the terms for which GitHub organisation, and when | yes: the GitHub IDs and logins of the admin who accepted the terms and of the account they accepted for | for as long as the organisation uses PrivateCrates, then for 6 years, as evidence of the agreement | it is our evidence of the acceptance, and the customer can delete their repository |
 | `provenance_verdicts` | a SHA-256 fingerprint of each version whose provenance was verified, so it is checked once per version | no: the fingerprint names no crate | for as long as the service runs; a fingerprint names no crate and no person | a verdict found in a repository we write to would vouch for nothing |
 | `index_heads` | for each index file, keyed by a SHA-256 fingerprint of the storage repository ID and its path: the git blob sha the registry last committed there, or that its App's history vouched for or refused; the blob sha of a commit the registry started there and has not yet recorded; and the GitHub ID of the organisation owning the repository | yes: the GitHub ID of the account owning the storage repository (a person's own ID for a personal account); the fingerprint names no crate | until 6 years after the organisation stops using PrivateCrates, or on its deletion request; names no crate | a record of what the registry wrote, kept where anyone who writes to the repository can change it, would vouch for nothing |
+| `storage_repositories` | which repository holds each organisation's crates: its GitHub repository ID, the name it was last seen under, and when that was recorded, so the registry is never served from another repository | yes: the GitHub ID of the account owning the storage repository, and the repository's name, which holds that account's login (a person's own for a personal account) | until 6 years after the organisation stops using PrivateCrates, or on its deletion request | the repository an organisation's storage App selects is what it asks for; once that repository holds crates, serving from another would drop every crate |
 | `slug_holders` | which GitHub organisation holds each registry name, since when, and when it stopped using PrivateCrates | yes: the GitHub ID of the account holding a registry name (a person's own ID for a personal account) | for as long as the organisation holds its names, then for 6 years after it stops using PrivateCrates, when its records are deleted and every name it held is free | the settings in a repository are what its organisation asks for; which organisation has a name can't depend on what another organisation's repository says |
 
 This table is the single statement of what the service stores durably. `website/src/lib/durable-records.json`

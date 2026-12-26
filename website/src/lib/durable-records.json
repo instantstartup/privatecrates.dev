@@ -30,6 +30,16 @@
 		"onDeletionRequest": "Nothing is kept: the rows go with the records of the registry names the account holds, deleted on its request once it has stopped using PrivateCrates."
 	},
 	{
+		"table": "storage_repositories",
+		"what": "which repository holds each organisation’s crates, by its GitHub repository ID, so the registry is never served from another",
+		"short": "which repository holds each organisation’s crates",
+		"title": "Storage repositories",
+		"detail": "Once your storage repository holds a crate, we record its GitHub repository ID, its name, and when we recorded it. Builds check each crate’s history there, so the registry is not served from any other repository: if the storage App is moved to another, the registry stops being served until it is put back. A rename keeps the ID, so the registry follows it. The row is deleted with the records of the registry names your organisation holds.",
+		"personal": "the GitHub ID of the account owning the storage repository, and the repository’s name, which holds that account’s login (a person’s own for a personal account)",
+		"kept": "until 6 years after the organisation stops using PrivateCrates, or on its deletion request",
+		"onDeletionRequest": "Nothing is kept: the row goes with the records of the registry names the account holds, deleted on its request once it has stopped using PrivateCrates. While it still uses PrivateCrates, an admin may ask us to delete it to change the storage repository."
+	},
+	{
 		"table": "slug_holders",
 		"what": "which organisation holds each registry name, since when, and when it stopped using PrivateCrates",
 		"short": "which organisation holds each registry name",
