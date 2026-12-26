@@ -22,7 +22,8 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use tokio::{
-    net::{TcpListener, TcpStream},
+    io::{AsyncRead, AsyncWrite},
+    net::TcpListener,
     sync::{OwnedSemaphorePermit, Semaphore, watch},
 };
 use tower::{ServiceExt, service_fn};
@@ -59,17 +60,7 @@ impl Limits {
 /// Serves `app` on every connection `listener` accepts, for as long as the program runs.
 pub async fn serve(listener: TcpListener, app: Router, limits: Limits) -> Infallible {
     let permits = Arc::new(Semaphore::new(limits.max_connections));
-    let mut builder = Builder::new(TokioExecutor::new());
-    builder
-        .http1()
-        .timer(TokioTimer::new())
-        .header_read_timeout(limits.header_read_timeout);
-    builder
-        .http2()
-        .timer(TokioTimer::new())
-        .keep_alive_interval(HTTP2_KEEP_ALIVE)
-        .keep_alive_timeout(HTTP2_KEEP_ALIVE);
-    let builder = Arc::new(builder);
+    let builder = Arc::new(connection_builder(limits));
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
@@ -88,9 +79,12 @@ pub async fn serve(listener: TcpListener, app: Router, limits: Limits) -> Infall
             log::warn!(max_connections = limits.max_connections; "connection refused: at the connection cap");
             continue;
         };
+        if let Err(e) = stream.set_nodelay(true) {
+            log::debug!(error:% = LogChain(&e); "setting TCP_NODELAY failed");
+        }
         tokio::spawn(serve_connection(
             builder.clone(),
-            stream,
+            TokioIo::new(stream),
             app.clone(),
             limits,
             permit,
@@ -98,20 +92,33 @@ pub async fn serve(listener: TcpListener, app: Router, limits: Limits) -> Infall
     }
 }
 
+fn connection_builder(limits: Limits) -> Builder<TokioExecutor> {
+    let mut builder = Builder::new(TokioExecutor::new());
+    builder
+        .http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(limits.header_read_timeout);
+    builder
+        .http2()
+        .timer(TokioTimer::new())
+        .keep_alive_interval(HTTP2_KEEP_ALIVE)
+        .keep_alive_timeout(HTTP2_KEEP_ALIVE);
+    builder
+}
+
 /// Serves one connection; its permit is released when the connection ends. Once it has had no request in flight for
 /// its header-read timeout, which also covers what no hyper timer does (telling HTTP/1 from HTTP/2, and HTTP/2's
 /// preface and settings), it is shut down gracefully: hyper sends what it still holds of the last response, and an
 /// HTTP/2 client is told with a GOAWAY. A client that doesn't take that within the same timeout again is cut off.
-async fn serve_connection(
+async fn serve_connection<I>(
     builder: Arc<Builder<TokioExecutor>>,
-    stream: TcpStream,
+    io: TokioIo<I>,
     app: Router,
     limits: Limits,
     _permit: OwnedSemaphorePermit,
-) {
-    if let Err(e) = stream.set_nodelay(true) {
-        log::debug!(error:% = LogChain(&e); "setting TCP_NODELAY failed");
-    }
+) where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let requests = Arc::new(watch::Sender::new(0));
     let service = service_fn({
         let requests = requests.clone();
@@ -127,8 +134,7 @@ async fn serve_connection(
             }
         }
     });
-    let connection = builder
-        .serve_connection_with_upgrades(TokioIo::new(stream), TowerToHyperService::new(service));
+    let connection = builder.serve_connection_with_upgrades(io, TowerToHyperService::new(service));
     tokio::pin!(connection);
     let result = tokio::select! {
         biased;
@@ -224,7 +230,11 @@ mod tests {
     use std::net::SocketAddr;
 
     use axum::routing::get;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
+        net::TcpStream,
+        task::JoinHandle,
+    };
 
     use super::*;
 
@@ -249,6 +259,28 @@ mod tests {
     async fn start(limits: Limits) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, app(), limits));
+        addr
+    }
+
+    /// One connection, served as `serve` serves each, over an in-memory pipe: its client's end, and the server's
+    /// task. A write on the pipe wakes the server at once, where loopback TCP can leave bytes in flight while every
+    /// task waits, and the paused clock then moves on to the next timer, such as the idle limit.
+    fn serve_in_memory(limits: Limits) -> (DuplexStream, JoinHandle<()>) {
+        let (client, server) = tokio::io::duplex(64 << 10);
+        let permit = Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
+        let builder = Arc::new(connection_builder(limits));
+        let served = tokio::spawn(serve_connection(
+            builder,
+            TokioIo::new(server),
+            app(),
+            limits,
+            permit,
+        ));
+        (client, served)
+    }
+
+    fn app() -> Router {
         let stream = || async {
             Body::from_stream(futures_util::stream::unfold(0, |step| async move {
                 match step {
@@ -264,16 +296,14 @@ mod tests {
         let mut large = vec![b'x'; LARGE];
         large.extend_from_slice(b"end");
         let large = Bytes::from(large);
-        let app = Router::new()
+        Router::new()
             .route("/", get(|| async { "ok" }))
             .route("/stream", get(stream))
-            .route("/large", get(move || async move { large }));
-        tokio::spawn(serve(listener, app, limits));
-        addr
+            .route("/large", get(move || async move { large }))
     }
 
     /// What the server sends until it has sent `end`, without waiting for the connection to close.
-    async fn read_until(stream: &mut TcpStream, end: &[u8]) -> Vec<u8> {
+    async fn read_until(stream: &mut (impl AsyncRead + Unpin), end: &[u8]) -> Vec<u8> {
         let mut answer = Vec::new();
         while !answer.windows(end.len()).any(|w| w == end) {
             let mut chunk = [0; 1024];
@@ -293,7 +323,10 @@ mod tests {
 
     /// Everything the server sends until it closes the connection, which it must do `within` that much of the paused
     /// clock.
-    async fn read_to_close(stream: &mut TcpStream, within: Duration) -> io::Result<Vec<u8>> {
+    async fn read_to_close(
+        stream: &mut (impl AsyncRead + Unpin),
+        within: Duration,
+    ) -> io::Result<Vec<u8>> {
         let mut answer = Vec::new();
         tokio::time::timeout(within, stream.read_to_end(&mut answer))
             .await
@@ -308,7 +341,7 @@ mod tests {
     }
 
     /// The connection is closed with no HTTP response; an HTTP/2 server's own settings frame may come first.
-    async fn assert_closed_unanswered(stream: &mut TcpStream, within: Duration) {
+    async fn assert_closed_unanswered(stream: &mut (impl AsyncRead + Unpin), within: Duration) {
         match read_to_close(stream, within).await {
             Ok(answer) => assert!(
                 !answer.starts_with(b"HTTP/"),
@@ -367,9 +400,8 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_idle_keep_alive_connection_is_closed_and_frees_its_place() {
-        let addr = start(limits(1)).await;
-        let mut kept = TcpStream::connect(addr).await.unwrap();
+    async fn an_idle_keep_alive_connection_is_closed() {
+        let (mut kept, served) = serve_in_memory(limits(1));
         // Each request starts the idle time again: requests just under the limit apart keep the connection open.
         for _ in 0..3 {
             kept.write_all(KEEP_ALIVE_REQUEST).await.unwrap();
@@ -378,51 +410,42 @@ mod tests {
         }
         tokio::time::advance(Duration::from_secs(2)).await;
         assert_closed_unanswered(&mut kept, PROMPTLY).await;
-
-        let mut next = TcpStream::connect(addr).await.unwrap();
-        next.write_all(REQUEST).await.unwrap();
-        assert_answered_ok(&mut next).await;
+        tokio::time::timeout(PROMPTLY, served)
+            .await
+            .expect("the server kept serving the connection")
+            .unwrap();
     }
 
     /// HTTP/2 needs this test of its own: hyper has no timer for an HTTP/2 connection with no stream open, so only
     /// the idle limit closes it, where an idle HTTP/1 connection is also closed by hyper's header timer.
     #[tokio::test(start_paused = true)]
-    async fn an_idle_http2_connection_is_closed_and_frees_its_place() {
-        let addr = start(limits(1)).await;
-        let io = TokioIo::new(TcpStream::connect(addr).await.unwrap());
+    async fn an_idle_http2_connection_is_closed() {
+        let (client, served) = serve_in_memory(limits(1));
         let (mut sender, connection) =
-            hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(client))
                 .await
                 .unwrap();
-        let mut connection = tokio::spawn(connection);
-        let started = tokio::time::Instant::now();
-        // Requests half the limit apart, over twice the limit: each one starts the idle time again. The paused clock
-        // can also move on by itself while every task waits, so the gap leaves room for that.
-        for i in 0..4 {
-            if let Err(e) = sender.ready().await {
-                let at = started.elapsed();
-                let ended = tokio::time::timeout(Duration::from_secs(1), &mut connection).await;
-                panic!(
-                    "request {i} at {at:?}: the client connection closed ({e:?}); it ended with {ended:?}"
-                );
-            }
+        let connection = tokio::spawn(connection);
+        // Each request starts the idle time again: requests just under the limit apart keep the connection open.
+        for _ in 0..3 {
+            sender.ready().await.unwrap();
             let request = Request::get("http://x/").body(Body::empty()).unwrap();
             let response = sender.send_request(request).await.unwrap();
             assert_eq!(response.status(), 200);
             let body = axum::body::to_bytes(Body::new(response.into_body()), usize::MAX);
             assert_eq!(body.await.unwrap(), "ok");
-            tokio::time::advance(Duration::from_secs(5)).await;
+            tokio::time::advance(Duration::from_secs(9)).await;
         }
-        tokio::time::advance(Duration::from_secs(6)).await;
-        tokio::time::timeout(Duration::from_secs(1), connection)
+        tokio::time::advance(Duration::from_secs(2)).await;
+        tokio::time::timeout(PROMPTLY, connection)
             .await
             .expect("the server kept the connection open")
             .unwrap()
             .unwrap();
-
-        let mut next = TcpStream::connect(addr).await.unwrap();
-        next.write_all(REQUEST).await.unwrap();
-        assert_answered_ok(&mut next).await;
+        tokio::time::timeout(PROMPTLY, served)
+            .await
+            .expect("the server kept serving the connection")
+            .unwrap();
     }
 
     #[tokio::test(start_paused = true)]
