@@ -29,11 +29,10 @@ use tower::{ServiceExt, service_fn};
 
 use crate::{log_chain::LogChain, request_limits::MAX_CONCURRENT_REQUESTS};
 
-/// The longest a client may take to send a request's headers, and a new connection its first request's; the
-/// connection is closed past it.
+/// The longest a client may take to send a request's headers, and the longest a connection may stay open with no
+/// request in flight; the connection is closed past it. hyper's HTTP/1 header timer already runs from the end of one
+/// response to the next request's headers, so one limit covers both.
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
-/// The longest a connection may stay open with no request in flight after its first; it is closed past it.
-pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Connections open at once; past this, a new connection is closed as soon as it is accepted, without being read.
 pub const MAX_CONNECTIONS: usize = 4096;
 // Every request the server lets in at once may come on a connection of its own, with as many again left idle.
@@ -47,14 +46,12 @@ const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub header_read_timeout: Duration,
-    pub idle_timeout: Duration,
     pub max_connections: usize,
 }
 
 impl Limits {
     pub const DEFAULT: Limits = Limits {
         header_read_timeout: HEADER_READ_TIMEOUT,
-        idle_timeout: IDLE_TIMEOUT,
         max_connections: MAX_CONNECTIONS,
     };
 }
@@ -102,8 +99,8 @@ pub async fn serve(listener: TcpListener, app: Router, limits: Limits) -> Infall
 }
 
 /// Serves one connection; its permit is released when the connection ends. The connection is closed once it has had
-/// no request in flight for [`idle`]'s limit, which also covers what no hyper timer does: telling HTTP/1 from HTTP/2,
-/// and HTTP/2's preface and settings.
+/// no request in flight for its header-read timeout, which also covers what no hyper timer does: telling HTTP/1 from
+/// HTTP/2, and HTTP/2's preface and settings.
 async fn serve_connection(
     builder: Arc<Builder<TokioExecutor>>,
     stream: TcpStream,
@@ -136,7 +133,7 @@ async fn serve_connection(
         result = connection => if let Err(e) = result {
             log::debug!(error:% = LogChain(&*e); "a connection ended with an error");
         },
-        () = idle(&activity, limits) => log::debug!("a connection was idle too long; closing it"),
+        () = idle(&activity, limits.header_read_timeout) => log::debug!("a connection was idle too long; closing it"),
     }
 }
 
@@ -149,13 +146,11 @@ struct Activity {
     started: u64,
 }
 
-/// Ends once the connection has had no request in flight for its limit: `limits.header_read_timeout` before its first
-/// request, `limits.idle_timeout` after.
-async fn idle(activity: &watch::Sender<Activity>, limits: Limits) {
+/// Ends once the connection has had no request in flight for `limit`.
+async fn idle(activity: &watch::Sender<Activity>, limit: Duration) {
     // `serve_connection` holds the sender for as long as this runs, so the receiver's waits can't fail.
     const HELD: &str = "serve_connection holds the sender";
     let mut watching = activity.subscribe();
-    let mut limit = limits.header_read_timeout;
     loop {
         let started = watching
             .wait_for(|a| a.in_flight == 0)
@@ -166,7 +161,6 @@ async fn idle(activity: &watch::Sender<Activity>, limits: Limits) {
         if tokio::time::timeout(limit, woken).await.is_err() {
             return;
         }
-        limit = limits.idle_timeout;
     }
 }
 
@@ -245,7 +239,6 @@ mod tests {
     fn limits(max_connections: usize) -> Limits {
         Limits {
             header_read_timeout: Duration::from_secs(10),
-            idle_timeout: Duration::from_secs(60),
             max_connections,
         }
     }
@@ -361,14 +354,14 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_keep_alive_connection_idle_past_its_limit_is_closed_and_frees_its_place() {
+    async fn an_idle_keep_alive_connection_is_closed_and_frees_its_place() {
         let addr = start(limits(1)).await;
         let mut kept = TcpStream::connect(addr).await.unwrap();
         // Each request starts the idle time again: requests just under the limit apart keep the connection open.
         for _ in 0..3 {
             kept.write_all(KEEP_ALIVE_REQUEST).await.unwrap();
             read_until(&mut kept, b"\r\n\r\nok").await;
-            tokio::time::advance(Duration::from_secs(59)).await;
+            tokio::time::advance(Duration::from_secs(9)).await;
         }
         tokio::time::advance(Duration::from_secs(2)).await;
         assert_closed_unanswered(&mut kept).await;
@@ -388,8 +381,8 @@ mod tests {
             .unwrap();
         read_until(&mut stream, b"first\r\n").await;
 
-        tokio::time::advance(Duration::from_secs(61)).await;
-        tokio::time::advance(STREAM_PAUSE - Duration::from_secs(61)).await;
+        tokio::time::advance(Duration::from_secs(11)).await;
+        tokio::time::advance(STREAM_PAUSE - Duration::from_secs(11)).await;
         let rest = read_to_close(&mut stream).await.unwrap();
         assert!(
             rest.ends_with(b"last\r\n0\r\n\r\n"),
