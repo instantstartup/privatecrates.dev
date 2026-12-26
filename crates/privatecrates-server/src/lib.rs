@@ -30,6 +30,7 @@ mod request_limits;
 mod request_share;
 pub mod routes;
 pub mod search;
+pub mod serve;
 pub mod session;
 pub mod sign_in_check;
 pub mod status;
