@@ -14,8 +14,13 @@ use privatecrates_common::{
 };
 use semver::VersionReq;
 
-/// Upper bound on the decompressed size we are willing to read, against decompression bombs.
+/// The most any `.crate` may unpack to, however large its upload.
 const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
+/// The most a small `.crate` may unpack to: reading this much takes milliseconds.
+const MIN_UNPACKED: u64 = 16 * 1024 * 1024;
+/// What the decompressor reads past the bound: the tar stream's end blocks, long-name and pax entries, which the
+/// entries' running total does not see. An archive whose declared sizes understate its data is cut there.
+const HEADER_ROOM: u64 = 1024 * 1024;
 const MAX_MANIFEST: u64 = 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Error, Diagnostic)]
@@ -29,6 +34,11 @@ pub enum CrateFileError {
     #[error("the .crate file holds `{path}`, a {kind}; a .crate holds only files and directories")]
     #[diagnostic(code(crate_file::entry_kind))]
     EntryKind { path: String, kind: String },
+    #[error(
+        "the .crate file unpacks to more than {bound} bytes (100 times its compressed size, at least 16 MiB and at most 512 MiB); a .crate this compressible is refused"
+    )]
+    #[diagnostic(code(crate_file::too_large))]
+    TooLarge { bound: u64 },
     #[error("the .crate file has no {path}")]
     #[diagnostic(code(crate_file::no_manifest))]
     NoManifest { path: String },
@@ -136,6 +146,14 @@ impl Manifest {
     }
 }
 
+/// The most a `.crate` of `upload_len` bytes may unpack to. Source code rarely compresses more than 20:1, so 100
+/// times leaves a wide margin, and decompression per publish stays in proportion to what was uploaded.
+fn unpacked_bound(upload_len: usize) -> u64 {
+    (upload_len as u64)
+        .saturating_mul(100)
+        .clamp(MIN_UNPACKED, MAX_UNPACKED)
+}
+
 /// How a `.crate` names an entry it may not hold.
 fn kind_name(kind: tar::EntryType) -> &'static str {
     match kind {
@@ -159,7 +177,9 @@ fn read(
     let manifest_path = format!("{prefix}Cargo.toml");
     let vcs_path = format!("{prefix}.cargo_vcs_info.json");
     let mut vcs = None;
-    let decoder = GzDecoder::new(bytes).take(MAX_UNPACKED);
+    let bound = unpacked_bound(bytes.len());
+    let mut unpacked: u64 = 0;
+    let decoder = GzDecoder::new(bytes).take(bound + HEADER_ROOM);
     let mut archive = tar::Archive::new(decoder);
     let mut manifest = None;
     let entries = archive.entries().map_err(|e| CrateFileError::Archive {
@@ -187,6 +207,12 @@ fn read(
             path.starts_with(&prefix) && !path.split('/').any(|part| part == ".." || part == ".");
         if !safe {
             return Err(CrateFileError::OutsidePrefix { path, prefix });
+        }
+        // Counted from the header, before any of the entry's data is read. The 1024 covers the header block and the
+        // data's padding, so that many small files count for the tar they take.
+        unpacked = unpacked.saturating_add(entry.size()).saturating_add(1024);
+        if unpacked > bound {
+            return Err(CrateFileError::TooLarge { bound });
         }
         if path == manifest_path {
             let mut text = String::new();
@@ -828,6 +854,43 @@ mod tests {
                 MANIFEST,
             ),
             (&long, tar::EntryType::Regular, ""),
+        ]);
+        assert_eq!(check(&bytes, &named("story_engine", "0.2.0"), OWN), Ok(()));
+    }
+
+    #[test]
+    fn unpacked_bound_scales_with_the_upload() {
+        const MIB: u64 = 1024 * 1024;
+        for (upload, bound) in [
+            (0, 16 * MIB),
+            (100 * 1024, 16 * MIB),
+            (1 << 20, 100 * MIB),
+            (20 << 20, 512 * MIB),
+        ] {
+            assert_eq!(unpacked_bound(upload), bound, "{upload}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_crate_that_unpacks_past_its_bound() {
+        let zeros = "\0".repeat(17 << 20);
+        let bytes = build(&[
+            ("story_engine-0.2.0/Cargo.toml", MANIFEST),
+            ("story_engine-0.2.0/src/lib.rs", &zeros),
+        ]);
+        assert!(bytes.len() < 100 * 1024, "{}", bytes.len());
+        assert!(matches!(
+            check(&bytes, &named("story_engine", "0.2.0"), OWN),
+            Err(CrateFileError::TooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn accepts_a_crate_at_its_bound() {
+        let zeros = "\0".repeat(15 << 20);
+        let bytes = build(&[
+            ("story_engine-0.2.0/Cargo.toml", MANIFEST),
+            ("story_engine-0.2.0/src/lib.rs", &zeros),
         ]);
         assert_eq!(check(&bytes, &named("story_engine", "0.2.0"), OWN), Ok(()));
     }
