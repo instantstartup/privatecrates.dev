@@ -137,6 +137,12 @@ cargo yank --registry acme --version 0.2.0 --undo story_engine`;
 		<code>refs/tags/*</code>. An entry ending in <code>*</code> matches every ref that starts with what comes before
 		it.
 	</li>
+	<li>
+		<code>publish_bots</code> lists GitHub App bots, such as <code>release-please[bot]</code>, whose workflow runs may
+		publish. Write each as <code>{'{'} login = "…", id = … {'}'}</code>, with the id from
+		<code>gh api users/&lt;login&gt; --jq .id</code>. <code>github-actions[bot]</code> cannot be listed, as it acts for
+		every workflow.
+	</li>
 </ul>
 
 <h2 id="laptop">Publishing from a developer’s machine</h2>

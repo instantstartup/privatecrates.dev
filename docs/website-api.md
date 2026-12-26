@@ -438,8 +438,9 @@ for the docs' error reference page. Among the publish refusals (SPEC §6.4):
   `release` or `workflow_dispatch`; the detail names the event and why others (`pull_request_target`,
   `issue_comment`, `workflow_run`, `schedule`, …) are refused.
 - `publish::actor_cannot_release` (403): the account that started the workflow run does not have Write access to the
-  owning repository (permission to create releases), or is a bot not listed in the crate's `publish_bots`; the detail
-  names the actor and repository, and the extension `repository` carries the repository.
+  owning repository (permission to create releases), or is a bot whose id is not in the crate's `publish_bots`, or
+  is `github-actions[bot]`, which `publish_bots` cannot allow; the detail names the actor and repository, and for an
+  unlisted bot the entry to add. The extension `repository` carries the repository.
 
 ### `POST /webhooks/stripe`
 Stripe webhooks, verified with `Stripe-Signature` and `STRIPE_WEBHOOK_SECRET`: `checkout.session.completed`,

@@ -324,7 +324,7 @@ above tells a developer who tries it from their machine what to do.
 owning repository, meaning GitHub's Write, Maintain or Admin role (a custom role counts as the role it is based on),
 may publish the crate. Triage and Read are not enough. A workflow run must also have been triggered by an event only
 such people can cause: `push`, `release` or `workflow_dispatch`. Bots, which cannot hold a role, may publish only
-when listed in `publish_bots` in the crate's owners file (§5, §6.4).
+when listed by id in `publish_bots` in the crate's owners file (§5, §6.4).
 
 Yanking and unyanking (`cargo yank`) are allowed to anyone with push access, from a machine or CI, without
 provenance: yanking a bad version must be quick, it does not change any bytes, and it can be undone.
@@ -514,7 +514,7 @@ publish_workflows = ["release.yml"]              # trusted publishing: allowed w
 publish_environment = "crates"                   # optional: require this GitHub environment (e.g. with reviewers)
 publish_refs = ["refs/tags/*"]                   # optional: git refs whose workflow runs may publish
 allow_manual_publish = false                     # default; true allows `cargo publish` from machines, without provenance
-publish_bots = ["release-please[bot]"]           # optional: bots whose workflow runs may publish (§6.4)
+publish_bots = [{ login = "release-please[bot]", id = 123456 }]   # optional: bots whose runs may publish, by id (§6.4)
 ```
 
 `publish_environment` lets a customer require GitHub's environment protection rules, such as a required reviewer,
@@ -641,8 +641,11 @@ audience, `{base_url}/publish/{name}/{version}/{sha256}`, must match the request
   changes that installation's permissions or the actor's (§7). A refusal is `publish::actor_cannot_release`, naming
   the actor and the repository;
 - a bot (a login ending in `[bot]`, such as `release-please[bot]`) cannot hold a repository role, so it may publish
-  only when listed in the owners file's `publish_bots`; the trigger rule still applies. A crate's first publish
-  has no owners file yet, so it must be started by a person.
+  only when its account id (the token's `actor_id`) is listed in the owners file's `publish_bots` as
+  `{ login, id }`; the login is for people reading the file, and is not compared. The id is found with
+  `gh api users/<login> --jq .id`. An entry with a login alone makes the owners file invalid. `github-actions[bot]`
+  acts for every workflow of every repository, so it is refused even when listed. The trigger rule still applies.
+  A crate's first publish has no owners file yet, so it must be started by a person.
 
 The commit and release notes of a trusted publish name the actor, workflow, run, trigger and ref ("Published by
 alice via workflow … (run 42, attempt 1), triggered by push on refs/tags/v1"), for the audit trail. The verifier
