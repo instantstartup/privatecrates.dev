@@ -216,12 +216,23 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # gh uploads the assets to a draft and then publishes it, which also works with immutable releases.
-          # --notes is combined with the generated notes.
+          # --notes-file is combined with the generated notes.
+          cat > notes.md <<EOF
+          Binaries of cargo-credential-privatecrates, cargo-privatecrates and privatecrates-verify, one archive per binary and target, named \`<binary>-<target>.tgz\` (\`.zip\` on Windows) and listed below.
+
+          Check an archive before you unpack it, on any system with the GitHub CLI:
+
+          \`gh attestation verify <file> --repo $GH_REPO --signer-workflow $GH_REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG\`
+
+          It checks the file's SHA-256 digest against its signed provenance and fails unless the file was built by this repository's release workflow from tag $TAG. SHA256SUMS lists the same digests, for \`sha256sum --check --ignore-missing SHA256SUMS\` or \`shasum -a 256 --check --ignore-missing SHA256SUMS\` where those exist.
+
+          To build from source on crates.io instead: \`cargo install <crate> --locked\`.
+          EOF
           gh release create "$TAG" dist/* \
             --verify-tag \
             --title "$TAG" \
             --generate-notes \
-            --notes "Binaries of cargo-credential-privatecrates, cargo-privatecrates and privatecrates-verify (install with \`cargo binstall\`). Verify any archive or binary with: \`gh attestation verify <file> --repo $GH_REPO\`"
+            --notes-file notes.md
 
   publish:
     name: Publish to crates.io
