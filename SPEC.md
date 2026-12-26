@@ -856,7 +856,8 @@ Threats this design has to survive, and how:
   hours is checked again outside the limit, so its user is served while new tokens wait. Requests in flight are
   limited for the server as a whole, and each organisation's registry, and the webhooks, have their own share of
   that limit, so one registry's traffic leaves the others served; a request past either is answered 503 with
-  `Retry-After`.
+  `Retry-After`. A connection's request headers must arrive within 10 seconds, or the connection is closed, and the
+  server holds at most 4,096 connections open, closing any past that as soon as it is accepted.
 
 ### 10.3 Integrity and provenance
 
