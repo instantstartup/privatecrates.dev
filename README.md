@@ -19,7 +19,7 @@ with GitHub's device flow through a Cargo credential provider; CI needs no store
 | [`crates/privatecrates-verify`](crates/privatecrates-verify) | Verifier customers run against their storage repository | MIT OR Apache-2.0 |
 | [`crates/privatecrates-auth`](crates/privatecrates-auth) | Device-flow sign-in and the token store, shared by the provider and `cargo privatecrates` | MIT OR Apache-2.0 |
 | [`crates/privatecrates-common`](crates/privatecrates-common) | Types and rules shared by the above | MIT OR Apache-2.0 |
-| [`crates/privatecrates-crate-file`](crates/privatecrates-crate-file) | Checks that an uploaded `.crate` is what its publish metadata says, for the server (not published) | MIT OR Apache-2.0 |
+| [`crates/privatecrates-crate-file`](crates/privatecrates-crate-file) | Checks that an uploaded `.crate` is what its publish metadata says, for the server (not published) | BUSL-1.1 |
 | [`crates/privatecrates-testkit`](crates/privatecrates-testkit) | Fake GitHub and fixtures for the tests (not published) | MIT OR Apache-2.0 |
 | [`website/`](website) | SvelteKit static site, served by the server on the apex host | BUSL-1.1 |
 | [`status/`](status) | Status page: a Cloudflare Worker that probes the service from outside it | BUSL-1.1 |
@@ -77,8 +77,8 @@ GitHub Apps and Stripe, is in [`docs/deploy.md`](docs/deploy.md).
 
 ## Licences
 
-- The server (`crates/privatecrates-server`), the website and the status page are source-available under the
-  [Business Source License 1.1](LICENSE-BSL): you may read, modify and self-host it to run a private registry for
+- The server (`crates/privatecrates-server`) and its .crate checks (`crates/privatecrates-crate-file`), the website
+  and the status page are source-available under the [Business Source License 1.1](LICENSE-BSL): you may read, modify and self-host it to run a private registry for
   your own organisation(s), but not offer it as a hosted registry service to third parties. Each version becomes
   available under the Apache License 2.0 four years after its first public release.
 - Everything else, including the credential provider and the verifier that run on customers' machines and CI, is
