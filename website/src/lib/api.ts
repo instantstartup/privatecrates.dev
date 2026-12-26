@@ -119,6 +119,29 @@ export interface Onboarding {
 	suggested_slug?: string;
 	/** Once the registry exists: the recommended verifier workflow, and where an admin adds it. */
 	verifier?: Verifier | null;
+	/** What each App's installation can reach, for admins; `null` for members. */
+	installations?: Installations | null;
+}
+
+/** Why the storage App's installation is not the storage repository alone. */
+export type StorageFlag = 'all_repositories' | 'no_repository' | 'several_repositories' | 'code_repository';
+
+export interface AppInstallation {
+	selection: 'all' | 'selected';
+	/** The first 100 selected repositories, owner/name; empty on all repositories. */
+	repositories: string[];
+	/** How many repositories it can reach in all. */
+	total: number;
+	/** GitHub's page for changing the installation. */
+	configure_url: string;
+	/** Always `null` for the reader App. */
+	flag: StorageFlag | null;
+}
+
+/** Each App's installation, `null` where it is not installed. */
+export interface Installations {
+	reader: AppInstallation | null;
+	storage: AppInstallation | null;
 }
 
 export interface Verifier {
