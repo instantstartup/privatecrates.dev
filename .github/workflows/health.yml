@@ -1,8 +1,8 @@
 name: Health
 
-# Asks each environment's /healthz from GitHub's runners every 15 minutes, at odd minutes because GitHub delays or
-# drops scheduled runs at busy ones. Schedules run from the default branch, dev. A failed scheduled run e-mails the
-# account that last changed the cron line below.
+# Asks each environment's /healthz from GitHub's runners every 15 minutes, at minutes 7, 22, 37 and 52, off the
+# quarter-hours where GitHub delays or drops scheduled runs. Schedules run from the default branch, dev. A failed
+# scheduled run e-mails the account that last changed the cron line below.
 on:
   schedule:
     - cron: "7,22,37,52 * * * *"
