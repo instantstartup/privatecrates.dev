@@ -418,6 +418,17 @@ pub struct InstallationRepos {
     pub repos: Vec<Repo>,
 }
 
+/// One page of an installation's repositories: how they were chosen, how many there are in all, and this page's.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct InstallationReposPage {
+    #[serde(rename = "repository_selection")]
+    pub(crate) selection: RepositorySelection,
+    #[serde(rename = "total_count")]
+    pub(crate) total: usize,
+    #[serde(rename = "repositories")]
+    pub(crate) repos: Vec<Repo>,
+}
+
 /// How an installation's repositories were chosen on GitHub: all of the account's, those created later included, or
 /// those its admin selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -921,30 +932,33 @@ impl GitHub {
         &self,
         token: &str,
     ) -> Result<InstallationRepos, GitHubError> {
-        #[derive(Deserialize)]
-        struct Page {
-            total_count: usize,
-            repository_selection: RepositorySelection,
-            repositories: Vec<Repo>,
-        }
         let mut repos = Vec::new();
         let mut page = 1;
         let selection = loop {
-            let batch: Page = json(
-                self.request(Method::GET, "/installation/repositories", token)
-                    .query(&[("per_page", PER_PAGE), ("page", page)])
-                    .send_via(self)
-                    .await?,
-            )
-            .await?;
-            let empty = batch.repositories.is_empty();
-            repos.extend(batch.repositories);
-            if empty || repos.len() >= batch.total_count {
-                break batch.repository_selection;
+            let batch = self.installation_repositories_page(token, page).await?;
+            let empty = batch.repos.is_empty();
+            repos.extend(batch.repos);
+            if empty || repos.len() >= batch.total {
+                break batch.selection;
             }
             page += 1;
         };
         Ok(InstallationRepos { selection, repos })
+    }
+
+    /// One page, from 1, of [`PER_PAGE`] of the repositories an installation token has access to.
+    pub(crate) async fn installation_repositories_page(
+        &self,
+        token: &str,
+        page: usize,
+    ) -> Result<InstallationReposPage, GitHubError> {
+        json(
+            self.request(Method::GET, "/installation/repositories", token)
+                .query(&[("per_page", PER_PAGE), ("page", page)])
+                .send_via(self)
+                .await?,
+        )
+        .await
     }
 
     /// The number of an organisation's members, with an installation token that may read them. Outside
