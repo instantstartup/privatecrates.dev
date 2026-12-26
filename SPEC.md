@@ -443,21 +443,24 @@ Validation, rejected with Cargo's error format `{"errors":[{"detail":"…"}]}` a
 
 Steps, in an order chosen so that a crash never leaves the index pointing at a missing or mutable file:
 1. Compute the sha256. For a bound OIDC token, it must equal the checksum in the token's audience.
-2. Create a **draft** release tagged `{name}-{version}` and upload two assets to it: `{name}-{version}.crate` and,
+2. For a crate's first publish, check again, under the crate's lock, that no crate Cargo takes for this name has an
+   owner (`publish::created_concurrently` otherwise; a retry gets the usual answer), and create `owners/{name}.toml`
+   (§6.2). A crash after it leaves an owner with no version, which the same repository's retry publishes.
+3. Create a **draft** release tagged `{name}-{version}` and upload two assets to it: `{name}-{version}.crate` and,
    for a trusted publish, `{name}-{version}.provenance.jwt` (the OIDC token, §10.3). A stale draft left by an
    earlier failed attempt, among the repository's newest 100 releases, is deleted first; an older one stays an
    untagged draft no reader sees.
-3. Check that the `digest` GitHub reports for the `.crate` asset equals the computed sha256.
-4. Publish the release. The storage repository has immutable releases enabled (§5), so from this point the tag and
+4. Check that the `digest` GitHub reports for the `.crate` asset equals the computed sha256.
+5. Publish the release. The storage repository has immutable releases enabled (§5), so from this point the tag and
    both assets can never be changed. Check that the published release reports `immutable: true`. If it does not, delete
    the release and refuse the publish with an error telling the organisation to enable immutable releases.
-5. Append the index line with the GitHub Contents API, using the file's current blob sha for optimistic concurrency.
+6. Append the index line with the GitHub Contents API, using the file's current blob sha for optimistic concurrency.
    On a sha conflict (a concurrent publish), re-read and retry up to 5 times.
-6. Update the caches and the search index, then respond
+7. Update the caches and the search index, then respond
    `200 {"warnings":{"invalid_categories":[],"invalid_badges":[],"other":[]}}`, with any warning in `other`.
 
-If a crash happens between steps 4 and 5, a retried publish finds a published release with no index line. If its
-`.crate` digest matches and, for a publish from a workflow, it holds the provenance file, it is reused and step 5
+If a crash happens between steps 5 and 6, a retried publish finds a published release with no index line. If its
+`.crate` digest matches and, for a publish from a workflow, it holds the provenance file, it is reused and step 6
 runs. If not, the version is taken for good (the release is immutable), and the publish is refused with a message to
 publish a new version.
 
