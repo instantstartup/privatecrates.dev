@@ -238,6 +238,8 @@ struct World {
     flight_clock: u64,
     /// Gates set with [`FakeGitHub::hold`]; a released one holds nothing more.
     holds: Vec<std::sync::Arc<HoldGate>>,
+    /// Whether a user token's list of an installation's repositories leaves out each one's `permissions`.
+    omit_repository_permissions: bool,
 }
 
 struct HoldGate {
@@ -601,6 +603,11 @@ impl FakeGitHub {
             .get_mut(&repo)
             .expect("known repo")
             .immutable_releases = on;
+    }
+
+    /// Makes `/user/installations/{id}/repositories` answer each repository without its `permissions`.
+    pub fn omit_repository_permissions(&self, on: bool) {
+        self.world().omit_repository_permissions = on;
     }
 
     pub fn add_crates_io_crate(&self, name: &str) {
@@ -2173,9 +2180,10 @@ async fn user_installation_repositories(
     let repos: Vec<Value> = installation_repos(&w, id)
         .iter()
         .filter_map(|r| {
-            user.repos
-                .get(&r)
-                .map(|push| repo_json(&w.repos[&r], Some((true, *push))))
+            user.repos.get(&r).map(|push| {
+                let permissions = (!w.omit_repository_permissions).then_some((true, *push));
+                repo_json(&w.repos[&r], permissions)
+            })
         })
         .collect();
     if repos.is_empty() {

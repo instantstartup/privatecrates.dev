@@ -461,8 +461,11 @@ impl Resolver<'_> {
                         login: user.login,
                         repos: repos
                             .into_iter()
-                            .map(|r| (r.id, r.permissions.is_some_and(|p| p.push || p.admin)))
-                            .collect(),
+                            .map(|r| match r.permissions {
+                                Some(p) => Ok((r.id, p.push || p.admin)),
+                                None => Err(GitHubError::PermissionsMissing),
+                            })
+                            .collect::<Result<_, _>>()?,
                     }))
                 };
                 self.check_new_token(key.0, lookup).await

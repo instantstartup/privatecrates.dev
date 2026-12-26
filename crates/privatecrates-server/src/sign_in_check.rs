@@ -99,6 +99,7 @@ fn outcome<T>(result: &Result<T, GitHubError>) -> Option<SecretState> {
             | GitHubError::Status { .. }
             | GitHubError::Http { .. }
             | GitHubError::Unexpected { .. }
+            | GitHubError::PermissionsMissing
             | GitHubError::TooLarge { .. }
             | GitHubError::Jwt { .. }
             | GitHubError::Kms { .. },
