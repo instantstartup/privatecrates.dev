@@ -107,7 +107,7 @@ manager: Railway is where they live, but it is not a backup.
 
 | Name | Generate with | Notes |
 |---|---|---|
-| `REGISTRY_TOKEN_SECRET` | `openssl rand -base64 48` | Signs read-only registry tokens (`pcr_…`). At least 32 bytes. Rotating it invalidates every outstanding `pcr_` token (CI re-exchanges within the hour). |
+| `REGISTRY_TOKEN_SECRET` | `openssl rand -base64 48` | Signs read-only registry tokens (`pcr_…`). At least 32 bytes. Rotating it invalidates every outstanding `pcr_` token (CI re-exchanges within the hour). Each environment has its own value; never copy one environment's to another. |
 | `SESSION_SECRET` | `openssl rand -base64 48` | Encrypts the `__Host-pc_session` cookie (AES-256-GCM): for local development, or in a deployment until `SESSION_KEY_WRAPPED` (§7) holds the key instead. Rotating it signs everyone out. |
 | `WEBHOOK_SECRET` | `openssl rand -hex 32` | Verifies GitHub webhook deliveries. It takes one or more values separated by commas (no value may contain a comma) and accepts a delivery signed with any of them. Set **both** Apps of an environment to the same value (§4.3); §12 says how to rotate it using two values. |
 
