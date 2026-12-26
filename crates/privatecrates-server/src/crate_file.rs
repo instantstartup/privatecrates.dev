@@ -77,14 +77,15 @@ pub fn vcs(bytes: &[u8], name: &str, version: &str) -> Result<Vcs, CrateFileErro
 
 /// Reads the description and keywords of a `.crate`, checking it as [`check`] does.
 pub fn metadata(bytes: &[u8], name: &str, version: &str) -> Result<Metadata, CrateFileError> {
-    let (package, _) = read(bytes, name, version)?;
+    let (manifest, _) = read(bytes, name, version)?;
+    let package = manifest.get("package").and_then(toml::Value::as_table);
     Ok(Metadata {
         description: package
-            .get("description")
+            .and_then(|p| p.get("description"))
             .and_then(|v| v.as_str())
             .map(str::to_owned),
         keywords: package
-            .get("keywords")
+            .and_then(|p| p.get("keywords"))
             .and_then(|v| v.as_array())
             .into_iter()
             .flatten()
@@ -93,8 +94,8 @@ pub fn metadata(bytes: &[u8], name: &str, version: &str) -> Result<Metadata, Cra
     })
 }
 
-/// The `[package]` table of a `.crate`'s `Cargo.toml`, once the archive's layout and the name and version check,
-/// and its `.cargo_vcs_info.json`, if it has one.
+/// A `.crate`'s `Cargo.toml`, once the archive's layout and the name and version check, and its
+/// `.cargo_vcs_info.json`, if it has one. The manifest holds a `[package]` table.
 fn read(
     bytes: &[u8],
     name: &str,
@@ -152,11 +153,11 @@ fn read(
     let manifest = manifest.ok_or(CrateFileError::NoManifest {
         path: manifest_path,
     })?;
-    let mut manifest: toml::Table =
+    let manifest: toml::Table =
         toml::from_str(&manifest).map_err(|e| CrateFileError::Manifest {
             reason: e.to_string(),
         })?;
-    let Some(toml::Value::Table(package)) = manifest.remove("package") else {
+    let Some(toml::Value::Table(package)) = manifest.get("package") else {
         return Err(CrateFileError::Manifest {
             reason: "no [package] table".into(),
         });
@@ -172,7 +173,7 @@ fn read(
             expected: format!("{name} {version}"),
         });
     }
-    Ok((package, vcs))
+    Ok((manifest, vcs))
 }
 
 /// Builds a `.crate` for tests.
