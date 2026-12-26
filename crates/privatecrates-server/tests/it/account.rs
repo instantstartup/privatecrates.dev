@@ -5,7 +5,6 @@ use privatecrates_common::TERMS_VERSION;
 use privatecrates_server::{
     github::AppKind,
     records::{Accepted, StoredRepo},
-    tenant::Scope,
 };
 use privatecrates_testkit::{Org, READER_APP_ID, STORAGE_APP_ID, StorageSelection};
 use serde_json::{Value, json};
@@ -1120,9 +1119,9 @@ async fn a_registry_with_crates_stops_being_served_when_its_storage_app_moves() 
     let globex = h.fake.add_org("globex", "acme");
     h.fake
         .set_storage_selection(&h.org, StorageSelection::Repo(other));
-    // What an `installation_repositories` webhook asks for: a discovery of the organisation alone.
-    let run = h.state.discovery.request(Scope::org(h.org.id));
-    h.state.discovery.ended(run).await.unwrap();
+    // GitHub tells the server the selection changed; the organisation is reloaded at once, not kept serving unloaded.
+    h.account_webhook(&h.org, "installation_repositories", "d-2")
+        .await;
     for _ in 0..2 {
         assert_eq!(served_by(&h, "acme"), None);
         assert!(h.state.tenants.taken_for("acme", globex.id).unwrap());
@@ -1131,7 +1130,7 @@ async fn a_registry_with_crates_stops_being_served_when_its_storage_app_moves() 
         h.state.discover().await.unwrap();
     }
     // The checklist names the repository holding the crates, and the fix.
-    h.account_webhook(&h.org, "installation_repositories", "d-2")
+    h.account_webhook(&h.org, "installation_repositories", "d-3")
         .await;
     let doc = onboarding().await;
     assert_eq!(doc["storage_repository"], storage_repository(true));
