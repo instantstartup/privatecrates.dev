@@ -1,7 +1,7 @@
 //! Organisation member counts, which decide whether an organisation is free (docs/website-api.md).
 //!
 //! Counted with the reader App's installation token, which may read members, and cached for a day. The
-//! `organization` webhooks adjust a cached count as members join and leave, without extending its life, so every
+//! `organization` webhooks drop a cached count as members join and leave, so the next read counts again; every
 //! count is taken again from GitHub at least daily.
 
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use crate::github::{AppKind, GitHub, GitHubError};
 /// How long a count is kept.
 pub const COUNT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Expires each count a day after it was taken from GitHub; adjustments keep its expiry.
+/// Expires each count a day after it was taken from GitHub.
 struct CountExpiry;
 
 impl moka::Expiry<u64, u64> for CountExpiry {
@@ -59,14 +59,10 @@ impl Members {
             .await
     }
 
-    /// Adjusts a cached count for a member who joined (`+1`) or left (`-1`). An organisation not counted yet is
-    /// counted when next needed, which includes the change.
-    pub async fn adjust(&self, org_id: u64, change: i64) {
-        if let Some(count) = self.counts.get(&org_id).await {
-            self.counts
-                .insert(org_id, count.saturating_add_signed(change))
-                .await;
-        }
+    /// Drops an organisation's count after a member joined or left, so it is taken again from GitHub when next
+    /// needed; dropping it again changes nothing.
+    pub async fn forget(&self, org_id: u64) {
+        self.counts.invalidate(&org_id).await;
     }
 }
 
@@ -84,4 +80,22 @@ async fn lookup(
     };
     let token = gh.installation_token(AppKind::Reader, installation).await?;
     Ok(Some(gh.org_member_count(&token, org_login).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_membership_change_drops_the_count_however_often_it_arrives() {
+        let members = Members::default();
+        members.counts.insert(1, 7).await;
+        members.counts.insert(2, 3).await;
+
+        members.forget(1).await;
+        members.forget(1).await;
+
+        assert_eq!(members.counts.get(&1).await, None);
+        assert_eq!(members.counts.get(&2).await, Some(3));
+    }
 }
