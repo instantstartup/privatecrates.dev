@@ -7,7 +7,7 @@ trust the service: "don't trust us, verify us". It reports:
 - any change by the storage App to an existing `owners/` file or to `privatecrates.toml`;
 - any version whose release is missing or mutable, or whose `.crate` digest differs from the index checksum;
 - any version whose provenance is missing, not signed by GitHub, bound to other bytes, or from a repository,
-  workflow or environment the owners file did not allow;
+  workflow, environment or ref the owners file did not allow;
 - any version whose provenance or `.crate` release asset is larger than the verifier reads (that version is left
   unchecked; the others are checked);
 - crate names that clash with crates.io;
