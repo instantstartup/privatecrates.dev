@@ -349,18 +349,20 @@ async fn handle(state: &AppState, event: &str, body: &[u8]) -> Result<(), ApiErr
     Ok(())
 }
 
-/// Keeps an organisation's member count current as members join and leave (invitations do not count until
-/// accepted), and starts the trial of a tenant that has just grown past the free limit.
+/// Drops an organisation's cached member count as members join and leave (invitations do not count until
+/// accepted), so it is read again from GitHub, and starts the trial of a tenant that has just grown past the free
+/// limit.
 async fn member_count_changed(state: &AppState, payload: &Payload) -> Result<(), ApiError> {
-    let change = match payload.action.as_deref() {
-        Some("member_added") => 1,
-        Some("member_removed") => -1,
-        _ => return Ok(()),
-    };
+    if !matches!(
+        payload.action.as_deref(),
+        Some("member_added" | "member_removed")
+    ) {
+        return Ok(());
+    }
     let Some(org) = &payload.organization else {
         return Ok(());
     };
-    state.members.adjust(org.id, change).await;
+    state.members.forget(org.id).await;
     if let Some(tenant) = state.tenants.by_org(org.id)? {
         state.keep_billing_in_step(&tenant).await;
     }
