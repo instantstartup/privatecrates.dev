@@ -17,7 +17,7 @@ use futures_util::{StreamExt, TryStreamExt};
 use miette::Diagnostic;
 use privatecrates_common::{
     settings::{CiRead, NameClash, Settings, parse_settings},
-    storage_file::{Line, StorageFile, StorageFileError, parse_storage_toml},
+    storage_file::{Line, StorageFile, StorageFileError, parse_owners_file},
 };
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, watch};
@@ -117,6 +117,12 @@ pub enum TenantError {
     #[error("privatecrates.toml is invalid: {reason}")]
     #[diagnostic(code(tenant::invalid_settings))]
     InvalidSettings { reason: &'static str },
+    #[error(
+        "an owners file lists a bot in publish_bots by its login alone {line}; write it as {{ login = \"<login>\", \
+         id = <id> }}, and run `gh api users/<login> --jq .id` for the id"
+    )]
+    #[diagnostic(code(tenant::owners_bot_without_id))]
+    BotWithoutId { line: Line },
     #[error("the storage repository could not be read")]
     #[diagnostic(code(tenant::refresh))]
     Refresh {
@@ -149,6 +155,7 @@ impl From<StorageFileError> for TenantError {
             StorageFileError::Invalid { file, line } => Self::Invalid { file, line },
             StorageFileError::NotUtf8 { file, line } => Self::NotUtf8 { file, line },
             StorageFileError::InvalidSettings { reason } => Self::InvalidSettings { reason },
+            StorageFileError::BotWithoutId { line } => Self::BotWithoutId { line },
         }
     }
 }
@@ -164,7 +171,8 @@ impl TenantError {
             | Self::NoSettings
             | Self::Invalid { .. }
             | Self::NotUtf8 { .. }
-            | Self::InvalidSettings { .. } => false,
+            | Self::InvalidSettings { .. }
+            | Self::BotWithoutId { .. } => false,
         }
     }
 }
@@ -463,7 +471,7 @@ async fn blob(
 }
 
 fn parse_owner(content: &[u8]) -> Result<Owner, TenantError> {
-    Ok(parse_storage_toml(StorageFile::Owners, content)?)
+    Ok(parse_owners_file(content)?)
 }
 
 /// No discovery has succeeded since the server started, so nothing is known about any organisation or slug: not
