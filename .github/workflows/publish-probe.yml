@@ -1,12 +1,18 @@
 name: Publish probe
 
-# A hand run publishes ci/publish-probe to the dev registry and reads it back; the daily run reads the latest
-# release. Runs on a schedule from the default branch only (GitHub's rule for schedules). A failed scheduled run
+# A hand run, or a push to dev that changes ci/publish-probe or this file, publishes ci/publish-probe to the dev
+# registry and reads it back; the daily run reads the latest release. GitHub registers schedules and hand runs from
+# the default branch only, so the push trigger is what runs it while dev is ahead of main. A failed scheduled run
 # e-mails the account that last changed the cron line below.
 on:
   schedule:
     - cron: "41 5 * * *"
   workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - "ci/publish-probe/**"
+      - ".github/workflows/publish-probe.yml"
 
 permissions: {}
 
@@ -20,7 +26,7 @@ env:
 
 jobs:
   probe:
-    name: Publish the probe crate (by hand) and read it back
+    name: Publish the probe crate (by hand or on push to dev) and read it back
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -39,7 +45,7 @@ jobs:
           cargo build --locked --release -p cargo-credential-privatecrates
           echo "$GITHUB_WORKSPACE/target/release" >> "$GITHUB_PATH"
       - name: Set the version to 0.0.${{ github.run_number }}
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'schedule'
         working-directory: ci/publish-probe
         env:
           VERSION: 0.0.${{ github.run_number }}
@@ -47,12 +53,12 @@ jobs:
           sed -i "s/^version = \"0\.0\.0\"$/version = \"$VERSION\"/" Cargo.toml
           grep -qx "version = \"$VERSION\"" Cargo.toml
       - name: Publish
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'schedule'
         working-directory: ci/publish-probe
         run: cargo publish --registry instantstartup --allow-dirty
       - name: Make a crate that depends on the probe
         env:
-          REQUIREMENT: ${{ github.event_name == 'workflow_dispatch' && format('=0.0.{0}', github.run_number) || '0.0' }}
+          REQUIREMENT: ${{ github.event_name != 'schedule' && format('=0.0.{0}', github.run_number) || '0.0' }}
         run: |
           mkdir -p "$RUNNER_TEMP/consumer/src"
           : > "$RUNNER_TEMP/consumer/src/lib.rs"
