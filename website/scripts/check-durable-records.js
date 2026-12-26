@@ -4,10 +4,10 @@
 // "Kept" cells must also say what the JSON's `personal` and `kept` say, since the legal pages render those, and each
 // entry holding personal data must say why it is kept after a deletion request (`onDeletionRequest`).
 //
-// It also fails on a sentence elsewhere (the website's source, SPEC.md outside §10.1, docs/*.md) that names two of
-// the records together by hand, or says by hand why one is kept after a deletion request: such a sentence falls
-// behind the list when a table is added. Pages render the list from durable-records.json; documents point at SPEC
-// §10.1.
+// It also fails on a sentence elsewhere (the website's source, SPEC.md outside §10.1, docs/*.md, and the comments and
+// strings of the Rust under crates/) that names two of the records together by hand, or says by hand why one is kept
+// after a deletion request: such a sentence falls behind the list when a table is added. Pages render the list from
+// durable-records.json; documents and code point at SPEC §10.1.
 //
 // Run: node scripts/check-durable-records.js (`pnpm lint` runs it; it needs the whole repository checked out).
 
@@ -178,6 +178,31 @@ export function outsideTrustBoundary(markdown) {
 	return lines.map((line, i) => (start >= 0 && i >= start && i < end ? '' : line)).join('\n');
 }
 
+/**
+ * A Rust comment or string (group 1, kept), or a char literal or a lifetime's quote (code). Matching a char literal
+ * whole keeps `'"'` from opening a string; a quote no char literal starts is a lifetime's. A byte string's `b` is
+ * left to the code around it, which is blanked.
+ */
+const RUST_TEXT =
+	/(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|r(#*)"[\s\S]*?"\2|"(?:\\[\s\S]|[^\\"])*"?)|'(?:\\(?:u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'|'/g;
+
+/**
+ * `source`, Rust, with every character outside a comment or string literal replaced by a space and newlines kept, so
+ * that identifiers are not read as prose and every line keeps its number. Comments and strings are kept whole, their
+ * delimiters included; nested block comments are not tracked.
+ */
+export function rustProse(source) {
+	const blank = (code) => code.replace(/[^\n]/g, ' ');
+	let out = '';
+	let end = 0;
+	for (const match of source.matchAll(RUST_TEXT)) {
+		const text = match[1] === undefined ? blank(match[0]) : match[0];
+		out += blank(source.slice(end, match.index)) + text;
+		end = match.index + match[0].length;
+	}
+	return out + blank(source.slice(end));
+}
+
 /** A record is named in prose or by its table's name. */
 const TERMS = String.raw`terms[ _]acceptances?|accepted (?:our|the) terms`;
 /** "Registry name" alone is not enough: setup steps name it beside accepting the terms. */
@@ -212,8 +237,21 @@ export function handWrittenExceptions(text) {
 }
 
 /**
+ * The `.rs` files under `dir` (from the repository's root), named from the root with `/`, never descending into a
+ * build directory (`target`, `node_modules`), which can hold far more files than the sources.
+ */
+function rustFiles(dir) {
+	return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+		const path = `${dir}/${entry.name}`;
+		if (entry.isDirectory()) return ['target', 'node_modules'].includes(entry.name) ? [] : rustFiles(path);
+		return entry.isFile() && entry.name.endsWith('.rs') ? [path] : [];
+	});
+}
+
+/**
  * The texts that must not name the durable records by hand, as `{ name, text }`, each name from the repository's root:
- * the website's `.svelte` and `.ts` sources, SPEC.md outside §10.1, and the top-level docs.
+ * the website's `.svelte` and `.ts` sources, SPEC.md outside §10.1, the top-level docs, and the comments and strings
+ * of the `.rs` files under crates/ (build directories left out).
  */
 export function readSummarySources() {
 	const read = (name) => ({ name, text: readFileSync(join(ROOT, name), 'utf8') });
@@ -224,7 +262,9 @@ export function readSummarySources() {
 		.filter((name) => name.endsWith('.md'))
 		.map((name) => read(`docs/${name}`));
 	const spec = { name: 'SPEC.md', text: outsideTrustBoundary(readFileSync(SPEC, 'utf8')) };
-	return [...website, spec, ...docs];
+	const rustNames = rustFiles('crates').sort();
+	const rust = rustNames.map((name) => ({ name, text: rustProse(read(name).text) }));
+	return [...website, spec, ...docs, ...rust];
 }
 
 const SUMMARY_FIX =

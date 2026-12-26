@@ -850,8 +850,9 @@ mirrors it for the website, and `website/scripts/check-durable-records.js` (run 
 table, that file and the tables the migrations in `crates/privatecrates-server/migrations` leave standing all name
 the same tables, and unless each row's "Personal data" and "Kept" cells say what that file's `personal` and `kept`
 say: "yes: " and its `personal`, or "no" first when it has none (apostrophes may be straight here). It also fails
-on a sentence outside this section (in the website's source, this file or `docs/`) that names two of these records
-together by hand: pages render them from `durable-records.json`, and documents point here.
+on a sentence outside this section (in the website's source, this file, `docs/`, or the comments and strings of the
+Rust under `crates/`) that names two of these records together by hand: pages render them from `durable-records.json`,
+and documents point here.
 
 Threats this design has to survive, and how:
 

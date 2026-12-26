@@ -1,6 +1,6 @@
-//! The Postgres records (terms acceptances, provenance verdicts, slug holders, index files) against a real database.
-//! Ignored by default: they run with `DATABASE_URL` set, as CI's `postgres` job does
-//! (`cargo test -p privatecrates-server --test records -- --ignored`).
+//! The durable records (SPEC §10.1) against a real database.
+//! Ignored by default: they run with `DATABASE_URL` set, as CI's `postgres` job does, from
+//! `crates/privatecrates-server`: `cargo test --test it --locked -- --ignored records::`.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
