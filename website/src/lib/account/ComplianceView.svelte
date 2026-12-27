@@ -170,6 +170,13 @@
 					fix: 'Add the verifier workflow to the storage repository: Add it on GitHub, above, or `cargo privatecrates add-verifier`.',
 					link: ['/docs/verify', 'Set up the verifier']
 				};
+			case 'verify_workflow_outdated':
+				return {
+					title: 'Your verifier workflow is out of date',
+					why: 'It installs a different privatecrates-verify than the current workflow, so it may fail on every run or check less.',
+					fix: 'Replace it with the current workflow: Edit it on GitHub, above.',
+					link: ['/docs/verify', 'Set up the verifier']
+				};
 			default:
 				return {
 					title: r.crate ? `${r.crate}: ${r.code}` : r.code,

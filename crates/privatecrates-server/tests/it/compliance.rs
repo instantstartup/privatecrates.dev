@@ -411,12 +411,32 @@ async fn a_verify_workflow_in_the_storage_repository() {
     assert!(detail.contains("acme/crates-store"), "{detail}");
     assert!(detail.contains("/docs/verify"), "{detail}");
 
+    // One that installs the verifier some other way is there, but out of date.
     h.fake.write_file(
         h.org.storage_repo,
         ".github/workflows/verify.yml",
         "on:\n  schedule: [{ cron: \"17 * * * *\" }]\njobs:\n  verify:\n    steps:\n      - run: cargo binstall --no-confirm privatecrates-verify\n",
     );
     pushed(&h, "d-2").await;
+    let report = self::report(&h, &session).await;
+    assert_eq!(
+        codes(&report),
+        [risk("verify_workflow_outdated", None, None)]
+    );
+    let detail = report["risks"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with(".github/workflows/verify.yml in acme/crates-store"),
+        "{detail}"
+    );
+    assert!(detail.contains("/docs/verify"), "{detail}");
+
+    // The current workflow beside it is enough.
+    h.fake.write_file(
+        h.org.storage_repo,
+        privatecrates_common::verifier::WORKFLOW_PATH,
+        &privatecrates_common::verifier::workflow(&h.base()),
+    );
+    pushed(&h, "d-3").await;
     let report = self::report(&h, &session).await;
     assert_eq!(report["risks"], json!([]));
     // Workflow changes are not registry changes: the audit leaves them out.

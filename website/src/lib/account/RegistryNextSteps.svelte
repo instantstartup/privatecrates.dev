@@ -1,7 +1,8 @@
 <script lang="ts">
 	// What the admin does on GitHub once the registry is live, from the onboarding document. Before the first publish:
 	// turn on immutable releases, which PrivateCrates cannot read, so it asks until a version is published. After it:
-	// the verifier workflow, until the storage repository has one (SPEC §10.3); before then it has nothing to check.
+	// the verifier workflow, until the storage repository has one (SPEC §10.3); before then it has nothing to check. One
+	// that installs a different verifier than the current workflow is offered that workflow to replace it.
 	// The admin adds it with their own GitHub account, on GitHub's new-file page filled in by the server: our storage
 	// App cannot write workflows, and should not maintain what checks it. When the document cannot be loaded, the error
 	// is shown with a retry: without it the immutable-releases prompt would be missing with no word why.
@@ -108,6 +109,33 @@
 			<CodeBlock caption={verifier.path} code={verifier.workflow} />
 			<CodeBlock caption="shell, with your own gh login" code={cli(`add-verifier ${org}`)} />
 		</details>
+	</section>
+{/if}
+
+{#if verifier?.installed && verifier.outdated}
+	<section class="card" aria-labelledby="verifier-outdated-{org}">
+		<h3 id="verifier-outdated-{org}">Update the verifier workflow</h3>
+		<p>
+			The workflow in {verifier.outdated.path} installs a different <code>privatecrates-verify</code> than today's
+			workflow, so it can fail on every run without telling anyone. Replace its contents with the workflow below,
+			then commit.
+		</p>
+		<div class="actions">
+			<a class="btn btn-primary" href={verifier.outdated.edit_url} target="_blank" rel="noopener">
+				Edit it on GitHub<span class="new-tab" aria-hidden="true">↗</span><span class="visually-hidden">
+					(opens in a new tab)
+				</span>
+			</a>
+			<button class="btn" type="button" onclick={recheck} disabled={checking}>
+				{checking ? 'Checking…' : 'I have updated it'}
+			</button>
+		</div>
+		<p class="status" aria-live="polite">
+			{checked && !checking && verifier.outdated
+				? `Still out of date in ${verifier.repository}. Commit the workflow below, then check again.`
+				: ''}
+		</p>
+		<CodeBlock caption={verifier.outdated.path} code={verifier.workflow} />
 	</section>
 {/if}
 
