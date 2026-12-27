@@ -212,7 +212,8 @@ export function rustProse(source) {
 /** A record's `mentions` when they are a non-empty list of strings, else null. */
 function mentionsOf(record) {
 	const { mentions } = record;
-	const valid = Array.isArray(mentions) && mentions.length > 0 && mentions.every((m) => typeof m === 'string');
+	const valid =
+		Array.isArray(mentions) && mentions.length > 0 && mentions.every((m) => typeof m === 'string');
 	return valid ? mentions : null;
 }
 

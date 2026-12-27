@@ -21,9 +21,7 @@ import {
 	twoRecords
 } from './check-durable-records.js';
 
-const durable = JSON.parse(
-	readFileSync(new URL('../src/lib/durable-records.json', import.meta.url), 'utf8')
-);
+const durable = JSON.parse(readFileSync(new URL('../src/lib/durable-records.json', import.meta.url), 'utf8'));
 /** Sentences naming two of the records durable-records.json lists, in its words. */
 const pattern = twoRecords(durable);
 
@@ -296,7 +294,10 @@ test('a SPEC summary inside §10.1 passes, and the same summary outside it is fo
 });
 
 test('a hand-written summary is named by file and line', () => {
-	const found = summaryProblems([{ name: 'docs/a.md', text: 'x\nterms acceptances and provenance' }], durable);
+	const found = summaryProblems(
+		[{ name: 'docs/a.md', text: 'x\nterms acceptances and provenance' }],
+		durable
+	);
 	assert.deepEqual(found, [
 		'durable-records: docs/a.md:2 names durable records by hand; render them from src/lib/durable-records.json (or point at SPEC §10.1)'
 	]);
