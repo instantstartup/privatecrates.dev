@@ -28,7 +28,7 @@ workspace = true
 
 [dev-dependencies]
 # Its tests against a real server are in privatecrates-server/tests/it (cli_*.rs), in the server's workspace.
-privatecrates-testkit = { path = "../privatecrates-testkit" }
+privatecrates-next-steps = { path = "../privatecrates-next-steps" }
 tempfile = "3.27.0"
 
 [package.metadata.binstall]

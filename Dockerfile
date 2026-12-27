@@ -50,6 +50,7 @@ COPY crates/privatecrates-keyed-lock crates/privatecrates-keyed-lock
 COPY crates/privatecrates-rate crates/privatecrates-rate
 COPY crates/privatecrates-verify crates/privatecrates-verify
 COPY crates/privatecrates-testkit crates/privatecrates-testkit
+COPY crates/privatecrates-next-steps crates/privatecrates-next-steps
 COPY --from=planner /src/recipe.json recipe.json
 # Builds only the dependencies; this layer is cached until the server's Cargo.toml/Cargo.lock change.
 RUN cd crates/privatecrates-server \

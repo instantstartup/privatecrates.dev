@@ -131,7 +131,7 @@ pub fn assert_next_steps<E: std::error::Error>(
 /// example of it.
 ///
 /// ```ignore
-/// privatecrates_testkit::error_variants!(Error; Declined, Refused);
+/// privatecrates_next_steps::error_variants!(Error; Declined, Refused);
 /// ```
 #[macro_export]
 macro_rules! error_variants {
