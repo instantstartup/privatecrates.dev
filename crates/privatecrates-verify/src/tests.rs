@@ -17,6 +17,8 @@ use crate::remote::{
     Asset, CommitInfo, MAX_CRATE_BYTES, MAX_PROVENANCE_BYTES, Release, RemoteError, over_bound,
 };
 
+mod github;
+
 const APP: &str = "privatecrates-storage[bot]";
 const BASE: &str = "https://acme.privatecrates.dev";
 const ISSUER: &str = "https://token.actions.githubusercontent.com";

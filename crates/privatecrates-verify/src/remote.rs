@@ -93,14 +93,18 @@ impl GitHub {
             .expect("a basic HTTP client builds")
     }
 
-    fn get(&self, path: &str) -> reqwest::blocking::RequestBuilder {
+    /// A request to the storage repository; `accept` is its one Accept header, as a second would make GitHub answer an
+    /// asset's description in place of its bytes.
+    fn get(&self, path: &str, accept: &str) -> reqwest::blocking::RequestBuilder {
         self.http
             .get(format!("{}/repos/{}{path}", self.api, self.repo))
             .bearer_auth(&self.token)
-            .header("Accept", "application/vnd.github+json")
+            .header("Accept", accept)
             .header("X-GitHub-Api-Version", "2022-11-28")
     }
 }
+
+const GITHUB_JSON: &str = "application/vnd.github+json";
 
 fn http(context: &str) -> impl FnOnce(reqwest::Error) -> RemoteError + '_ {
     move |e| RemoteError::Http(context.to_owned(), e)
@@ -127,7 +131,7 @@ impl Remote for GitHub {
         }
         let context = format!("commit {sha}");
         let commit: Commit = self
-            .get(&format!("/commits/{sha}"))
+            .get(&format!("/commits/{sha}"), GITHUB_JSON)
             .send()
             .and_then(|r| r.error_for_status())
             .and_then(|r| r.json())
@@ -141,7 +145,7 @@ impl Remote for GitHub {
     fn release(&self, tag: &str) -> Result<Option<Release>, RemoteError> {
         let context = format!("release {tag}");
         let response = self
-            .get(&format!("/releases/tags/{tag}"))
+            .get(&format!("/releases/tags/{tag}"), GITHUB_JSON)
             .send()
             .map_err(http(&context))?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
@@ -158,8 +162,10 @@ impl Remote for GitHub {
         let context = format!("asset {}", asset.id);
         // The redirect goes to a signed URL on another host; reqwest drops the token when following it.
         let response = self
-            .get(&format!("/releases/assets/{}", asset.id))
-            .header("Accept", "application/octet-stream")
+            .get(
+                &format!("/releases/assets/{}", asset.id),
+                "application/octet-stream",
+            )
             .send()
             .and_then(|r| r.error_for_status())
             .map_err(http(&context))?;

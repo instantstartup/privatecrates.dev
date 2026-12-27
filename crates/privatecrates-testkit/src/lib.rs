@@ -547,6 +547,11 @@ impl FakeGitHub {
         self.issue_token(login, "ghu_", Some(client_id), repos)
     }
 
+    /// An installation token for `installation`, as `POST /app/installations/{id}/access_tokens` issues one.
+    pub fn installation_token(&self, installation: u64) -> String {
+        self.world().issue_installation_token(installation)
+    }
+
     fn issue_token(
         &self,
         login: &str,
@@ -1705,6 +1710,14 @@ impl Refused {
     }
 }
 
+impl World {
+    fn issue_installation_token(&mut self, installation: u64) -> String {
+        let token = format!("ghs_installation_{installation}_{}", self.id());
+        self.installation_tokens.insert(token.clone(), installation);
+        token
+    }
+}
+
 fn caller<'w>(w: &'w World, headers: &HeaderMap) -> Result<Caller<'w>, Refused> {
     let token = bearer(headers).ok_or(Refused::Missing)?;
     if let Some(&installation) = w.installation_tokens.get(token) {
@@ -2174,8 +2187,7 @@ async fn access_token(
             "This installation has been suspended",
         );
     }
-    let token = format!("ghs_installation_{id}_{}", w.id());
-    w.installation_tokens.insert(token.clone(), id);
+    let token = w.issue_installation_token(id);
     (
         StatusCode::CREATED,
         Json(json!({ "token": token, "expires_at": "2099-01-01T00:00:00Z" })),
@@ -2880,12 +2892,18 @@ async fn download_asset(
         .releases
         .values()
         .any(|r| r.repo == repo && r.assets.contains(&id));
-    if !owned
-        || headers
-            .get(header::ACCEPT)
-            .is_none_or(|v| v != "application/octet-stream")
-    {
+    if !owned {
         return error(StatusCode::NOT_FOUND, "Not Found");
+    }
+    // Like GitHub: the bytes only for a request whose one Accept is octet-stream; any other, a second
+    // Accept included, gets the asset's description.
+    let mut accept = headers.get_all(header::ACCEPT).iter();
+    let bytes = matches!(
+        (accept.next(), accept.next()),
+        (Some(v), None) if v == "application/octet-stream"
+    );
+    if !bytes {
+        return Json(asset_json(&w.assets[&id])).into_response();
     }
     (
         StatusCode::FOUND,
