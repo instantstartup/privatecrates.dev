@@ -74,7 +74,7 @@
 		"NTFY_URL": "https://ntfy.sh",
 		"ALERT_EMAIL_FROM": "alerts@privatecrates.dev",
 		// A verified Email Routing destination address (Email Routing > Destination addresses). Empty: no email.
-		"ALERT_EMAIL_TO": ""
+		"ALERT_EMAIL_TO": "alerts@instantstartup.net"
 	},
 
 	// Alert email, through Email Routing: it can only send to verified destination addresses, and here only from
