@@ -234,7 +234,8 @@ export function twoRecords(records) {
 				RegExp(mention);
 			} catch (e) {
 				throw new Error(
-					`durable-records: \`${record.table}\`'s mention \`${mention}\` is not a valid pattern: ${e.message}`
+					`durable-records: \`${record.table}\`'s mention \`${mention}\` is not a valid pattern: ${e.message}`,
+					{ cause: e }
 				);
 			}
 		}
