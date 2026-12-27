@@ -14,6 +14,11 @@ export const STATUS_URL = 'https://status.privatecrates.dev';
 /** A table the server keeps in Postgres (SPEC §10.1); `pnpm lint` holds the list to the server's migrations. */
 export interface DurableRecord {
 	table: string;
+	/**
+	 * Patterns naming this record in prose, beside its table's name; `pnpm lint` refuses a sentence outside SPEC §10.1
+	 * naming two records.
+	 */
+	mentions: string[];
 	/** The record's name as a plural heading, "Terms acceptances"; it also starts "… are kept". */
 	title: string;
 	/** What a row records, as a phrase that completes "The durable records are". */
