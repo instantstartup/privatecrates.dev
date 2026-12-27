@@ -173,7 +173,7 @@
 			case 'verify_workflow_outdated':
 				return {
 					title: 'Your verifier workflow is out of date',
-					why: 'It installs an older privatecrates-verify, which may fail on every run or check less.',
+					why: 'It installs a different privatecrates-verify than the current workflow, so it may fail on every run or check less.',
 					fix: 'Replace it with the current workflow: Edit it on GitHub, above.',
 					link: ['/docs/verify', 'Set up the verifier']
 				};
