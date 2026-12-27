@@ -1,6 +1,7 @@
 [
 	{
 		"table": "terms_acceptances",
+		"mentions": ["accepted (?:our|the) terms"],
 		"what": "each organisation’s acceptance of the terms: who accepted which version, for which organisation, and when",
 		"short": "a record of who accepted our terms",
 		"title": "Terms acceptances",
@@ -11,6 +12,7 @@
 	},
 	{
 		"table": "provenance_verdicts",
+		"mentions": ["provenance"],
 		"what": "a SHA-256 fingerprint, naming no crate, of each version whose provenance we verified, so it is checked once",
 		"short": "fingerprints of the provenance we have verified",
 		"title": "Fingerprints of verified provenance",
@@ -21,6 +23,7 @@
 	},
 	{
 		"table": "index_heads",
+		"mentions": ["blob (?:sha )?(?:the registry )?last (?:wrote|committed)", "last writes? of index files"],
 		"what": "for each index file, keyed by a SHA-256 fingerprint naming no crate, the git blob sha the registry last wrote there, so it serves an index file only as it last wrote it",
 		"short": "the blob of each index file the registry last wrote",
 		"title": "Last writes of index files",
@@ -31,6 +34,7 @@
 	},
 	{
 		"table": "storage_repositories",
+		"mentions": ["which repository holds each organisation['’]?s crates"],
 		"what": "which repository holds each organisation’s crates, by its GitHub repository ID, so the registry is never served from another",
 		"short": "which repository holds each organisation’s crates",
 		"title": "Storage repositories",
@@ -41,6 +45,7 @@
 	},
 	{
 		"table": "slug_holders",
+		"mentions": ["holds? each (?:registry name|slug)"],
 		"what": "which organisation holds each registry name, since when, and when it stopped using PrivateCrates",
 		"short": "which organisation holds each registry name",
 		"title": "Registry names",
