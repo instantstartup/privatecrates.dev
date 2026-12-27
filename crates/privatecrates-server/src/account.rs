@@ -603,8 +603,8 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     }))
 }
 
-/// The verifier workflow (SPEC §10.3): whether the storage repository has one, whether it installs an older verifier
-/// (`outdated`: that file, with GitHub's edit page for it), where to add it, and whether the
+/// The verifier workflow (SPEC §10.3): whether the storage repository has one, whether it installs a different verifier
+/// than the current workflow (`outdated`: that file, with GitHub's edit page for it), where to add it, and whether the
 /// registry holds a published crate (`published`), which is when the website offers it: before then there is
 /// nothing for it to check. An admin adds it with their own account: GitHub's new-file page, filled in, which they
 /// commit themselves (our storage App cannot write workflows, and should not maintain what checks it).
