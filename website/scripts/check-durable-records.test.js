@@ -358,6 +358,11 @@ test('the website, the legal pages included, SPEC.md, docs and the Rust under cr
 	assert.deepEqual(summaryProblems(sources, durable), []);
 });
 
+test('the sources include the documents under docs/ subdirectories', () => {
+	const names = readSummarySources().map((source) => source.name);
+	for (const doc of ['docs/launch/journeys.md', 'docs/agents/worker.md']) assert.ok(names.includes(doc), doc);
+});
+
 test('SPEC.md lists the five durable tables', () => {
 	const spec = readFileSync(new URL('../../SPEC.md', import.meta.url), 'utf8');
 	assert.deepEqual([...specTables(spec)].sort(), [

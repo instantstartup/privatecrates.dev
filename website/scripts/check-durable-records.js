@@ -4,12 +4,13 @@
 // "Kept" cells must also say what the JSON's `personal` and `kept` say, since the legal pages render those, and each
 // entry holding personal data must say why it is kept after a deletion request (`onDeletionRequest`).
 //
-// It also fails on a sentence elsewhere (the website's source, SPEC.md outside §10.1, docs/*.md, and the comments and
-// strings of the Rust under crates/) that names two of the records together by hand, or says by hand why one is kept
-// after a deletion request: such a sentence falls behind the list when a table is added. A record is named by its
-// table's name or by one of its `mentions` in durable-records.json, so every record listed there is covered. Pages
-// render the list from durable-records.json; documents and code point at SPEC §10.1. Only prose is read: Markdown's
-// fenced code blocks (a command must name the tables it acts on) and Rust outside its comments and strings are not.
+// It also fails on a sentence elsewhere (the website's source, SPEC.md outside §10.1, the Markdown under docs/, and
+// the comments and strings of the Rust under crates/) that names two of the records together by hand, or says by hand
+// why one is kept after a deletion request: such a sentence falls behind the list when a table is added. A record is
+// named by its table's name or by one of its `mentions` in durable-records.json, so every record listed there is
+// covered. Pages render the list from durable-records.json; documents and code point at SPEC §10.1. Only prose is
+// read: Markdown's fenced code blocks (a command must name the tables it acts on) and Rust outside its comments and
+// strings are not.
 //
 // Run: node scripts/check-durable-records.js (`pnpm lint` runs it; it needs the whole repository checked out).
 
@@ -319,15 +320,15 @@ function rustFiles(dir) {
 
 /**
  * The texts that must not name the durable records by hand, as `{ name, text }`, each name from the repository's root:
- * the website's `.svelte` and `.ts` sources, SPEC.md outside §10.1 and the top-level docs outside their fenced code
- * blocks, and the comments and strings of the `.rs` files under crates/ (build directories left out).
+ * the website's `.svelte` and `.ts` sources, SPEC.md outside §10.1 and the Markdown under docs/ outside their fenced
+ * code blocks, and the comments and strings of the `.rs` files under crates/ (build directories left out).
  */
 export function readSummarySources() {
 	const read = (name) => ({ name, text: readFileSync(join(ROOT, name), 'utf8') });
 	const website = readdirSync(join(ROOT, 'website/src'), { recursive: true })
 		.filter((name) => /\.(svelte|ts)$/.test(name))
 		.map((name) => read(`website/src/${name}`));
-	const docs = readdirSync(join(ROOT, 'docs'))
+	const docs = readdirSync(join(ROOT, 'docs'), { recursive: true })
 		.filter((name) => name.endsWith('.md'))
 		.map((name) => read(`docs/${name}`))
 		.map(({ name, text }) => ({ name, text: markdownProse(text) }));
