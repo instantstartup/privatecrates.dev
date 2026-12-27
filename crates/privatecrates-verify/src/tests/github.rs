@@ -43,9 +43,11 @@ async fn the_github_client_downloads_a_release_asset_through_its_redirect() {
     let bytes = tokio::task::spawn_blocking(move || {
         let http = GitHub::client();
         let token = storage_token(&http, &fake.url, org.storage_installation);
+        // GitHub's signed download is on another host, so reqwest drops the token when it follows the redirect. The
+        // fake signs on its own host, so the client reaches the API under another name for the same address.
         let github = GitHub {
             http,
-            api: fake.url.clone(),
+            api: fake.url.replace("127.0.0.1", "localhost"),
             repo: "acme/crates-store".into(),
             token,
             jwks_url: fake.oidc_jwks_url(),
