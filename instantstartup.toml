@@ -218,11 +218,3 @@ worker = "docs/agents/worker.md"
 reviewer = "docs/agents/reviewer.md"
 orchestrator = "docs/agents/orchestrator.md"
 step_back = "docs/agents/step_back.md"
-
-[[keel.steps.generate]]
-run = [
-  "sh", "-c",
-  "cd website && export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME=$HOME/.npm/_corepack && corepack pnpm install --frozen-lockfile --ignore-scripts --store-dir $HOME/.npm/_pnpm > /dev/null && corepack pnpm exec prettier --write src/routes/trust/+page.svelte",
-]
-builds = "nothing"
-yields = ["website/src/routes/trust/+page.svelte"]
