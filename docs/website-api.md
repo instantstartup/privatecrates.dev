@@ -270,15 +270,16 @@ the installation's settings on GitHub, and its `detail` names the repository to 
 
 Once the registry exists, `verifier` is the recommended verifier workflow (SPEC §10.3), otherwise `null`:
 ```json
-{ "installed": false, "outdated": false, "edit_url": null, "published": true, "repository": "acme/crates-store", "path": ".github/workflows/privatecrates-verify.yml", "add_url": "https://github.com/acme/crates-store/new/main?filename=…&value=…", "workflow": "…" }
+{ "installed": false, "outdated": null, "published": true, "repository": "acme/crates-store", "path": ".github/workflows/privatecrates-verify.yml", "add_url": "https://github.com/acme/crates-store/new/main?filename=…&value=…", "workflow": "…" }
 ```
 `installed` is whether a file in the storage repository's `.github/workflows/` mentions `privatecrates-verify`;
 `published` whether the registry holds at least one crate, read from the server's copy of the storage repository's tree.
 The website offers the workflow while `published` is true and `installed` false: before the first publish there is
-nothing for it to check. `outdated` is true when it is installed but no such file holds the install step of the current
-`workflow` (it installs another release, or another way); `edit_url` is then GitHub's edit page for the first such file
-(`https://github.com/acme/crates-store/edit/main/.github/workflows/…`), otherwise `null`. The website then offers
-`workflow` to replace its contents.
+nothing for it to check. `outdated` is set when it is installed but no such file holds the install step of the current
+`workflow` (it installs another release, or another way), otherwise `null`: the first such file's `path` and GitHub's
+edit page for it, `{ "path": ".github/workflows/verify.yml", "edit_url":
+"https://github.com/acme/crates-store/edit/main/.github/workflows/verify.yml" }`. The website then offers `workflow` to
+replace that file's contents.
 
 ### `POST /api/orgs/{org}/settings` `{"slug": "acme", "accept_terms": "2026-12-24", "allow_manual_publish": false, "billing_email": "billing@acme.example"}`
 Admin only. `allow_manual_publish` (optional, default `false`) is the admin's choice of whether crates may also be

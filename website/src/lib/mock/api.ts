@@ -539,10 +539,12 @@ function onboarding(o: OrgModel): Onboarding {
 			? {
 					installed: o.login !== 'acme',
 					// stark's workflow installs an older verifier.
-					outdated: o.login === 'stark',
-					edit_url:
+					outdated:
 						o.login === 'stark'
-							? `https://github.com/${o.login}/crates-store/edit/main/.github/workflows/privatecrates-verify.yml`
+							? {
+									path: '.github/workflows/verify.yml',
+									edit_url: `https://github.com/${o.login}/crates-store/edit/main/.github/workflows/verify.yml`
+								}
 							: null,
 					published,
 					repository: `${o.login}/crates-store`,

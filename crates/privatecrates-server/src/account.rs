@@ -604,7 +604,7 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
 }
 
 /// The verifier workflow (SPEC §10.3): whether the storage repository has one, whether it installs an older verifier
-/// (`outdated`, with GitHub's edit page for it), where to add it, and whether the
+/// (`outdated`: that file, with GitHub's edit page for it), where to add it, and whether the
 /// registry holds a published crate (`published`), which is when the website offers it: before then there is
 /// nothing for it to check. An admin adds it with their own account: GitHub's new-file page, filled in, which they
 /// commit themselves (our storage App cannot write workflows, and should not maintain what checks it).
@@ -616,18 +616,25 @@ async fn verifier_json(
     use crate::compliance::VerifyWorkflow;
     let found = crate::compliance::verify_workflow(state, tenant).await?;
     let github = state.config.github_web.as_str().trim_end_matches('/');
-    let outdated = match &found {
+    let installed = found != VerifyWorkflow::Missing;
+    let outdated = match found {
         VerifyWorkflow::Installed {
             path,
             current: false,
-        } => Some(
-            url::Url::parse(&format!(
-                "{github}/{}/edit/{}/{path}",
-                tenant.storage_repo, tenant.branch
-            ))
-            .expect("a GitHub URL"),
-        ),
-        _ => None,
+        } => {
+            // Segment by segment, so a `#`, `?` or `%` in a file name stays part of the path.
+            let mut edit_url = state.config.github_web.clone();
+            edit_url
+                .path_segments_mut()
+                .expect("a GitHub URL")
+                .pop_if_empty()
+                .extend(tenant.storage_repo.split('/'))
+                .push("edit")
+                .extend(tenant.branch.split('/'))
+                .extend(path.split('/'));
+            json!({ "path": path, "edit_url": edit_url.as_str() })
+        }
+        _ => Value::Null,
     };
     let content =
         privatecrates_common::verifier::workflow(&state.config.tenant_base_url(&tenant.slug));
@@ -641,9 +648,8 @@ async fn verifier_json(
         .append_pair("filename", privatecrates_common::verifier::WORKFLOW_PATH)
         .append_pair("value", &content);
     Ok(json!({
-        "installed": found != VerifyWorkflow::Missing,
-        "outdated": outdated.is_some(),
-        "edit_url": outdated.as_ref().map(url::Url::as_str),
+        "installed": installed,
+        "outdated": outdated,
         "published": published,
         "repository": tenant.storage_repo,
         "path": privatecrates_common::verifier::WORKFLOW_PATH,

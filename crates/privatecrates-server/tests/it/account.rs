@@ -2193,8 +2193,7 @@ async fn the_verifier_is_recommended_until_it_is_added() {
     h.refresh().await;
     let v = verifier().await;
     assert_eq!(v["installed"], true);
-    assert_eq!(v["outdated"], false);
-    assert_eq!(v["edit_url"], Value::Null);
+    assert_eq!(v["outdated"], Value::Null);
 }
 
 #[tokio::test]
@@ -2209,20 +2208,31 @@ async fn an_older_verifier_workflow_is_offered_the_current_one() {
         response.json::<Value>().await.unwrap()["verifier"].clone()
     };
     let current = verifier().await["workflow"].as_str().unwrap().to_owned();
-    let path = ".github/workflows/privatecrates-verify.yml";
 
+    // Not at the usual path, and with a character a URL would read as the start of a fragment.
     let older = current.replace(privatecrates_common::install::RELEASE_VERSION, "0.3.0");
-    h.fake.write_file(h.org.storage_repo, path, &older);
+    h.fake.write_file(
+        h.org.storage_repo,
+        ".github/workflows/verify#old.yml",
+        &older,
+    );
     h.refresh().await;
     let v = verifier().await;
     assert_eq!(v["installed"], true);
-    assert_eq!(v["outdated"], true);
-    let edit = v["edit_url"].as_str().unwrap();
-    assert!(edit.ends_with(&format!("/edit/main/{path}")), "{edit}");
+    assert_eq!(v["outdated"]["path"], ".github/workflows/verify#old.yml");
+    let edit = reqwest::Url::parse(v["outdated"]["edit_url"].as_str().unwrap()).unwrap();
+    assert_eq!(edit.fragment(), None, "{edit}");
+    assert!(
+        edit.path()
+            .ends_with("/edit/main/.github/workflows/verify%23old.yml"),
+        "{edit}"
+    );
 
-    h.fake.write_file(h.org.storage_repo, path, &current);
+    h.fake.write_file(
+        h.org.storage_repo,
+        ".github/workflows/privatecrates-verify.yml",
+        &current,
+    );
     h.refresh().await;
-    let v = verifier().await;
-    assert_eq!(v["outdated"], false);
-    assert_eq!(v["edit_url"], Value::Null);
+    assert_eq!(verifier().await["outdated"], Value::Null);
 }

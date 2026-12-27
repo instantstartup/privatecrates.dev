@@ -170,10 +170,11 @@ export interface Verifier {
 	path: string;
 	/** GitHub's new-file page in the storage repository, filled in with the workflow. */
 	add_url: string;
-	/** Installed, but no workflow installs the current verifier release: `workflow` should replace it. */
-	outdated: boolean;
-	/** GitHub's edit page for the out-of-date workflow; `null` unless `outdated`. */
-	edit_url: string | null;
+	/**
+	 * Installed, but no workflow installs the current verifier release: `workflow` should replace the file at
+	 * `path`, which `edit_url` opens on GitHub. `null` otherwise.
+	 */
+	outdated: { path: string; edit_url: string } | null;
 	workflow: string;
 }
 

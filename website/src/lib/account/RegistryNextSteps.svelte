@@ -116,18 +116,16 @@
 	<section class="card" aria-labelledby="verifier-outdated-{org}">
 		<h3 id="verifier-outdated-{org}">Update the verifier workflow</h3>
 		<p>
-			The verifier workflow in {verifier.repository} installs an older <code>privatecrates-verify</code>.
-			Older workflows can fail on every run without telling anyone. Replace its contents with the workflow
-			below, then commit.
+			The workflow in {verifier.outdated.path} installs an older <code>privatecrates-verify</code>. Older
+			workflows can fail on every run without telling anyone. Replace its contents with the workflow below,
+			then commit.
 		</p>
 		<div class="actions">
-			{#if verifier.edit_url}
-				<a class="btn btn-primary" href={verifier.edit_url} target="_blank" rel="noopener">
-					Edit it on GitHub<span class="new-tab" aria-hidden="true">↗</span><span class="visually-hidden">
-						(opens in a new tab)
-					</span>
-				</a>
-			{/if}
+			<a class="btn btn-primary" href={verifier.outdated.edit_url} target="_blank" rel="noopener">
+				Edit it on GitHub<span class="new-tab" aria-hidden="true">↗</span><span class="visually-hidden">
+					(opens in a new tab)
+				</span>
+			</a>
 			<button class="btn" type="button" onclick={recheck} disabled={checking}>
 				{checking ? 'Checking…' : 'I have updated it'}
 			</button>
@@ -137,7 +135,7 @@
 				? `Still out of date in ${verifier.repository}. Commit the workflow below, then check again.`
 				: ''}
 		</p>
-		<CodeBlock caption={verifier.path} code={verifier.workflow} />
+		<CodeBlock caption={verifier.outdated.path} code={verifier.workflow} />
 	</section>
 {/if}
 
