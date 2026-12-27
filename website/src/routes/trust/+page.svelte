@@ -35,7 +35,6 @@
 			'Security response targets by severity; a PGP key or other encrypted channel',
 			'Disclosure policy completeness'
 		],
-		['App keys and the token-signing key in a KMS', 'Least exposure of the most sensitive keys'],
 		['Independent penetration test, with a summary on the trust centre', 'Evidence for reviewers'],
 		['SOC 2 Type I, then Type II', 'The usual enterprise gate']
 	];
@@ -318,10 +317,10 @@
 					token, so a copy of the cookie stops working too.
 				</li>
 				<li>
-					<strong>Secrets</strong> (GitHub App keys, signing and session keys, Stripe keys) are generated per environment
-					and held as encrypted Railway variables, never in the repository. Each has a rotation procedure. Moving
-					the App keys and the token signing key into a cloud key management service is on the roadmap below; today
-					they are not in one.
+					<strong>Secrets:</strong> both GitHub App keys and the key that signs registry tokens are held in Google Cloud
+					KMS, which signs for the server: the server never holds them. The session key is stored encrypted by a KMS key
+					and decrypted only in the server's memory. The other secrets (Stripe keys, webhook secrets) are generated per
+					environment and held as encrypted Railway variables, never in the repository. Each has a rotation procedure.
 				</li>
 				<li>
 					<strong>Limits:</strong> capped request sizes, a publish rate limit per token, and timeouts on every call

@@ -194,10 +194,9 @@
 		own access on the registry, for up to 8 hours); CI holds one-hour registry tokens with no GitHub access at all.
 	</li>
 	<li>
-		<strong>Secrets:</strong> both Apps’ private keys and the key that signs registry tokens are held as
-		encrypted variables at our hosting provider, never in the repository. Moving them into a cloud key
-		management service, so the keys never exist in our environment at all, is on the
-		<a href="/trust#certifications">roadmap</a>.
+		<strong>Secrets:</strong> both Apps’ private keys and the key that signs registry tokens are held in Google
+		Cloud KMS, which signs for us; the keys never exist in our environment. Our server holds only a credential that
+		can ask KMS to sign or decrypt, which can be revoked.
 	</li>
 	<li><strong>Transport:</strong> HTTPS only, with HSTS.</li>
 	<li>

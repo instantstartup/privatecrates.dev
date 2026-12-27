@@ -84,8 +84,7 @@ project and region (`DATABASE_URL`), with Railway's backups. It is one of the se
 | 3 | Turn on billing (Stripe live mode), with at least 30 days' notice to existing organisations | Revenue |
 | 4 | Incident commitments: time to first status update, breach notification deadline (72 hours) | Enterprise reviews ask |
 | 5 | Security response targets by severity; a PGP key or other encrypted channel | Disclosure policy completeness |
-| 6 | App keys and the token-signing key in a KMS | Least exposure of the most sensitive keys |
-| 7 | Independent penetration test, with a summary on the trust centre | Evidence for reviewers |
-| 8 | SOC 2 Type I, then Type II | The usual enterprise gate |
+| 6 | Independent penetration test, with a summary on the trust centre | Evidence for reviewers |
+| 7 | SOC 2 Type I, then Type II | The usual enterprise gate |
 
 The trust centre shows this roadmap publicly, with "2027, subject to demand".
