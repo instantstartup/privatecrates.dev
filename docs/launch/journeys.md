@@ -243,7 +243,8 @@ mode: with the plan step to do it points at that step, and otherwise says the re
 - **The buyer must still:** have an organisation owner install two Apps; keep the storage App on that one
   repository; turn on immutable releases; accept the terms; over 5 members, give a billing email and later a card;
   read the billing inbox (trial reminders, failed payments); and change settings and owners files by pull request.
-  Recommended, not required: the verifier workflow (`RegistryNextSteps.svelte`), whose failures someone must watch.
+  Recommended, not required: the verifier workflow (`RegistryNextSteps.svelte`), whose failures someone must watch;
+  the same place offers the current workflow when the one installed is out of date.
 
 ## 3. A developer: first `cargo add` and `cargo build`
 

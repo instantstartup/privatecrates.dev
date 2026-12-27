@@ -934,6 +934,8 @@ Threats this design has to survive, and how:
   repository and daily, and on pull requests that change `privatecrates.toml` (`--settings-only`), with a read-only
   token. An admin adds the workflow with their own account (the account page's pre-filled GitHub link, offered once
   the registry holds a published crate, or `cargo privatecrates add-verifier` at any time); our Apps never write it.
+  A workflow that installs a release other than the one the current workflow pins may fail on every run, so the
+  account page and the compliance report call it out of date and offer the current workflow, with GitHub's edit page.
   A failed run opens an issue in the storage repository, or comments on the one still open, from a job that runs
   only when the check fails; its `issues: write` is the workflow's only write permission, so everyone watching the
   repository is told, not only the run's actor.

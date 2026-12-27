@@ -170,6 +170,10 @@ export interface Verifier {
 	path: string;
 	/** GitHub's new-file page in the storage repository, filled in with the workflow. */
 	add_url: string;
+	/** Installed, but no workflow installs the current verifier release: `workflow` should replace it. */
+	outdated: boolean;
+	/** GitHub's edit page for the out-of-date workflow; `null` unless `outdated`. */
+	edit_url: string | null;
 	workflow: string;
 }
 
@@ -216,7 +220,8 @@ export type RiskCode =
 	| 'name_clash_unchecked'
 	| 'manual_publish_allowed'
 	| 'missing_provenance'
-	| 'no_verify_workflow';
+	| 'no_verify_workflow'
+	| 'verify_workflow_outdated';
 
 export interface Risk {
 	code: RiskCode | string;

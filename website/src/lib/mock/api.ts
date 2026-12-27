@@ -19,6 +19,7 @@
 //   ?mock=terms-pending-member  the same, as a member (told an admin must accept)
 //   ?mock=personal      the signed-in user's personal account, reader App installed
 //   ?mock=long-name     a live registry with a long name (worldbuilding-dev), for checking wrapping
+// In ?mock=admin, stark's verifier workflow is out of date: its next steps offer the current one.
 // Billing scenarios, each with the single organisation acme (add &preview=0: in the preview they are all free):
 //   ?mock=free           3 members: free, live
 //   ?mock=free-again     4 members, with a paid subscription still running (the "you can cancel" note)
@@ -537,6 +538,12 @@ function onboarding(o: OrgModel): Onboarding {
 		verifier: o.slug
 			? {
 					installed: o.login !== 'acme',
+					// stark's workflow installs an older verifier.
+					outdated: o.login === 'stark',
+					edit_url:
+						o.login === 'stark'
+							? `https://github.com/${o.login}/crates-store/edit/main/.github/workflows/privatecrates-verify.yml`
+							: null,
 					published,
 					repository: `${o.login}/crates-store`,
 					path: '.github/workflows/privatecrates-verify.yml',

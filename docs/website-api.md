@@ -270,11 +270,15 @@ the installation's settings on GitHub, and its `detail` names the repository to 
 
 Once the registry exists, `verifier` is the recommended verifier workflow (SPEC §10.3), otherwise `null`:
 ```json
-{ "installed": false, "published": true, "repository": "acme/crates-store", "path": ".github/workflows/privatecrates-verify.yml", "add_url": "https://github.com/acme/crates-store/new/main?filename=…&value=…", "workflow": "…" }
+{ "installed": false, "outdated": false, "edit_url": null, "published": true, "repository": "acme/crates-store", "path": ".github/workflows/privatecrates-verify.yml", "add_url": "https://github.com/acme/crates-store/new/main?filename=…&value=…", "workflow": "…" }
 ```
-`installed` is whether the storage repository holds the workflow file; `published` whether the registry holds at least
-one crate, read from the server's copy of the storage repository's tree. The website offers the workflow while
-`published` is true and `installed` false: before the first publish there is nothing for it to check.
+`installed` is whether a file in the storage repository's `.github/workflows/` mentions `privatecrates-verify`;
+`published` whether the registry holds at least one crate, read from the server's copy of the storage repository's tree.
+The website offers the workflow while `published` is true and `installed` false: before the first publish there is
+nothing for it to check. `outdated` is true when it is installed but no such file holds the install step of the current
+`workflow` (it installs another release, or another way); `edit_url` is then GitHub's edit page for the first such file
+(`https://github.com/acme/crates-store/edit/main/.github/workflows/…`), otherwise `null`. The website then offers
+`workflow` to replace its contents.
 
 ### `POST /api/orgs/{org}/settings` `{"slug": "acme", "accept_terms": "2026-12-24", "allow_manual_publish": false, "billing_email": "billing@acme.example"}`
 Admin only. `allow_manual_publish` (optional, default `false`) is the admin's choice of whether crates may also be
@@ -409,7 +413,8 @@ discarded by a `push` webhook for the storage repository. `Cache-Control: no-sto
   version without provenance, allowed or not), `manual_publish_allowed` (manual publishing allowed: with no `crate` or `repository`, by the default in `privatecrates.toml`; with `repository`, by that repository's own setting; with `crate`, by its owners file), `name_clash`
   (a crate whose name exists on crates.io), `name_clash_unchecked` (crates.io could not be asked about the crate's
   name; such a report is rebuilt within a minute), `no_verify_workflow` (no file in the storage repository's
-  `.github/workflows/` mentions `privatecrates-verify`).
+  `.github/workflows/` mentions `privatecrates-verify`), `verify_workflow_outdated` (one does, but none installs the
+  release the current workflow pins; its `detail` names the file).
 - **`audit`**: the storage repository's commits that changed `index/`, `owners/` or `privatecrates.toml`, newest
   first, 50 per page. `commit` is the full sha; `audit_next_before` is the sha to pass as `?before=` for the next
   page, or `null` when there are no older entries (an unknown `before` gives an empty page). `at` is the commit date. `action` is one of `publish`,
