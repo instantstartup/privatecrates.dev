@@ -603,7 +603,8 @@ async fn onboarding_doc(state: &AppState, membership: &Membership) -> Result<Val
     }))
 }
 
-/// The verifier workflow (SPEC §10.3): whether the storage repository has one, where to add it, and whether the
+/// The verifier workflow (SPEC §10.3): whether the storage repository has one, whether it installs an older verifier
+/// (`outdated`, with GitHub's edit page for it), where to add it, and whether the
 /// registry holds a published crate (`published`), which is when the website offers it: before then there is
 /// nothing for it to check. An admin adds it with their own account: GitHub's new-file page, filled in, which they
 /// commit themselves (our storage App cannot write workflows, and should not maintain what checks it).
@@ -612,8 +613,22 @@ async fn verifier_json(
     tenant: &Tenant,
     published: bool,
 ) -> Result<Value, ApiError> {
-    let installed = crate::compliance::has_verify_workflow(state, tenant).await?;
+    use crate::compliance::VerifyWorkflow;
+    let found = crate::compliance::verify_workflow(state, tenant).await?;
     let github = state.config.github_web.as_str().trim_end_matches('/');
+    let outdated = match &found {
+        VerifyWorkflow::Installed {
+            path,
+            current: false,
+        } => Some(
+            url::Url::parse(&format!(
+                "{github}/{}/edit/{}/{path}",
+                tenant.storage_repo, tenant.branch
+            ))
+            .expect("a GitHub URL"),
+        ),
+        _ => None,
+    };
     let content =
         privatecrates_common::verifier::workflow(&state.config.tenant_base_url(&tenant.slug));
     let mut add_url = url::Url::parse(&format!(
@@ -626,7 +641,9 @@ async fn verifier_json(
         .append_pair("filename", privatecrates_common::verifier::WORKFLOW_PATH)
         .append_pair("value", &content);
     Ok(json!({
-        "installed": installed,
+        "installed": found != VerifyWorkflow::Missing,
+        "outdated": outdated.is_some(),
+        "edit_url": outdated.as_ref().map(url::Url::as_str),
         "published": published,
         "repository": tenant.storage_repo,
         "path": privatecrates_common::verifier::WORKFLOW_PATH,

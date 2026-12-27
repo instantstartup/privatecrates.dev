@@ -2191,5 +2191,38 @@ async fn the_verifier_is_recommended_until_it_is_added() {
         v["workflow"].as_str().unwrap(),
     );
     h.refresh().await;
-    assert_eq!(verifier().await["installed"], true);
+    let v = verifier().await;
+    assert_eq!(v["installed"], true);
+    assert_eq!(v["outdated"], false);
+    assert_eq!(v["edit_url"], Value::Null);
+}
+
+#[tokio::test]
+async fn an_older_verifier_workflow_is_offered_the_current_one() {
+    let h = Harness::start().await;
+    let token = h.fake.add_user("alice", "ghu_", &[]);
+    h.fake.add_member(&token, &h.org, "admin");
+    let admin = h.sign_in(&token).await;
+    let verifier = || async {
+        let response = h.api_get("/api/orgs/acme/onboarding", &admin).await;
+        assert_eq!(response.status(), 200);
+        response.json::<Value>().await.unwrap()["verifier"].clone()
+    };
+    let current = verifier().await["workflow"].as_str().unwrap().to_owned();
+    let path = ".github/workflows/privatecrates-verify.yml";
+
+    let older = current.replace(privatecrates_common::install::RELEASE_VERSION, "0.3.0");
+    h.fake.write_file(h.org.storage_repo, path, &older);
+    h.refresh().await;
+    let v = verifier().await;
+    assert_eq!(v["installed"], true);
+    assert_eq!(v["outdated"], true);
+    let edit = v["edit_url"].as_str().unwrap();
+    assert!(edit.ends_with(&format!("/edit/main/{path}")), "{edit}");
+
+    h.fake.write_file(h.org.storage_repo, path, &current);
+    h.refresh().await;
+    let v = verifier().await;
+    assert_eq!(v["outdated"], false);
+    assert_eq!(v["edit_url"], Value::Null);
 }

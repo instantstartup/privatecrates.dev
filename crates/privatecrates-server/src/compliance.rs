@@ -71,7 +71,10 @@ pub const AUDIT_PAGE: usize = 50;
 const CONCURRENCY: usize = 8;
 /// Where workflows live; one that runs the verifier mentions it.
 const WORKFLOWS_DIR: &str = ".github/workflows/";
-use privatecrates_common::verifier::VERIFIER;
+use privatecrates_common::{
+    install::RELEASE_VERSION,
+    verifier::{VERIFIER, installs_current_verifier},
+};
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -521,18 +524,37 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
             .await;
         risks.extend(name_risk(name, lookup));
     }
-    if !has_verify_workflow(state, tenant).await? {
-        risks.push(Risk {
-            code: "no_verify_workflow",
-            krate: None,
-            version: None,
-            repository: None,
-            detail: format!(
+    let verifier_risk = match verify_workflow(state, tenant).await? {
+        VerifyWorkflow::Missing => Some((
+            "no_verify_workflow",
+            format!(
                 "no workflow in {} runs {VERIFIER}, the independent check of everything this service writes; see \
                  {}/docs/verify",
                 tenant.storage_repo,
                 state.config.apex_url()
             ),
+        )),
+        VerifyWorkflow::Installed {
+            path,
+            current: false,
+        } => Some((
+            "verify_workflow_outdated",
+            format!(
+                "{path} in {} installs a different {VERIFIER} than the current workflow ({RELEASE_VERSION}), so it \
+                 may fail or check less; replace it with the workflow at {}/docs/verify",
+                tenant.storage_repo,
+                state.config.apex_url()
+            ),
+        )),
+        VerifyWorkflow::Installed { current: true, .. } => None,
+    };
+    if let Some((code, detail)) = verifier_risk {
+        risks.push(Risk {
+            code,
+            krate: None,
+            version: None,
+            repository: None,
+            detail,
         });
     }
 
@@ -878,19 +900,46 @@ async fn asset_bytes(
     }
 }
 
-/// Whether a workflow in the storage repository runs the verifier.
-pub(crate) async fn has_verify_workflow(
+/// Whether a workflow in the storage repository runs the verifier, and whether it installs the current one.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum VerifyWorkflow {
+    Missing,
+    /// `path` is the first workflow that mentions the verifier, when none installs the current one.
+    Installed {
+        path: String,
+        current: bool,
+    },
+}
+
+/// Reads the storage repository's workflows. One that installs the current verifier makes it current, so an extra,
+/// older workflow beside it is no cause to ask for an update.
+pub(crate) async fn verify_workflow(
     state: &AppState,
     tenant: &Tenant,
-) -> Result<bool, ApiError> {
+) -> Result<VerifyWorkflow, ApiError> {
+    let mut found = VerifyWorkflow::Missing;
     for path in tenant.paths(WORKFLOWS_DIR) {
-        if let Some((_, content)) = tenant.file(&state.gh, &state.blobs, &path).await?
-            && String::from_utf8_lossy(&content).contains(VERIFIER)
-        {
-            return Ok(true);
+        let Some((_, content)) = tenant.file(&state.gh, &state.blobs, &path).await? else {
+            continue;
+        };
+        let content = String::from_utf8_lossy(&content);
+        if !content.contains(VERIFIER) {
+            continue;
+        }
+        if installs_current_verifier(&content) {
+            return Ok(VerifyWorkflow::Installed {
+                path,
+                current: true,
+            });
+        }
+        if found == VerifyWorkflow::Missing {
+            found = VerifyWorkflow::Installed {
+                path,
+                current: false,
+            };
         }
     }
-    Ok(false)
+    Ok(found)
 }
 
 /// What part of the storage repository a commit changed, most significant first.
