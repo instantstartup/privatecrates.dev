@@ -65,9 +65,35 @@ jobs:
     )
 }
 
+/// Whether a workflow installs the verifier the way [`workflow`] does today: with its install step, or our composite
+/// action, at [`RELEASE_VERSION`](crate::install::RELEASE_VERSION). An older workflow may install from an address that
+/// no longer serves the verifier, or check less, so once the pinned release moves every older one is out of date.
+pub fn installs_current_verifier(workflow: &str) -> bool {
+    workflow.contains(&crate::install::ci_step(VERIFIER))
+        || workflow.contains(&crate::install::ci_action_step(VERIFIER))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workflow_is_current_only_with_today_s_install_step() {
+        use crate::install::{RELEASE_VERSION, ci_action_step};
+        for url in ["https://acme.privatecrates.dev", "https://globex.example"] {
+            assert!(installs_current_verifier(&workflow(url)), "{url}");
+        }
+        let current = workflow("https://acme.privatecrates.dev");
+        let older = current.replace(RELEASE_VERSION, "0.3.0");
+        assert!(!installs_current_verifier(&older));
+        let unpinned = "jobs:\n  verify:\n    steps:\n      - run: cargo install privatecrates-verify\n      - run: privatecrates-verify\n";
+        assert!(!installs_current_verifier(unpinned));
+        let action = format!(
+            "jobs:\n  verify:\n    steps:\n{}      - run: privatecrates-verify\n",
+            ci_action_step(VERIFIER)
+        );
+        assert!(installs_current_verifier(&action));
+    }
 
     #[test]
     fn the_workflow_pins_this_version() {
