@@ -291,6 +291,52 @@ async fn an_installation_past_its_hourly_budget_is_refused_until_the_hour_resets
 }
 
 #[tokio::test]
+async fn an_asset_asked_for_with_two_accept_headers_answers_its_description() {
+    let fake = FakeGitHub::start().await;
+    let org = fake.add_org("acme", "acme");
+    fake.add_release(org.storage_repo, "lib-1.0.0", "lib-1.0.0.crate", b"bytes");
+    let token = installation_token(&fake, STORAGE_APP_ID, org.storage_installation).await;
+    let release = get_json(
+        &fake,
+        "/repos/acme/crates-store/releases/tags/lib-1.0.0",
+        &token,
+    )
+    .await;
+    let id = release["assets"][0]["id"].as_u64().expect("an asset ID");
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("a client");
+    let ask = |accept: &[&str]| {
+        let mut request = client
+            .get(format!(
+                "{}/repos/acme/crates-store/releases/assets/{id}",
+                fake.url
+            ))
+            .bearer_auth(&token);
+        for value in accept {
+            request = request.header("Accept", *value);
+        }
+        request.send()
+    };
+
+    for accept in [
+        &["application/vnd.github+json", "application/octet-stream"][..],
+        &[],
+    ] {
+        let response = ask(accept).await.expect("the fake answers");
+        assert_eq!(response.status(), 200, "Accept {accept:?}");
+        let description: Value = response.json().await.expect("a JSON answer");
+        assert_eq!(description["name"], "lib-1.0.0.crate", "Accept {accept:?}");
+    }
+    let response = ask(&["application/octet-stream"])
+        .await
+        .expect("the fake answers");
+    assert_eq!(response.status(), 302);
+    assert!(header(&response, "location").starts_with(&format!("{}/signed/", fake.url)));
+}
+
+#[tokio::test]
 async fn a_release_takes_an_asset_larger_than_two_megabytes() {
     let fake = FakeGitHub::start().await;
     let org = fake.add_org("acme", "acme");

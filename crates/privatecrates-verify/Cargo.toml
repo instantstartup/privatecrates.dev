@@ -35,3 +35,4 @@ pkg-fmt = "zip"
 [dev-dependencies]
 privatecrates-testkit = { path = "../privatecrates-testkit" }
 tempfile = "3.27.0"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros"] }
