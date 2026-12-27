@@ -32,7 +32,7 @@
 		{
 			"binding": "DB",
 			"database_name": "privatecrates-status",
-			"database_id": "9bef8b01-e6eb-459d-b303-0ff4160979af",
+			"database_id": "255700dd-9e66-43db-8b80-37ec836f8815",
 			"migrations_dir": "migrations"
 		}
 	],
