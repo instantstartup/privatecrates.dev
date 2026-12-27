@@ -224,4 +224,4 @@ step_back = "docs/agents/step_back.md"
 [crate-lines]
 
 [crate-lines.split]
-lines = 10000
+lines = 45000
