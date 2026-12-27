@@ -8,6 +8,7 @@ import {
 	cellProblems,
 	handWrittenExceptions,
 	handWrittenSummaries,
+	markdownProse,
 	MIGRATIONS,
 	outsideTrustBoundary,
 	problems,
@@ -291,6 +292,18 @@ test('a SPEC summary inside §10.1 passes, and the same summary outside it is fo
 	const outside = ['## 1. Purpose', summary, '### 10.1 Trust boundary', 'The table.'].join('\n');
 	assert.deepEqual(handWrittenSummaries(outsideTrustBoundary(inside), pattern), []);
 	assert.deepEqual(handWrittenSummaries(outsideTrustBoundary(outside), pattern), [2]);
+});
+
+test('a fenced command naming two tables passes, and the same words in prose after it are found', () => {
+	const command = "psql -c 'delete from slug_holders;' -c 'delete from index_heads;'";
+	const text = ['Run', '', '```sh', command, '```', '', `Then ${command}`].join('\n');
+	assert.deepEqual(handWrittenSummaries(markdownProse(text), pattern), [7]);
+	assert.equal(markdownProse(text).split('\n').length, text.split('\n').length);
+});
+
+test('a fence closes only on its own character, at least as long, and one left open runs to the end', () => {
+	const text = ['~~~~', '```', '~~~ not a close', '~~~~~', 'prose', '```rust', 'code'].join('\n');
+	assert.equal(markdownProse(text), ['.', '.', '.', '.', 'prose', '.', '.'].join('\n'));
 });
 
 test('a hand-written summary is named by file and line', () => {

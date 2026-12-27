@@ -8,7 +8,8 @@
 // strings of the Rust under crates/) that names two of the records together by hand, or says by hand why one is kept
 // after a deletion request: such a sentence falls behind the list when a table is added. A record is named by its
 // table's name or by one of its `mentions` in durable-records.json, so every record listed there is covered. Pages
-// render the list from durable-records.json; documents and code point at SPEC §10.1.
+// render the list from durable-records.json; documents and code point at SPEC §10.1. Only prose is read: Markdown's
+// fenced code blocks (a command must name the tables it acts on) and Rust outside its comments and strings are not.
 //
 // Run: node scripts/check-durable-records.js (`pnpm lint` runs it; it needs the whole repository checked out).
 
@@ -183,6 +184,37 @@ export function outsideTrustBoundary(markdown) {
 	return lines.map((line, i) => (start >= 0 && i >= start && i < end ? '' : line)).join('\n');
 }
 
+/** A Markdown code fence's opening or closing line: its run of backticks or tildes (group 1), then its info string. */
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
+
+/**
+ * `markdown` with each fenced code block, its fences included, replaced line for line by a lone full stop, so that a
+ * command naming tables is not read as prose, prose either side of it is not read as one sentence, and every line keeps
+ * its number. A fence closes on a line of the same character, at least as long, with nothing after it; a fence left
+ * open runs to the end.
+ */
+export function markdownProse(markdown) {
+	let open = null;
+	return markdown
+		.split('\n')
+		.map((line) => {
+			const fence = FENCE.exec(line);
+			if (open === null) {
+				if (fence === null) return line;
+				open = fence[1];
+			} else if (
+				fence !== null &&
+				fence[1][0] === open[0] &&
+				fence[1].length >= open.length &&
+				fence[2].trim() === ''
+			) {
+				open = null;
+			}
+			return '.';
+		})
+		.join('\n');
+}
+
 /**
  * A Rust comment or string (group 1, kept), or a char literal or a lifetime's quote (code). Matching a char literal
  * whole keeps `'"'` from opening a string; a quote no char literal starts is a lifetime's. A byte string's `b` is
@@ -287,8 +319,8 @@ function rustFiles(dir) {
 
 /**
  * The texts that must not name the durable records by hand, as `{ name, text }`, each name from the repository's root:
- * the website's `.svelte` and `.ts` sources, SPEC.md outside §10.1, the top-level docs, and the comments and strings
- * of the `.rs` files under crates/ (build directories left out).
+ * the website's `.svelte` and `.ts` sources, SPEC.md outside §10.1 and the top-level docs outside their fenced code
+ * blocks, and the comments and strings of the `.rs` files under crates/ (build directories left out).
  */
 export function readSummarySources() {
 	const read = (name) => ({ name, text: readFileSync(join(ROOT, name), 'utf8') });
@@ -297,8 +329,9 @@ export function readSummarySources() {
 		.map((name) => read(`website/src/${name}`));
 	const docs = readdirSync(join(ROOT, 'docs'))
 		.filter((name) => name.endsWith('.md'))
-		.map((name) => read(`docs/${name}`));
-	const spec = { name: 'SPEC.md', text: outsideTrustBoundary(readFileSync(SPEC, 'utf8')) };
+		.map((name) => read(`docs/${name}`))
+		.map(({ name, text }) => ({ name, text: markdownProse(text) }));
+	const spec = { name: 'SPEC.md', text: markdownProse(outsideTrustBoundary(readFileSync(SPEC, 'utf8'))) };
 	const rustNames = rustFiles('crates').sort();
 	const rust = rustNames.map((name) => ({ name, text: rustProse(read(name).text) }));
 	return [...website, spec, ...docs, ...rust];
