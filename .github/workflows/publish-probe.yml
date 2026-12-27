@@ -4,7 +4,9 @@ name: Publish probe
 # registry and reads it back; the daily run reads the latest release. Schedules and hand runs come from the default
 # branch, dev. A push or hand run first waits until dev serves its commit, or a newer one containing it, so that it
 # publishes to the server built from it. A failed scheduled run e-mails the account that last changed the cron line
-# below.
+# below. Every run then checks the dev registry's whole storage repository with privatecrates-verify built from the
+# run's commit, so a push to dev that changes the verifier or privatecrates-common, the storage format it reads, runs
+# it too.
 on:
   schedule:
     - cron: "41 5 * * *"
@@ -14,6 +16,8 @@ on:
     paths:
       - "ci/publish-probe/**"
       - ".github/workflows/publish-probe.yml"
+      - "crates/privatecrates-verify/**"
+      - "crates/privatecrates-common/**"
 
 permissions: {}
 
@@ -27,7 +31,7 @@ env:
 
 jobs:
   probe:
-    name: Publish the probe crate (by hand or on push to dev) and read it back
+    name: Publish the probe crate (by hand or on push to dev), read it back and verify the dev store
     runs-on: ubuntu-24.04
     timeout-minutes: 80 # up to 60 waiting for dev's deploy
     permissions:
@@ -68,9 +72,9 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build the credential provider
+      - name: Build the credential provider and the verifier
         run: |
-          cargo build --locked --release -p cargo-credential-privatecrates
+          cargo build --locked --release -p cargo-credential-privatecrates -p privatecrates-verify
           echo "$GITHUB_WORKSPACE/target/release" >> "$GITHUB_PATH"
       - name: Set the version to 0.0.${{ github.run_number }}
         if: github.event_name != 'schedule'
@@ -111,3 +115,28 @@ jobs:
           cargo generate-lockfile
           cargo fetch --locked
           grep -A1 '^name = "privatecrates-publish-probe"$' Cargo.lock
+      - name: Check the dev store's read token
+        env:
+          TOKEN: ${{ secrets.DEV_STORE_READ_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::DEV_STORE_READ_TOKEN is not set; the verify step needs a read-only token on instantstartup/privatecrates-dev-store (docs/deploy.md §12)"
+            exit 1
+          fi
+      # checkout writes only under the workspace, so the store's clone is there, beside the build.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: instantstartup/privatecrates-dev-store
+          token: ${{ secrets.DEV_STORE_READ_TOKEN }}
+          path: dev-store
+          fetch-depth: 0 # the verifier reads the store's whole history
+          persist-credentials: false
+      - name: Verify the dev registry's store
+        env:
+          GITHUB_TOKEN: ${{ secrets.DEV_STORE_READ_TOKEN }}
+        run: >-
+          privatecrates-verify
+          --registry https://instantstartup.dev.privatecrates.dev
+          --repo instantstartup/privatecrates-dev-store
+          --storage-app 'privatecrates-dev-storage[bot]'
+          --clone "$GITHUB_WORKSPACE/dev-store"
