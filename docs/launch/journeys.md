@@ -55,9 +55,9 @@ What the walks found, one line each, with the code or page that shows it; each i
    [`cargo privatecrates`](#cargo-privatecrates-cratescargo-privatecratessrcerrorrs)). Each now names a next step,
    and a test over each crate's error type refuses a variant without one, by the server's rule
    (`privatecrates_testkit::next_step`). Cargo's own "registry URL not supported" is unchanged.
-9. **Resolved: page claims the code did not back.** `/` and `/trust` say terms acceptances are the only thing stored,
-   but provenance fingerprints are too (`migrations/0003_provenance_verdicts.sql`; `/trust` says so further down);
-   `/trust` in preview lists "requests to join the preview" as stored, a table migration 0004 dropped; `/trust`'s
+9. **Resolved: page claims the code did not back.** `/` and `/trust` say one record is the only thing stored,
+   but a second is too (`migrations/0003_provenance_verdicts.sql`; `/trust` says so further down; SPEC §10.1 lists
+   each); `/trust` in preview lists "requests to join the preview" as stored, a table migration 0004 dropped; `/trust`'s
    "In logs" and Grafana rows say organisation, registry and crate names are logged, where the server logs the
    organisation's id and no crate names; `/trust`'s log retention names Railway's 30 days, and logs go nowhere else:
    Grafana Cloud is off in both environments (`deploy.md` §7) and no longer listed;
@@ -109,7 +109,7 @@ list is not available right now" with a retry button when it cannot.
 
 | Page | Claim | What the code does |
 |---|---|---|
-| `/` ("We hold nothing that matters"), `/trust` hero and "Held by PrivateCrates" table, `/trust` "Limiting the damage" | the only thing stored is the record of terms acceptances | the same database also holds fingerprints of verified provenance (`migrations/0003_provenance_verdicts.sql`), which `/trust` itself describes a few paragraphs lower ("Stored: fingerprints of verified provenance") |
+| `/` ("We hold nothing that matters"), `/trust` hero and "Held by PrivateCrates" table, `/trust` "Limiting the damage" | one record is the only thing stored | the same database also holds a second record (`migrations/0003_provenance_verdicts.sql`; SPEC §10.1 lists each), which `/trust` itself describes a few paragraphs lower ("Stored: fingerprints of verified provenance") |
 | `/trust` hero, while `PREVIEW` is on (as now) | "and requests to join the preview" are stored | that table was dropped (`migrations/0004_drop_invitation_requests.sql`) |
 | `/trust` "In logs", and the Grafana Labs row once in `website/src/lib/trust.ts` (since removed) | logs hold organisation and registry names and crate names | the server logs organisations by id and keeps crate and organisation names out of its log lines (`publish.rs` logs `org_id` and `version`; `error.rs` `InternalReason`; `lib.rs` `telemetry_never_names_a_crate_or_organisation`). The page says more is logged than is |
 | `/trust` "Logged" | logs are kept 30 days, Railway's retention | logs go to Grafana Cloud only with the `GRAFANA_CLOUD_*` variables set, which neither environment sets (`deploy.md` §7), so Railway's retention is the only one; `trust.ts` no longer lists Grafana Labs |
