@@ -165,7 +165,7 @@ mod tests {
 
     use super::Error;
 
-    privatecrates_testkit::error_variants!(
+    privatecrates_next_steps::error_variants!(
         Error;
         Auth,
         Invalid,
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn every_cli_error_names_a_next_step() {
-        privatecrates_testkit::assert_next_steps(VARIANTS, variant, &examples(), EXEMPT);
+        privatecrates_next_steps::assert_next_steps(VARIANTS, variant, &examples(), EXEMPT);
     }
 
     #[test]

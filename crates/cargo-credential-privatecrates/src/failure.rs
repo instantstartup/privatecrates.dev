@@ -110,7 +110,7 @@ impl From<Failure> for cargo_credential::Error {
 mod tests {
     use super::*;
 
-    privatecrates_testkit::error_variants!(
+    privatecrates_next_steps::error_variants!(
         Failure;
         Auth,
         NoIdTokenPermission,
@@ -201,6 +201,6 @@ mod tests {
 
     #[test]
     fn every_failure_names_a_next_step() {
-        privatecrates_testkit::assert_next_steps(VARIANTS, variant, &examples(), EXEMPT);
+        privatecrates_next_steps::assert_next_steps(VARIANTS, variant, &examples(), EXEMPT);
     }
 }

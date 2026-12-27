@@ -31,13 +31,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub mod kms;
-mod messages;
 pub mod ratelimit;
 pub mod stripe;
 #[cfg(test)]
 mod tests;
 
-pub use messages::{assert_next_steps, next_step};
 use ratelimit::{Admit, RateLimits};
 
 /// An RSA key generated for this test run: never written to disk or committed, so there is no key to leak or to

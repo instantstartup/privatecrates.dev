@@ -23,7 +23,7 @@ time = "0.3.55"
 url = "2.5.9"
 
 [dev-dependencies]
-privatecrates-testkit = { path = "../privatecrates-testkit" }
+privatecrates-next-steps = { path = "../privatecrates-next-steps" }
 
 [lints]
 workspace = true

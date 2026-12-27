@@ -24,6 +24,7 @@ with GitHub's device flow through a Cargo credential provider; CI needs no store
 | [`crates/privatecrates-rate`](crates/privatecrates-rate) | Rate limits for the server: a token bucket, the admission of new tokens, and the pace of crates.io requests (not published) | BUSL-1.1 |
 | [`crates/privatecrates-capped-download`](crates/privatecrates-capped-download) | A download the server reads under a cap, refused whole once past it (not published) | BUSL-1.1 |
 | [`crates/privatecrates-testkit`](crates/privatecrates-testkit) | Fake GitHub and fixtures for the tests (not published) | MIT OR Apache-2.0 |
+| [`crates/privatecrates-next-steps`](crates/privatecrates-next-steps) | The rule error messages are held to, for the tests (not published) | MIT OR Apache-2.0 |
 | [`website/`](website) | SvelteKit static site, served by the server on the apex host | BUSL-1.1 |
 | [`status/`](status) | Status page: a Cloudflare Worker that probes the service from outside it | BUSL-1.1 |
 | [`docs/`](docs) | [`website-api.md`](docs/website-api.md) (website ↔ server contract), [`deploy.md`](docs/deploy.md) (deployment) | |

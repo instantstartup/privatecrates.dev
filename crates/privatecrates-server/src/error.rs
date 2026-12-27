@@ -1260,7 +1260,7 @@ mod tests {
             .iter()
             .filter(|(code, _)| !EXEMPT.iter().any(|(c, _)| c == code))
             .filter_map(|(code, message)| {
-                privatecrates_testkit::next_step(message)
+                privatecrates_next_steps::next_step(message)
                     .err()
                     .map(|why| format!("{code}: {why}: \"{message}\""))
             })

@@ -2579,6 +2579,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "privatecrates-next-steps"
+version = "0.1.0"
+
+[[package]]
 name = "privatecrates-rate"
 version = "0.1.0"
 dependencies = [
@@ -2615,6 +2619,7 @@ dependencies = [
  "privatecrates-common",
  "privatecrates-crate-file",
  "privatecrates-keyed-lock",
+ "privatecrates-next-steps",
  "privatecrates-rate",
  "privatecrates-testkit",
  "privatecrates-verify",
