@@ -856,6 +856,7 @@ has succeeded, a later failure leaves `/healthz` at `ok` and the last known tena
 | `READER_APP_CLIENT_SECRET` | App settings → *Generate a new client secret*; set; deploy; delete the old one | none if the new secret is set and deployed before the old one is deleted; deleting or revoking the one in use at GitHub breaks sign-in at once (registries, discovery and `/healthz` carry on) |
 | `STRIPE_WEBHOOK_SECRET` | Dashboard → webhook → *Roll secret* (Stripe keeps the old one valid for a period you choose) | none |
 | `STRIPE_SECRET_KEY` | Dashboard → API keys → *Roll key* | none if set before the old key expires |
+| `DEV_STORE_READ_TOKEN` (repository Actions secret on `instantstartup/privatecrates.dev`) | new fine-grained token, resource owner `instantstartup`, repository `instantstartup/privatecrates-dev-store` alone, permission Contents read-only; set the secret; run the publish probe by hand (§14.8); then delete the old token | none if set before the old token expires; once it expires the publish probe's verify fails red until it is replaced |
 | `GHCR_PULL_TOKEN` (GitHub environments `dev` and `production`) | new classic token with `read:packages` alone, on `GHCR_PULL_USER`'s account; set it in both environments; push to `dev`, or re-run the last deploy job in each environment; then delete the old token | none if set before the old token expires (§6.1) |
 
 After any rotation, run §9's sign-in and webhook checks on each site.
@@ -1180,16 +1181,21 @@ on.
 
 `.github/workflows/publish-probe.yml` checks publishing and reading on dev's `instantstartup` registry
 (`https://instantstartup.dev.privatecrates.dev`), with the credential provider built from the checkout and the
-job's OIDC token, no secrets. Run by hand (*Actions → Publish probe → Run workflow*), it publishes `ci/publish-probe`
-as version `0.0.<run number>`, then resolves exactly that version from the index and downloads it. A push to `dev` that
-changes `ci/publish-probe/**` or the workflow file runs the same publish and read. A push or hand run first waits, up
-to 60 minutes, until dev's `/api/status` reports the run's commit or a newer one containing it, and fails red if it
-never does. Once a day it resolves and downloads the newest `0.0.x`, publishing nothing. A failed run is red in the
-Actions tab, and GitHub e-mails a failed scheduled run to the account that last changed the workflow's `cron` line on
-`dev`. The schedule runs from `dev`, the default branch, and GitHub turns it off after 60 days with no activity in the
-repository, as for §14.7. The daily reads fail until one run has published a release. Releases are immutable, so each
-publishing run keeps one for good, and re-running a run whose publish step passed fails on the version it already
-published: start a new run instead.
+job's OIDC token. Run by hand (*Actions → Publish probe → Run workflow*), it publishes `ci/publish-probe` as version
+`0.0.<run number>`, then resolves exactly that version from the index and downloads it. A push to `dev` that changes
+`ci/publish-probe/**`, `crates/privatecrates-verify/**`, `crates/privatecrates-common/**` or the workflow file runs the
+same publish and read. A push or hand run first waits, up to 60 minutes, until dev's `/api/status` reports the run's
+commit or a newer one containing it, and fails red if it never does. Once a day it resolves and downloads the newest
+`0.0.x`, publishing nothing. A failed run is red in the Actions tab, and GitHub e-mails a failed scheduled run to the
+account that last changed the workflow's `cron` line on `dev`. The schedule runs from `dev`, the default branch, and
+GitHub turns it off after 60 days with no activity in the repository, as for §14.7. The daily reads fail until one run
+has published a release. Releases are immutable, so each publishing run keeps one for good, and re-running a run whose
+publish step passed fails on the version it already published: start a new run instead.
+
+Every run, the daily one too, then clones `instantstartup/privatecrates-dev-store`, the registry's storage repository,
+with the repository secret `DEV_STORE_READ_TOKEN` (§12), and runs `privatecrates-verify`, built from the run's commit,
+over its whole history as `privatecrates-dev-storage[bot]`, the dev storage App. A finding, a failure to read GitHub or
+the store, or an unset or expired secret turns the run red. A run whose publish or read failed stops before it.
 
 ## 15. Sources
 
