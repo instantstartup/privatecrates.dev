@@ -162,8 +162,10 @@ impl Remote for GitHub {
         let context = format!("asset {}", asset.id);
         // The redirect goes to a signed URL on another host; reqwest drops the token when following it.
         let response = self
-            .get(&format!("/releases/assets/{}", asset.id), GITHUB_JSON)
-            .header("Accept", "application/octet-stream")
+            .get(
+                &format!("/releases/assets/{}", asset.id),
+                "application/octet-stream",
+            )
             .send()
             .and_then(|r| r.error_for_status())
             .map_err(http(&context))?;
