@@ -281,7 +281,7 @@ dependencies = [
  "cargo-credential",
  "privatecrates-auth",
  "privatecrates-common",
- "privatecrates-testkit",
+ "privatecrates-next-steps",
  "reqwest",
  "serde",
  "serde_json",
@@ -298,7 +298,7 @@ dependencies = [
  "clap",
  "privatecrates-auth",
  "privatecrates-common",
- "privatecrates-testkit",
+ "privatecrates-next-steps",
  "reqwest",
  "serde",
  "serde_json",
@@ -1593,7 +1593,7 @@ dependencies = [
  "apple-native-keyring-store",
  "dbus-secret-service-keyring-store",
  "keyring-core",
- "privatecrates-testkit",
+ "privatecrates-next-steps",
  "reqwest",
  "serde",
  "serde_json",
@@ -1641,6 +1641,10 @@ version = "0.1.0"
 dependencies = [
  "tokio",
 ]
+
+[[package]]
+name = "privatecrates-next-steps"
+version = "0.1.0"
 
 [[package]]
 name = "privatecrates-rate"
