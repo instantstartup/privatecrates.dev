@@ -54,7 +54,7 @@ What the walks found, one line each, with the code or page that shows it; each i
    [The credential provider](#the-credential-provider-cargo-credential-privatecrates-privatecrates-auth) and
    [`cargo privatecrates`](#cargo-privatecrates-cratescargo-privatecratessrcerrorrs)). Each now names a next step,
    and a test over each crate's error type refuses a variant without one, by the server's rule
-   (`privatecrates_testkit::next_step`). Cargo's own "registry URL not supported" is unchanged.
+   (`privatecrates_next_steps::next_step`). Cargo's own "registry URL not supported" is unchanged.
 9. **Resolved: page claims the code did not back.** `/` and `/trust` say terms acceptances are the only thing stored,
    but provenance fingerprints are too (`migrations/0003_provenance_verdicts.sql`; `/trust` says so further down);
    `/trust` in preview lists "requests to join the preview" as stored, a table migration 0004 dropped; `/trust`'s
@@ -415,7 +415,7 @@ Stripe's deliveries, not a person.
 
 Every other code's message now names what to do next, and the server's test
 `error::tests::every_error_names_a_next_step` refuses a new code without a next step, by the rule the client tools'
-tests also use (`privatecrates_testkit::next_step`): some clause after the first must hold an instruction, or say
+tests also use (`privatecrates_next_steps::next_step`): some clause after the first must hold an instruction, or say
 there is nothing to do. Codes added since the first walk pass it too: `publish::name_taken` (a name that differs from
 one in the registry only by `-` and `_`, answered only to a caller who can read that crate's owning repository; anyone
 else gets `registry::not_found`), `billing::trial_not_started`, `account::new_registries_paused`,
