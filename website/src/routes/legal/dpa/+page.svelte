@@ -196,7 +196,9 @@
 				<li>HTTPS only with HSTS; an encrypted, <code>HttpOnly</code> session cookie.</li>
 				<li>Immutable releases, GitHub-signed provenance and an open-source verifier the customer runs.</li>
 				<li>
-					Secrets held as encrypted environment variables at the hosting provider, with rotation procedures.
+					Signing keys held in a cloud key management service, which signs for the processor, and the session
+					key encrypted by it; other secrets held as encrypted environment variables at the hosting provider,
+					with rotation procedures.
 				</li>
 			</ul>
 
