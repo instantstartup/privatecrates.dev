@@ -2880,12 +2880,18 @@ async fn download_asset(
         .releases
         .values()
         .any(|r| r.repo == repo && r.assets.contains(&id));
-    if !owned
-        || headers
-            .get(header::ACCEPT)
-            .is_none_or(|v| v != "application/octet-stream")
-    {
+    if !owned {
         return error(StatusCode::NOT_FOUND, "Not Found");
+    }
+    // Like GitHub: the bytes only for a request whose one Accept is octet-stream; any other, a second
+    // Accept included, gets the asset's description.
+    let mut accept = headers.get_all(header::ACCEPT).iter();
+    let bytes = matches!(
+        (accept.next(), accept.next()),
+        (Some(v), None) if v == "application/octet-stream"
+    );
+    if !bytes {
+        return Json(asset_json(&w.assets[&id])).into_response();
     }
     (
         StatusCode::FOUND,
