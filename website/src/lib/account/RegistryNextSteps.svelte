@@ -116,9 +116,9 @@
 	<section class="card" aria-labelledby="verifier-outdated-{org}">
 		<h3 id="verifier-outdated-{org}">Update the verifier workflow</h3>
 		<p>
-			The workflow in {verifier.outdated.path} installs a different <code>privatecrates-verify</code> than
-			today's workflow, so it can fail on every run without telling anyone. Replace its contents with the
-			workflow below, then commit.
+			The workflow in {verifier.outdated.path} installs a different <code>privatecrates-verify</code> than today's
+			workflow, so it can fail on every run without telling anyone. Replace its contents with the workflow below,
+			then commit.
 		</p>
 		<div class="actions">
 			<a class="btn btn-primary" href={verifier.outdated.edit_url} target="_blank" rel="noopener">
