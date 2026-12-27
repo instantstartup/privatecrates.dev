@@ -1,6 +1,4 @@
-//! Our own records (docs/preview.md §2): which organisation admin accepted which version of the terms, and when;
-//! fingerprints of provenance the compliance dashboard has verified; which organisation holds each registry name; and
-//! which repository holds each organisation's crates.
+//! Our own records, the tables SPEC §10.1 lists (docs/preview.md §2).
 //!
 //! Everything else PrivateCrates knows comes from GitHub or Stripe. Acceptances are the exception: they are our
 //! evidence, so they are kept in our own Postgres rather than in the customer's storage repository, which the
