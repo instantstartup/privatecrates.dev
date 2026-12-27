@@ -218,3 +218,8 @@ worker = "docs/agents/worker.md"
 reviewer = "docs/agents/reviewer.md"
 orchestrator = "docs/agents/orchestrator.md"
 step_back = "docs/agents/step_back.md"
+
+# The packages' size limits, which keel's structure reads: a package past the split line is listed for a split.
+# They were set on 2026-12-27 above that day's largest packages, so today's outliers are listed rather than refused.
+[crate-lines.split]
+lines = 45000
