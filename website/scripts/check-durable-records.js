@@ -6,8 +6,9 @@
 //
 // It also fails on a sentence elsewhere (the website's source, SPEC.md outside §10.1, docs/*.md, and the comments and
 // strings of the Rust under crates/) that names two of the records together by hand, or says by hand why one is kept
-// after a deletion request: such a sentence falls behind the list when a table is added. Pages render the list from
-// durable-records.json; documents and code point at SPEC §10.1.
+// after a deletion request: such a sentence falls behind the list when a table is added. A record is named by its
+// table's name or by one of its `mentions` in durable-records.json, so every record listed there is covered. Pages
+// render the list from durable-records.json; documents and code point at SPEC §10.1.
 //
 // Run: node scripts/check-durable-records.js (`pnpm lint` runs it; it needs the whole repository checked out).
 
@@ -118,6 +119,10 @@ export function cellProblems(rows, records) {
 					`durable-records: src/lib/durable-records.json's \`${record.table}\` has no \`${field}\`; add it`
 				);
 		}
+		if (!mentionsOf(record))
+			found.push(
+				`durable-records: src/lib/durable-records.json's \`${record.table}\` has no \`mentions\`; add the words that name it in prose`
+			);
 		const exception = record.onDeletionRequest;
 		if (typeof record.personal === 'string' && (typeof exception !== 'string' || exception === ''))
 			found.push(
@@ -188,11 +193,12 @@ const RUST_TEXT =
 
 /**
  * `source`, Rust, with every character outside a comment or string literal replaced by a space and newlines kept, so
- * that identifiers are not read as prose and every line keeps its number. Comments and strings are kept whole, their
- * delimiters included; nested block comments are not tracked.
+ * that identifiers are not read as prose and every line keeps its number. Code between two literals also ends a
+ * sentence, so that separate strings (two queries, say) are not read as one. Comments and strings are kept whole,
+ * their delimiters included; nested block comments are not tracked.
  */
 export function rustProse(source) {
-	const blank = (code) => code.replace(/[^\n]/g, ' ');
+	const blank = (code) => (/\S/.test(code) ? '. ' : '') + code.replace(/[^\n]/g, ' ');
 	let out = '';
 	let end = 0;
 	for (const match of source.matchAll(RUST_TEXT)) {
@@ -203,16 +209,42 @@ export function rustProse(source) {
 	return out + blank(source.slice(end));
 }
 
-/** A record is named in prose or by its table's name. */
-const TERMS = String.raw`terms[ _]acceptances?|accepted (?:our|the) terms`;
-/** "Registry name" alone is not enough: setup steps name it beside accepting the terms. */
-const OTHERS = String.raw`provenance|fingerprints?|holds? each registry name|slug[ _]holders?`;
+/** A record's `mentions` when they are a non-empty list of strings, else null. */
+function mentionsOf(record) {
+	const { mentions } = record;
+	const valid = Array.isArray(mentions) && mentions.length > 0 && mentions.every((m) => typeof m === 'string');
+	return valid ? mentions : null;
+}
+
 /** Within one sentence: any character but a full stop that ends one, which a space or the text's end follows. */
 const SAME_SENTENCE = String.raw`(?:[^.]|\.(?=\S)){0,160}?`;
-const TWO_RECORDS = new RegExp(
-	`(?:${TERMS})${SAME_SENTENCE}(?:${OTHERS})|(?:${OTHERS})${SAME_SENTENCE}(?:${TERMS})`,
-	'gi'
-);
+
+/**
+ * A pattern (global, any case) matching a sentence that names one of `records` and then another: each is named by its
+ * table's name, `_` read as a space too and its plural's `s` optional, or by one of its `mentions`. Throws naming the
+ * record when a mention is not a valid pattern.
+ */
+export function twoRecords(records) {
+	const named = records.map((record) => {
+		const table = record.table.replace(/s$/, '').replaceAll('_', '[ _]') + 's?';
+		const mentions = mentionsOf(record) ?? [];
+		for (const mention of mentions) {
+			try {
+				RegExp(mention);
+			} catch (e) {
+				throw new Error(
+					`durable-records: \`${record.table}\`'s mention \`${mention}\` is not a valid pattern: ${e.message}`
+				);
+			}
+		}
+		return `(?:${[table, ...mentions].join('|')})`;
+	});
+	const pairs = named.flatMap((first, i) =>
+		named.filter((_, j) => j !== i).map((second) => `${first}${SAME_SENTENCE}${second}`)
+	);
+	return new RegExp(pairs.join('|'), 'gi');
+}
+
 /** Why a record is kept after a deletion request is its `onDeletionRequest`, which pages render. */
 const DELETION_EXCEPTION = /after a deletion request/gi;
 
@@ -223,9 +255,12 @@ function linesMatching(text, pattern) {
 	return [...lines].sort((a, b) => a - b);
 }
 
-/** The numbers (from 1, ascending) of the lines of `text` where a sentence naming two durable records starts. */
-export function handWrittenSummaries(text) {
-	return linesMatching(text, TWO_RECORDS);
+/**
+ * The numbers (from 1, ascending) of the lines of `text` where a sentence naming two durable records starts, as
+ * `pattern` (from `twoRecords`) finds them.
+ */
+export function handWrittenSummaries(text, pattern) {
+	return linesMatching(text, pattern);
 }
 
 /**
@@ -274,13 +309,14 @@ const EXCEPTION_FIX =
 	'says by hand why a durable record is kept after a deletion request; render the record’s onDeletionRequest from src/lib/durable-records.json';
 
 /**
- * One message for each hand-written summary or deletion exception in `sources` (`{ name, text }`), in the order given,
- * and by line within each.
+ * One message for each hand-written summary of `records` or deletion exception in `sources` (`{ name, text }`), in
+ * the order given, and by line within each.
  */
-export function summaryProblems(sources) {
+export function summaryProblems(sources, records) {
+	const pattern = twoRecords(records);
 	return sources.flatMap(({ name, text }) =>
 		[
-			...handWrittenSummaries(text).map((line) => ({ line, fix: SUMMARY_FIX })),
+			...handWrittenSummaries(text, pattern).map((line) => ({ line, fix: SUMMARY_FIX })),
 			...handWrittenExceptions(text).map((line) => ({ line, fix: EXCEPTION_FIX }))
 		]
 			.sort((a, b) => a.line - b.line)
@@ -301,7 +337,7 @@ if (fileURLToPath(import.meta.url) === realpathSync(argv[1])) {
 	const found = [
 		...problems(standingTables(readMigrations(MIGRATIONS)), lists),
 		...cellProblems(rows, records),
-		...summaryProblems(readSummarySources())
+		...summaryProblems(readSummarySources(), records)
 	];
 	for (const problem of found) console.error(problem);
 	if (found.length > 0) exit(1);
