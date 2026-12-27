@@ -538,7 +538,7 @@ function onboarding(o: OrgModel): Onboarding {
 		verifier: o.slug
 			? {
 					installed: o.login !== 'acme',
-					// stark's workflow installs an older verifier.
+					// stark's workflow installs a different verifier than the current one.
 					outdated:
 						o.login === 'stark'
 							? {

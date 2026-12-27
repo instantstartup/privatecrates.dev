@@ -618,10 +618,7 @@ async fn verifier_json(
     let github = state.config.github_web.as_str().trim_end_matches('/');
     let installed = found != VerifyWorkflow::Missing;
     let outdated = match found {
-        VerifyWorkflow::Installed {
-            path,
-            current: false,
-        } => {
+        VerifyWorkflow::Outdated { path } => {
             // Segment by segment, so a `#`, `?` or `%` in a file name stays part of the path.
             let mut edit_url = state.config.github_web.clone();
             edit_url
@@ -634,7 +631,7 @@ async fn verifier_json(
                 .extend(path.split('/'));
             json!({ "path": path, "edit_url": edit_url.as_str() })
         }
-        _ => Value::Null,
+        VerifyWorkflow::Missing | VerifyWorkflow::Current => Value::Null,
     };
     let content =
         privatecrates_common::verifier::workflow(&state.config.tenant_base_url(&tenant.slug));

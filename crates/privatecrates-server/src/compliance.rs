@@ -534,10 +534,7 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
                 state.config.apex_url()
             ),
         )),
-        VerifyWorkflow::Installed {
-            path,
-            current: false,
-        } => Some((
+        VerifyWorkflow::Outdated { path } => Some((
             "verify_workflow_outdated",
             format!(
                 "{path} in {} installs a different {VERIFIER} than the current workflow ({RELEASE_VERSION}), so it \
@@ -546,7 +543,7 @@ async fn build(state: &Arc<AppState>, tenant: &Arc<Tenant>) -> Result<Report, Ap
                 state.config.apex_url()
             ),
         )),
-        VerifyWorkflow::Installed { current: true, .. } => None,
+        VerifyWorkflow::Current => None,
     };
     if let Some((code, detail)) = verifier_risk {
         risks.push(Risk {
@@ -904,10 +901,10 @@ async fn asset_bytes(
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum VerifyWorkflow {
     Missing,
-    /// `path` is the first workflow that mentions the verifier, when none installs the current one.
-    Installed {
+    Current,
+    /// `path` is the first workflow that mentions the verifier.
+    Outdated {
         path: String,
-        current: bool,
     },
 }
 
@@ -927,16 +924,10 @@ pub(crate) async fn verify_workflow(
             continue;
         }
         if installs_current_verifier(&content) {
-            return Ok(VerifyWorkflow::Installed {
-                path,
-                current: true,
-            });
+            return Ok(VerifyWorkflow::Current);
         }
         if found == VerifyWorkflow::Missing {
-            found = VerifyWorkflow::Installed {
-                path,
-                current: false,
-            };
+            found = VerifyWorkflow::Outdated { path };
         }
     }
     Ok(found)
