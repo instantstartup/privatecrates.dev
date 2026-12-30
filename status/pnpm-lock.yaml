@@ -12,8 +12,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource-variable/big-shoulders':
-        specifier: ^5.3.1
-        version: 5.3.1
+        specifier: ^6.0.1
+        version: 6.0.1
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -256,8 +256,8 @@ packages:
   '@fontsource-variable/atkinson-hyperlegible-next@5.3.1':
     resolution: {integrity: sha512-5WrRLGrLfPmNgLWayN2e5PF7VUk6UE9D1FhQ0QVWZJ4vvCyet5+4n0egqBYTtituEr6JGl/L3DUk2Rd11sl3uA==}
 
-  '@fontsource-variable/big-shoulders@5.3.1':
-    resolution: {integrity: sha512-BL2M4ddf1qzFOe97YzuY7w7tM20wOrlAn7ibI0FFl9YVMf0r4RbZsCbdi1hyCKGtEq9e+IYLFAQ7n7S4ECWaMw==}
+  '@fontsource-variable/big-shoulders@6.0.1':
+    resolution: {integrity: sha512-Z1KmwNw6XAGj59Rpl6kQPfIUOZ/5HYCaGqbqtMQSfXC1SEa8Mr1VQqevQ3/zCV6Rk+LMGBE1cOrS0hHmzkQuIA==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -1209,7 +1209,7 @@ snapshots:
 
   '@fontsource-variable/atkinson-hyperlegible-next@5.3.1': {}
 
-  '@fontsource-variable/big-shoulders@5.3.1': {}
+  '@fontsource-variable/big-shoulders@6.0.1': {}
 
   '@img/colour@1.1.0': {}
 
